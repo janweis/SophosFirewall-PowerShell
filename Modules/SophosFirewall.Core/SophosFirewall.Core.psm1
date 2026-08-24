@@ -2201,7 +2201,35 @@ function Invoke-SfosRawWebRequest {
             }
         }
 
-        $webResponse = $webRequest.GetResponse()
+        try {
+            $webResponse = $webRequest.GetResponse()
+        }
+        catch [Net.WebException] {
+            # GetResponse() throws on every non-2xx status, and the WebException carries the
+            # full error response (status + body) in its Response property - which is never
+            # assigned to $webResponse and would otherwise stay open until the garbage
+            # collector finalises it. Under .NET Framework (PS 5.1) ServicePointManager
+            # defaults to two connections per host:port, so two unclosed error responses
+            # against the same firewall block every further call. A genuine network failure
+            # (DNS, timeout, connection refused) has no Response at all; that case is
+            # rethrown unchanged.
+            $errorResponse = $_.Exception.Response
+            if ($null -eq $errorResponse) {
+                throw
+            }
+            try {
+                $errorStatusCode = [int]$errorResponse.StatusCode
+                $errorReader = New-Object IO.StreamReader($errorResponse.GetResponseStream())
+                $errorBody = $errorReader.ReadToEnd()
+            }
+            finally {
+                $errorResponse.Close()
+            }
+            if ($errorBody.Length -gt 500) {
+                $errorBody = $errorBody.Substring(0, 500) + '...'
+            }
+            throw "HTTP $Method $Uri returned status $errorStatusCode`: $errorBody"
+        }
         try {
             $responseHeaders = @{}
             foreach ($key in $webResponse.Headers.AllKeys) {
