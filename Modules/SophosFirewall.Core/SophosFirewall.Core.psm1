@@ -1719,6 +1719,12 @@ function Connect-SfosWebAdmin {
     those; it is appended to the body as 'requestObj=<value>' without changing 'json' (which
     still defaults to '{}'), so a mode that needs both fields at once gets both.
 
+    A handful of screens - measured on the SD-WAN profile gateway status widget, mode 300 -
+    reuse a single generic mode with a separate 'operation' body field selecting the actual
+    action. Pass -Operation for those; it is appended to the body as 'operation=<value>',
+    after 'json'. Only used with -Method Post; a GET-based screen that needs an 'operation'
+    query parameter already has -QueryParameter for that.
+
 .PARAMETER WebAdminSession
     Required. The session context returned by Connect-SfosWebAdmin.
 
@@ -1734,6 +1740,11 @@ function Connect-SfosWebAdmin {
     Optional. A JSON object, as a compact string, sent as the body field 'requestObj' instead
     of - or, if -Json is also given, alongside - 'json'. Only used with -Method Post. If
     omitted, no 'requestObj' field is sent, exactly as before this parameter existed.
+
+.PARAMETER Operation
+    Optional. An integer sent as the body field 'operation', for the handful of modes that
+    dispatch on a separate operation code next to the mode number. Only used with -Method
+    Post. If omitted, no 'operation' field is sent, exactly as before this parameter existed.
 
 .PARAMETER Method
     Optional. The HTTP method to use against the controller: 'Post' (default) sends mode and
@@ -1783,6 +1794,12 @@ function Connect-SfosWebAdmin {
 
     Reads the appliance's dashboard control center widget for two fields in a single call.
 
+.EXAMPLE
+    $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
+    Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 300 -Operation 4318 -Json '{}'
+
+    Reads a screen that dispatches on a separate operation code within one generic mode.
+
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -1809,7 +1826,9 @@ function Invoke-SfosWebAdminRequest {
 
         [hashtable]$QueryParameter,
 
-        [switch]$AjaxRequest
+        [switch]$AjaxRequest,
+
+        [Nullable[int]]$Operation
     )
 
     $headers = @{
@@ -1838,6 +1857,9 @@ function Invoke-SfosWebAdminRequest {
     }
     else {
         $body = "mode=$Mode&json=" + [uri]::EscapeDataString($Json)
+        if ($null -ne $Operation) {
+            $body += "&operation=$Operation"
+        }
         if ($RequestObject) {
             $body += "&requestObj=" + [uri]::EscapeDataString($RequestObject)
         }

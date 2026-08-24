@@ -41,6 +41,9 @@ Remove-SfosGatewayHost -Name 'ISP1' -WhatIf
 New-SfosSDWANProfile -Name 'Branch-Profile' -GatewayName 'ISP1' -EnableSLA OFF -HealthCheckProfileName 'Default-Health-Check'
 New-SfosSDWANPolicyRoute -Name 'Branch-Route' -DestinationNetwork 'Branch-Net' -LinkSelection SelectSDWANProfile -SDWANProfileName 'Branch-Profile'
 
+# Live connection counts, data volume and load-balancing weight per profile and gateway
+Get-SfosSDWANPerformance | Format-Table ProfileName, GatewayName, Connections, DataTransferBytes
+
 # Check for dependent routes before removing a profile
 Get-SfosSDWANPolicyRoute | Where-Object { $_.SDWANProfileName -eq 'Branch-Profile' }
 Remove-SfosSDWANPolicyRoute -Name 'Branch-Route'
@@ -69,6 +72,7 @@ Remove-SfosUnicastRoute -DestinationIP '203.0.113.0' -Netmask '255.255.255.0'
 | `New-SfosSDWANProfile` | Creates an SD-WAN profile. |
 | `Set-SfosSDWANProfile` | Updates an SD-WAN profile. |
 | `Remove-SfosSDWANProfile` | Removes an SD-WAN profile. |
+| `Get-SfosSDWANPerformance` | Reads the live connection count, data volume and load-balancing weight measured per SD-WAN profile and gateway. |
 | `Get-SfosSDWANPolicyRoute` | Retrieves SD-WAN policy routes. |
 | `New-SfosSDWANPolicyRoute` | Creates an SD-WAN policy route. |
 | `Set-SfosSDWANPolicyRoute` | Updates an SD-WAN policy route. |
@@ -111,6 +115,12 @@ Creating or updating a multicast route is not confirmed to succeed on this firmw
 `Get-SfosMulticastConfiguration` has no matching `Set-*` cmdlet; it is read-only in this
 module. `Set-SfosPIMDynamicRouting` applies to the whole device and was verified only at the
 level of the generated request, not against a live change.
+
+`Get-SfosSDWANPerformance` does not use the XML API: it signs in to the firewall's web admin
+console the way a browser does, an undocumented path that can change or break on a firmware
+update without notice. Profile and gateway names come from the same web admin screen, not
+from `Get-SfosSDWANProfile`; an id the appliance reports without a matching name yields `$null`
+for that name rather than a guess.
 
 Enabled/disabled state is represented differently across entities in this module:
 `HealthCheckProfile.Status` is `1`/`0`, `HealthCheckProfileStatus.Status` and

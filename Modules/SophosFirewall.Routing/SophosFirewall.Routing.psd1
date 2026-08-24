@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Routing.psm1'
-    ModuleVersion        = '1.4.0'
+    ModuleVersion        = '1.4.1'
     GUID                 = '6baa7e3d-24b6-46b1-b49c-9f0f71e04bc4'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing routing on Sophos XGS / SFOS 22.0 firewalls via API: gateways, health checks, SD-WAN profiles and routes, unicast and multicast routing.'
@@ -10,7 +10,7 @@
     RequiredModules      = @(
         @{
             ModuleName    = 'SophosFirewall.Core'
-            ModuleVersion = '1.4.0'
+            ModuleVersion = '1.4.1'
         }
     )
 
@@ -21,6 +21,7 @@
         'Get-SfosMulticastConfiguration',
         'Get-SfosMulticastRoute',
         'Get-SfosPIMDynamicRouting',
+        'Get-SfosSDWANPerformance',
         'Get-SfosSDWANPolicyRoute',
         'Get-SfosSDWANPolicyRouteStatus',
         'Get-SfosSDWANProfile',
@@ -57,7 +58,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Routing', 'SDWAN', 'Gateway', 'Multicast')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Routing/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Routing'
-            ReleaseNotes = '1.4.0: No functional change in this module. The version numbers of the module collection are aligned, and this module now requires SophosFirewall.Core 1.4.0.'
+            ReleaseNotes = '1.4.1: Adds Get-SfosSDWANPerformance, which reads the live connection count, data volume and load-balancing weight the firewall measures per SD-WAN profile and gateway. It reaches the web admin console rather than the XML API, an undocumented path that can change on a firmware update. This module now requires SophosFirewall.Core 1.4.1.'
         }
     }
 }

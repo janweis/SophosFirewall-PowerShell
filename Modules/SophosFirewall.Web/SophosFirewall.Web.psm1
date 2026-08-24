@@ -1,5 +1,5 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 <#
         .SYNOPSIS
         Manages web protection objects on Sophos Firewall: URL groups, web categories, file types,
@@ -27,7 +27,13 @@
         - Web Filter Advanced Settings
         - Default Web Filter Notification Settings
 
-        Total Functions: 57 (54 exported, 3 internal helpers) - see README.md for the full
+        Resolve-SfosWebFilterCategory looks up which category the firewall currently assigns
+        to a given address - the reverse of Get-SfosWebFilterCategory, which reads the
+        category objects themselves. It reaches the web admin console rather than the XML API,
+        the same undocumented path SophosFirewall.Diagnostics uses for its own console-based
+        cmdlets.
+
+        Total Functions: 58 (55 exported, 3 internal helpers) - see README.md for the full
         cmdlet table.
 
         All functions support pipeline input, filtering, and connection context management.
@@ -56,6 +62,10 @@
         # Read the web protection settings
         Get-SfosWebFilterProtectionSettings
 
+        .EXAMPLE
+        # Look up which category an address is currently classified into
+        Resolve-SfosWebFilterCategory -Url 'www.example.com'
+
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -67,6 +77,9 @@
 
         .LINK
         Get-SfosWebFilterCategory
+
+        .LINK
+        Resolve-SfosWebFilterCategory
 #>
 
 # Helper functions are provided by SophosFirewall.Core module
@@ -1811,6 +1824,10 @@ function Remove-SfosFileType {
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
 
+        This cmdlet manages the category objects themselves - their name, domains, keywords
+        and URL list. To find out which category the firewall would classify a given address
+        into, use Resolve-SfosWebFilterCategory instead.
+
         You can combine several filters. The firewall itself evaluates at most one of them,
         so every filter you supply is applied again on the client. The result therefore
         always matches all filters you gave.
@@ -1891,6 +1908,9 @@ function Remove-SfosFileType {
 
         .LINK
         Set-SfosWebFilterCategory
+
+        .LINK
+        Resolve-SfosWebFilterCategory
 #>
 function Get-SfosWebFilterCategory {
     [CmdletBinding()]
@@ -2737,6 +2757,145 @@ function Remove-SfosWebFilterCategory {
         $XmlResponse = [xml]$response.Content
 
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'WebFilterCategory' -Action 'remove' -Target $Name
+    }
+}
+
+<#
+        .SYNOPSIS
+        Looks up which web filter category the firewall assigns to one or more addresses.
+
+        .DESCRIPTION
+        Asks the firewall how it currently classifies a given URL or domain, the same lookup
+        the web admin console performs on the Web > Categories screen. Use this to check why
+        a site is allowed or blocked before changing a web filter policy, or to confirm a
+        newly added local or external category is actually being matched. This is the reverse
+        of Get-SfosWebFilterCategory, which reads the category objects themselves rather than
+        classifying an address; the two are deliberately separate cmdlets and cross-reference
+        each other. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and it only reads - nothing on the firewall is changed.
+
+        This is not part of the documented XML API. It signs in to the web admin console the
+        way a browser does, is undocumented, and can change or break on a firmware update
+        without notice. Several addresses can be piped in at once; the web admin session is
+        opened once and reused for every address, not reopened per lookup.
+
+        .PARAMETER Url
+        Required. One or more addresses to classify - a bare domain (for example
+        'example.com') or a full URL. Accepts pipeline input by value or by property name.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. If omitted, the value from the current
+        connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection is
+        used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        System.String. Accepts one or more addresses by value or by property name.
+
+        .OUTPUTS
+        System.Management.Automation.PSCustomObject. One object per address per category the
+        firewall reports, with the properties Url (the address that was looked up, so the
+        result can be matched back to its input when several addresses were piped in),
+        Category, Description, CategoryId ([int]) and IsDefault ([bool], whether the category
+        is one of the firewall's own built-in categories rather than a locally created one).
+        An address the firewall does not recognise or cannot classify yields no object for
+        that address, not an error - collect the results to see which addresses produced
+        nothing.
+
+        .EXAMPLE
+        Resolve-SfosWebFilterCategory -Url 'www.example.com'
+
+        Shows which category the firewall currently assigns to this address.
+
+        .EXAMPLE
+        'www.example.com', 'www.example.org' | Resolve-SfosWebFilterCategory
+
+        Looks up several addresses in one call, over a single web admin session.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosWebFilterCategory
+#>
+function Resolve-SfosWebFilterCategory {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$Url,
+
+        # Connection parameters (optional - use stored context if not provided)
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+        # Opened once for the whole call, not per address - a lookup covering several piped
+        # addresses reuses this single web admin session.
+        $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+    }
+
+    process {
+        foreach ($oneUrl in $Url) {
+            $json = (@{ searchurl = $oneUrl } | ConvertTo-Json -Compress)
+
+            try {
+                $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 498 -Json $json -AjaxRequest -ErrorAction Stop
+            }
+            catch {
+                throw "Failed to resolve the web filter category for '$oneUrl' on $($params.Firewall): $($_.Exception.Message)"
+            }
+
+            $records = @($response.records)
+            foreach ($record in $records) {
+                [PSCustomObject]@{
+                    Url         = $oneUrl
+                    Category    = [string]$record.name
+                    Description = [string]$record.description
+                    CategoryId  = [int]$record.id
+                    IsDefault   = [bool][int]$record.isdefault
+                }
+            }
+        }
     }
 }
 

@@ -51,6 +51,13 @@ Add-SfosContentConditionListMember -Key $key -ContentStrings 'baz'
 Remove-SfosContentConditionList -Key $key
 ```
 
+### Looking up a category for an address
+
+```powershell
+Resolve-SfosWebFilterCategory -Url 'www.example.com'
+'www.a.example.com', 'www.b.example.com' | Resolve-SfosWebFilterCategory
+```
+
 ### Web protection settings
 
 The settings cmdlets manage singletons: no `-Name`, no `New-`/`Remove-`, only `Get-` and
@@ -91,6 +98,7 @@ Set-SfosWebFilterSettings -WebCaching 'Enable'
 | `New-SfosWebFilterCategory` | Creates a local or external web category. |
 | `Set-SfosWebFilterCategory` | Updates a web category. |
 | `Remove-SfosWebFilterCategory` | Removes a web category. |
+| `Resolve-SfosWebFilterCategory` | Looks up which category the firewall currently assigns to a given address. |
 
 ### User activities
 
@@ -191,6 +199,10 @@ so it can only be set once, at creation with `New-SfosFileType`.
 `WebFilterUserNotificationSettings` from the API documentation have no cmdlet of their own;
 their fields are reached through `WebFilterProtectionSettings`, `WebFilterAdvancedSettings`
 and `WebFilterSettings` instead.
+
+`Resolve-SfosWebFilterCategory` does not use the XML API: it signs in to the firewall's web
+admin console the way a browser does, an undocumented path that can change or break on a
+firmware update without notice.
 
 `WebFilterNotificationSettings` (override flags and the denied message image) is a separate
 entity from `DefaultWebFilterNotificationSettings` (around 70 notification message texts) -

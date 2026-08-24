@@ -1,7 +1,7 @@
 # Sophos Firewall PowerShell Module Suite
 
 A PowerShell module collection for managing Sophos XGS/SFOS firewalls through their XML
-management API. Twenty modules ship 668 cmdlets, covering twenty of the API's areas.
+management API. Twenty modules ship 674 cmdlets, covering twenty of the API's areas.
 
 ## Quick Start
 
@@ -45,11 +45,11 @@ Cmdlets called without `-Session` use the ambient default session set by
 |---|---|---|
 | [SophosFirewall.Core](Modules/SophosFirewall.Core/README.md) | 15 | Connection management, API transport, XML escaping |
 | [SophosFirewall.HostsAndServices](Modules/SophosFirewall.HostsAndServices/README.md) | 53 | IP/FQDN/MAC hosts, country groups, services and their groups |
-| [SophosFirewall.Web](Modules/SophosFirewall.Web/README.md) | 54 | URL groups, web categories, file types, filter policies and exceptions, surfing quotas |
+| [SophosFirewall.Web](Modules/SophosFirewall.Web/README.md) | 55 | URL groups, web categories, file types, filter policies and exceptions, surfing quotas |
 | [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 21 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
 | [SophosFirewall.Network](Modules/SophosFirewall.Network/README.md) | 100 | Interfaces, VLANs, zones, gateways, DNS, DHCP, ARP, tunnels |
 | [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 99 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, Azure AD SSO, Chromebook SSO, STAS, live users |
-| [SophosFirewall.Routing](Modules/SophosFirewall.Routing/README.md) | 31 | Gateways and health checks, SD-WAN, static and multicast routes, PIM |
+| [SophosFirewall.Routing](Modules/SophosFirewall.Routing/README.md) | 32 | Gateways and health checks, SD-WAN, static and multicast routes, PIM |
 | [SophosFirewall.VPN](Modules/SophosFirewall.VPN/README.md) | 51 | IPsec connections and profiles, SSL VPN, L2TP, PPTP, failover groups |
 | [SophosFirewall.IntrusionPrevention](Modules/SophosFirewall.IntrusionPrevention/README.md) | 30 | IPS policies and rules, custom signatures, DoS settings, spoof prevention, trusted MACs |
 | [SophosFirewall.ActiveThreatResponse](Modules/SophosFirewall.ActiveThreatResponse/README.md) | 10 | ATP threat feeds, host/threat exceptions, third-party threat feeds |
@@ -64,7 +64,7 @@ Cmdlets called without `-Session` use the ambient default session set by
 | [SophosFirewall.ZeroDayProtection](Modules/SophosFirewall.ZeroDayProtection/README.md) | 2 | Sandbox analysis datacenter and excluded file types |
 | [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 4 | Sophos Central cloud management switches (reporting, management, configuration backup), Synchronized Security (Security Heartbeat, Synchronized Application Control) |
 
-672 cmdlets in total. Every module follows the same connection model and shares the
+674 cmdlets in total. Every module follows the same connection model and shares the
 `SophosFirewall.Core` transport layer.
 
 Several cmdlets change settings that the current management session itself depends on -

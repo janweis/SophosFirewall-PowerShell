@@ -1555,6 +1555,30 @@ Describe 'Invoke-SfosWebAdminRequest' {
         $result | Should -BeOfType [string]
         $result | Should -Be '<graph><point>1</point></graph>'
     }
+
+    It 'Should append the operation field, after json, when -Operation is passed' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
+        }
+
+        Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 300 -Json '{}' -Operation 4318 | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -eq 'mode=300&json=%7B%7D&operation=4318'
+        }
+    }
+
+    It 'Should not append the operation field when -Operation is not passed' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
+        }
+
+        Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 5002 -Json '{}' | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -notmatch 'operation='
+        }
+    }
 }
 
 # ------------------------------------------------------------------------------------------

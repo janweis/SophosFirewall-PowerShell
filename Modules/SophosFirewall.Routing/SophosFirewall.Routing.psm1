@@ -1,5 +1,5 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 
 <#
         .SYNOPSIS
@@ -11,6 +11,11 @@
         check profiles, SD-WAN profiles and policy routes, unicast routes, multicast routes,
         the multicast forwarding setting and PIM dynamic routing.
 
+        Get-SfosSDWANPerformance additionally reads the live connection count, data volume
+        and load-balancing weight the firewall measures per SD-WAN profile and gateway. It
+        reaches the web admin console rather than the XML API, the same undocumented path
+        SophosFirewall.Diagnostics uses for its own console-based cmdlets.
+
         All functions support pipeline input, filtering, and connection context management.
         Use Connect-SfosFirewall once, then call functions without connection parameters.
 
@@ -19,7 +24,7 @@
         management path can also cut off the API session used to correct it. Every Set-*
         cmdlet reads the current object first and writes it back complete.
 
-        Total Functions: 32 (31 exported, 1 internal helper) - see README.md for the full
+        Total Functions: 33 (32 exported, 1 internal helper) - see README.md for the full
         cmdlet table.
 
         .EXAMPLE
@@ -28,6 +33,11 @@
         Get-SfosHealthCheckProfileStatus
 
         Connects to the firewall and lists the configured gateways with their health state.
+
+        .EXAMPLE
+        Get-SfosSDWANPerformance | Format-Table ProfileName, GatewayName, Connections, DataTransferBytes
+
+        Shows the live connection counts and data volume measured for every SD-WAN profile.
 
         .EXAMPLE
         New-SfosUnicastRoute -DestinationIP '203.0.113.0' -Netmask '255.255.255.0' -Interface 'Port1' -Status OFF
@@ -1859,6 +1869,9 @@ function ConvertTo-SfosDSCPMarkingWireValue {
 
         .LINK
         New-SfosSDWANProfile
+
+        .LINK
+        Get-SfosSDWANPerformance
 #>
 function Get-SfosSDWANProfile {
     [CmdletBinding()]
@@ -2711,6 +2724,259 @@ function Remove-SfosSDWANProfile {
 
         $XmlResponse = [xml]$response.Content
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'SDWANProfile' -Action 'remove' -Target $Name
+    }
+}
+
+#endregion
+
+#region SDWANPerformance
+
+<#
+        .SYNOPSIS
+        Retrieves the live performance figures the firewall measures for SD-WAN profiles.
+
+        .DESCRIPTION
+        Returns, per SD-WAN profile and per gateway in that profile's gateway preference
+        list, the connection count and data volume the firewall has measured, and the
+        gateway's configured load-balancing weight. This is the same data the web admin
+        console shows on Routing > SD-WAN Routes > SD-WAN Profile Status, read here instead
+        of Get-SfosSDWANProfile because it is a live measurement, not part of the profile's
+        own configuration. The cmdlet only reads; nothing on the firewall is changed. It
+        needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly.
+
+        This is not part of the documented XML API. It signs in to the web admin console the
+        way a browser does, is undocumented, and can change or break on a firmware update
+        without notice. Without -ProfileName or -ProfileId, every SD-WAN profile the firewall
+        currently knows about is read; on a firewall with no SD-WAN profile configured, this
+        returns an empty array rather than an error.
+
+        Profile and gateway names are resolved from the same web admin screen that supplies
+        the performance figures, not from Get-SfosSDWANProfile - both ProfileName and
+        GatewayName are $null if a name cannot be resolved for an id the appliance reports,
+        which happens for an id no longer associated with any current profile or gateway.
+
+        .PARAMETER ProfileName
+        Optional. Returns figures only for SD-WAN profiles with this exact name. Accepts
+        several names and pipeline input by property name, so
+        Get-SfosSDWANProfile | Get-SfosSDWANPerformance works. If omitted, every profile is
+        included.
+
+        .PARAMETER ProfileId
+        Optional. Returns figures only for the SD-WAN profiles with this internal web admin
+        console id, as reported alongside ProfileName in the output of this same cmdlet. This
+        id is not exposed by Get-SfosSDWANProfile or the XML API. If omitted, every profile
+        is included.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. If omitted, the value from the current
+        connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection is
+        used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        System.String. Accepts one or more profile names by property name (matching
+        Get-SfosSDWANProfile's own Name property).
+
+        .OUTPUTS
+        System.Management.Automation.PSCustomObject. One object per profile/gateway pair,
+        with the properties ProfileId, ProfileName, GatewayId, GatewayName, Connections
+        ([long], the number of live connections the firewall currently measures through this
+        gateway for this profile), DataTransferBytes ([long], the data volume in bytes the
+        firewall has measured through this gateway for this profile - confirmed from the web
+        admin console's own script, which renders this field through a byte-to-KB/MB/GB
+        formatter) and Weight ([int], the gateway's configured load-balancing weight; only
+        meaningful when the profile's RoutingStrategy, see Get-SfosSDWANProfile, is
+        Loadbalancing). Returns an empty array when no SD-WAN profile is configured, or when
+        -ProfileName/-ProfileId match nothing.
+
+        .EXAMPLE
+        Get-SfosSDWANPerformance
+
+        Shows live connection counts, data volume and weight for every gateway in every
+        SD-WAN profile.
+
+        .EXAMPLE
+        Get-SfosSDWANProfile -NameLike 'Branch' | Get-SfosSDWANPerformance
+
+        Shows the figures only for SD-WAN profiles whose name contains 'Branch'.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosSDWANProfile
+#>
+function Get-SfosSDWANPerformance {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        # Aliased to Name so Get-SfosSDWANProfile | Get-SfosSDWANPerformance binds by
+        # property name - Get-SfosSDWANProfile's own output carries the profile under Name,
+        # not ProfileName.
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [Alias('Name')]
+        [string[]]$ProfileName,
+
+        [string[]]$ProfileId,
+
+        # Connection parameters (optional - use stored context if not provided)
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+        $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+        # One catalog read supplies the profile id->name map (sdwanrecord.SDWANProfileList)
+        # and the gateway id->name map (GatewayList) used to make the per-profile figures
+        # below readable - see this module's own findings file for what was measured about
+        # this response, mode 300 with operation 4318 (SDWAN_PROFILE_GATEWAY_STATUS). Read
+        # once here, not once per profile: the gateway map is a global catalog, not scoped to
+        # a single profile.
+        try {
+            $catalog = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 300 -Operation 4318 -Json '{}' -ErrorAction Stop
+        }
+        catch {
+            throw "Failed to read the SD-WAN profile catalog from $($params.Firewall): $($_.Exception.Message)"
+        }
+
+        $profileMap = @{}
+        if ($catalog -and $catalog.PSObject.Properties.Match('sdwanrecord').Count -gt 0) {
+            $sdwanRecord = $catalog.sdwanrecord
+            if ($sdwanRecord -and $sdwanRecord.PSObject.Properties.Match('SDWANProfileList').Count -gt 0) {
+                foreach ($idProp in $sdwanRecord.SDWANProfileList.PSObject.Properties) {
+                    $profileMap[$idProp.Name] = [string]$idProp.Value.label
+                }
+            }
+        }
+
+        $gatewayMap = @{}
+        if ($catalog -and $catalog.PSObject.Properties.Match('GatewayList').Count -gt 0) {
+            foreach ($idProp in $catalog.GatewayList.PSObject.Properties) {
+                $gatewayMap[$idProp.Name] = [string]$idProp.Value.label
+            }
+        }
+
+        # Every profile id the catalog knows about, narrowed client-side by -ProfileId/
+        # -ProfileName if given. An id or name that matches nothing yields an empty result,
+        # not an error, matching this repository's usual client-side filtering rule (S:6).
+        $candidateIds = @($profileMap.Keys)
+        if ($PSBoundParameters.ContainsKey('ProfileId')) {
+            $candidateIds = @($candidateIds | Where-Object -FilterScript { $ProfileId -contains $_ })
+        }
+
+        # begin/process/end share one function-local scope, so a plain variable declared here
+        # is visible and mutable in process/end below without resorting to script scope - no
+        # separate accumulation mechanism is needed to collect -ProfileName across several
+        # pipeline objects.
+        $profileNameFilter = [System.Collections.Generic.List[string]]::new()
+    }
+
+    process {
+        if ($PSBoundParameters.ContainsKey('ProfileName')) {
+            foreach ($oneName in $ProfileName) {
+                $profileNameFilter.Add($oneName)
+            }
+        }
+    }
+
+    end {
+        if ($profileNameFilter.Count -gt 0) {
+            $candidateIds = @($candidateIds | Where-Object -FilterScript { $profileNameFilter -contains $profileMap[$_] })
+        }
+
+        $result = [System.Collections.Generic.List[object]]::new()
+
+        foreach ($id in $candidateIds) {
+            $json = (@{ id = $id } | ConvertTo-Json -Compress)
+
+            try {
+                $statResponse = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 4326 -Json $json -AjaxRequest -ErrorAction Stop
+            }
+            catch {
+                throw "Failed to read SD-WAN performance figures for profile id '$id' from $($params.Firewall): $($_.Exception.Message)"
+            }
+
+            # This mode answers its own status field alongside opcodeMessage - measured 200 on
+            # success and, for example, 501 with opcodeMessage 'Missing Parameters' on a
+            # malformed request. Not the XML API status table in S:5; this transport is JSON,
+            # not XML, so Assert-SfosApiReturnSuccess does not apply here.
+            if ($statResponse.PSObject.Properties.Match('status').Count -gt 0 -and [int]$statResponse.status -ne 200) {
+                throw "Failed to read SD-WAN performance figures for profile id '$id' from $($params.Firewall): the web admin interface reported '$($statResponse.opcodeMessage)' (status $($statResponse.status))."
+            }
+
+            # opcodeMessage is itself a JSON string, not a nested object - decode it a second
+            # time. Shape measured: {"<profileId>":{"<gatewayId>":{"data":...,"weight":...,
+            # "connection":...}}}. A profile id the appliance does not recognise still answers
+            # 200 with an empty inner object for that id, not an error.
+            $opcode = $null
+            try {
+                $opcode = [string]$statResponse.opcodeMessage | ConvertFrom-Json -ErrorAction Stop
+            }
+            catch {
+                throw "Failed to parse the SD-WAN performance figures for profile id '$id' from $($params.Firewall): $($_.Exception.Message)"
+            }
+
+            if (-not $opcode -or $opcode.PSObject.Properties.Match($id).Count -eq 0) {
+                continue
+            }
+
+            $gateways = $opcode.$id
+            foreach ($gwProp in @($gateways.PSObject.Properties)) {
+                $gwId = $gwProp.Name
+                $gwData = $gwProp.Value
+
+                $result.Add([PSCustomObject]@{
+                        ProfileId         = $id
+                        ProfileName       = if ($profileMap.ContainsKey($id)) { $profileMap[$id] } else { $null }
+                        GatewayId         = $gwId
+                        GatewayName       = if ($gatewayMap.ContainsKey($gwId)) { $gatewayMap[$gwId] } else { $null }
+                        Connections       = [long]$gwData.connection
+                        DataTransferBytes = [long]$gwData.data
+                        Weight            = [int]$gwData.weight
+                    })
+            }
+        }
+
+        return $result.ToArray()
     }
 }
 

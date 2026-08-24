@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Web.psm1'
-    ModuleVersion        = '1.4.0'
+    ModuleVersion        = '1.4.1'
     GUID                 = '77a63a21-54db-4f49-a7c7-632f520bd61b'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing the web protection area of Sophos XGS / SFOS 22.0 firewalls via API.'
@@ -10,7 +10,7 @@
     RequiredModules      = @(
         @{
             ModuleName    = 'SophosFirewall.Core'
-            ModuleVersion = '1.4.0'
+            ModuleVersion = '1.4.1'
         }
     )
 
@@ -29,6 +29,7 @@
         'New-SfosWebFilterCategory',
         'Set-SfosWebFilterCategory',
         'Remove-SfosWebFilterCategory',
+        'Resolve-SfosWebFilterCategory',
         'Get-SfosUserActivity',
         'New-SfosUserActivity',
         'Set-SfosUserActivity',
@@ -80,7 +81,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Web', 'WebFilter', 'Security')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Web/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Web'
-            ReleaseNotes = '1.4.0: No functional change in this module. The version numbers of the module collection are aligned, and this module now requires SophosFirewall.Core 1.4.0.'
+            ReleaseNotes = '1.4.1: Adds Resolve-SfosWebFilterCategory, which looks up the web filter category the firewall currently assigns to a given address - the reverse of Get-SfosWebFilterCategory, which manages the category objects themselves. It reaches the web admin console rather than the XML API, an undocumented path that can change on a firmware update. This module now requires SophosFirewall.Core 1.4.1.'
         }
     }
 }

@@ -65,11 +65,11 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 31 functions' {
-        (Get-Module SophosFirewall.Routing).ExportedFunctions.Count | Should -Be 31
+    It 'Should export exactly 32 functions' {
+        (Get-Module SophosFirewall.Routing).ExportedFunctions.Count | Should -Be 32
     }
 
-    It 'Manifest FunctionsToExport should list exactly 31 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should list exactly 32 functions, matching the loaded module' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.Routing\SophosFirewall.Routing.psd1'
 
@@ -87,7 +87,7 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 31
+        $manifest.ExportedFunctions.Count | Should -Be 32
     }
 
     Context 'Private helper is not exported' {
@@ -1256,5 +1256,116 @@ Describe 'Session parameter (multi-session support)' {
     It 'Throws on an unknown session name without calling the API' {
         { Get-SfosGatewayHost -Session 'nichtda' } | Should -Throw '*No session named*'
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Routing -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-SfosSDWANPerformance' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+
+        $script:LoginOkJson = '{"status":200}'
+        $script:CsrfHtml = '<html><script>Cyberoam.c' + '$rFt0k3n' + " = 'tok123';</script></html>"
+
+        # Measured shape of mode 300 / operation 4318 (SDWAN_PROFILE_GATEWAY_STATUS).
+        $script:CatalogResponse = '{"GatewayList":{"1":{"label":"BranchGateway"}},"sdwanrecord":{"SDWANProfileList":{"1":{"label":"BranchProfile"}},"gateway":{"1":{"label":"BranchGateway"}}}}'
+        $script:EmptyCatalogResponse = '{"GatewayList":{},"sdwanrecord":{"SDWANProfileList":{},"gateway":{}}}'
+
+        # Measured shape of mode 4326 (GET_SDWANPROFILE_STATS): opcodeMessage is itself a JSON
+        # string, decoded a second time.
+        $script:StatsResponse = '{"transactionID":"1687","status":200,"opcodeMessage":"{\"1\":{\"1\":{\"data\":\"12345\",\"weight\":1,\"connection\":3}}}"}'
+        $script:StatsErrorResponse = '{"transactionID":"1690","status":501,"opcodeMessage":"Missing Parameters"}'
+    }
+
+    It 'Should return one object per profile/gateway pair with the mapped, typed properties' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=300*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogResponse } }
+            if ($Body -like 'mode=4326*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:StatsResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosSDWANPerformance @conn
+
+        $result.ProfileId | Should -Be '1'
+        $result.ProfileName | Should -Be 'BranchProfile'
+        $result.GatewayId | Should -Be '1'
+        $result.GatewayName | Should -Be 'BranchGateway'
+        $result.Connections | Should -Be 3
+        $result.Connections | Should -BeOfType [long]
+        $result.DataTransferBytes | Should -Be 12345
+        $result.DataTransferBytes | Should -BeOfType [long]
+        $result.Weight | Should -Be 1
+        $result.Weight | Should -BeOfType [int]
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -like 'mode=300&json=*&operation=4318'
+        }
+    }
+
+    It 'Should return an empty array, without throwing, when no SD-WAN profile is configured' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=300*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:EmptyCatalogResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = @(Get-SfosSDWANPerformance @conn)
+
+        $result.Count | Should -Be 0
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 0 -Exactly -ParameterFilter {
+            $Body -like 'mode=4326*'
+        }
+    }
+
+    It 'Should return an empty array for a -ProfileId/-ProfileName that matches nothing' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=300*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogResponse } }
+            if ($Body -like 'mode=4326*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:StatsResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = @(Get-SfosSDWANPerformance -ProfileId '9999' @conn)
+        $result.Count | Should -Be 0
+
+        $result2 = @(Get-SfosSDWANPerformance -ProfileName 'NoSuchProfile' @conn)
+        $result2.Count | Should -Be 0
+    }
+
+    It 'Should throw when the appliance reports a non-200 status for the profile statistics call' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=300*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogResponse } }
+            if ($Body -like 'mode=4326*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:StatsErrorResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        { Get-SfosSDWANPerformance @conn } | Should -Throw '*Missing Parameters*'
+    }
+
+    It 'Should bind -ProfileName from Get-SfosSDWANProfile output by property name (Name alias)' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=300*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogResponse } }
+            if ($Body -like 'mode=4326*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:StatsResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $piped = [PSCustomObject]@{ Name = 'BranchProfile' }
+        $result = @($piped | Get-SfosSDWANPerformance @conn)
+
+        $result.Count | Should -Be 1
+        $result[0].ProfileName | Should -Be 'BranchProfile'
     }
 }

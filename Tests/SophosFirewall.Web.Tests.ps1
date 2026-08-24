@@ -39,8 +39,8 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 54 functions' {
-        (Get-Module SophosFirewall.Web).ExportedFunctions.Count | Should -Be 54
+    It 'Should export exactly 55 functions' {
+        (Get-Module SophosFirewall.Web).ExportedFunctions.Count | Should -Be 55
     }
 
     Context 'Private helpers are not exported' {
@@ -1198,6 +1198,77 @@ Describe 'Remove-SfosWebFilterCategory' {
 
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Web -Times 1 -Exactly -ParameterFilter {
             $InnerXml -match '<Remove>' -and $InnerXml -match '<Name>LocalCat</Name>'
+        }
+    }
+}
+
+Describe 'Resolve-SfosWebFilterCategory' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+
+        $script:LoginOkJson = '{"status":200}'
+        $script:CsrfHtml = '<html><script>Cyberoam.c' + '$rFt0k3n' + " = 'tok123';</script></html>"
+
+        # Measured shape: {"totalRecords":"1","records":[{"name":...,"description":...,"id":...,"isdefault":...}]}
+        $script:CategorizedResponse = '{"totalRecords":"1","records":[{"name":"Search Engines","description":"Sites supporting searching the Web","id":64,"isdefault":1}]}'
+        $script:EmptyResponse = '{"totalRecords":"0","records":[]}'
+    }
+
+    It 'Should return one object per address with the mapped properties' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=498*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CategorizedResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Resolve-SfosWebFilterCategory -Url 'www.google.com' @conn
+
+        $result.Url | Should -Be 'www.google.com'
+        $result.Category | Should -Be 'Search Engines'
+        $result.Description | Should -Be 'Sites supporting searching the Web'
+        $result.CategoryId | Should -Be 64
+        $result.CategoryId | Should -BeOfType [int]
+        $result.IsDefault | Should -Be $true
+        $result.IsDefault | Should -BeOfType [bool]
+    }
+
+    It 'Should return no object for an address the firewall does not classify' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=498*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:EmptyResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = @(Resolve-SfosWebFilterCategory -Url 'nosuchdomain.invalid' @conn)
+
+        $result.Count | Should -Be 0
+    }
+
+    It 'Should open the web admin session once and reuse it for every piped address' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=498*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CategorizedResponse } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $results = @('www.a.test', 'www.b.test', 'www.c.test') | Resolve-SfosWebFilterCategory @conn
+
+        $results.Count | Should -Be 3
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -like 'mode=151*'
+        }
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 3 -Exactly -ParameterFilter {
+            $Body -like 'mode=498*'
         }
     }
 }
