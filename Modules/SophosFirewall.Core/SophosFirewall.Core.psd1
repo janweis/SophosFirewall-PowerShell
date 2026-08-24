@@ -22,8 +22,8 @@
         'Invoke-SfosWebAdminRequest',
         'Invoke-SfosWebAdminRestRequest',
         'Connect-SfosCliConsole',
-        'Send-SfosCliInput',
-        'Receive-SfosCliOutput',
+        'Send-SfosCliConsoleInput',
+        'Receive-SfosCliConsoleOutput',
         'Disconnect-SfosCliConsole'
     )
     

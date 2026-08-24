@@ -48,8 +48,24 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 100 functions' {
-        (Get-Module SophosFirewall.Network).ExportedFunctions.Count | Should -Be 100
+    It 'Manifest FunctionsToExport should match the functions the loaded module actually exports, with no duplicates' {
+        $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
+        $manifestPath = Join-Path $modulesDir 'SophosFirewall.Network\SophosFirewall.Network.psd1'
+
+        $originalModulePath = $env:PSModulePath
+        $env:PSModulePath = "$modulesDir;$originalModulePath"
+        try {
+            $manifest = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
+        }
+        finally {
+            $env:PSModulePath = $originalModulePath
+        }
+
+        $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+        $moduleFunctions = @((Get-Module SophosFirewall.Network).ExportedFunctions.Keys)
+
+        @($manifestFunctions | Group-Object | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @($manifestFunctions | Sort-Object) | Should -Be @($moduleFunctions | Sort-Object)
     }
 
     Context 'Private helpers are not exported' {
@@ -2833,6 +2849,97 @@ Describe 'DHCPRelay Get/New/Set/Remove (XML level only)' {
                 $InnerXml -match '<Remove>' -and $InnerXml -match '<Name>Relay9</Name>'
             }
         }
+    }
+}
+
+Describe 'Get-SfosInterfaceStatus' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Network -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'carries the connection parameters in the fixed order and types, with no ShouldProcess' {
+        $cmd = Get-Command Get-SfosInterfaceStatus -Module SophosFirewall.Network
+        $expectedTypes = [ordered]@{
+            Firewall             = [string]
+            Port                 = [int]
+            Username             = [string]
+            Password             = [securestring]
+            SkipCertificateCheck = [switch]
+            Session              = [object]
+        }
+        $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
+        $connKeys | Should -Be @($expectedTypes.Keys)
+        foreach ($name in $expectedTypes.Keys) {
+            $cmd.Parameters[$name].ParameterType | Should -Be $expectedTypes[$name]
+        }
+        $cmd.Parameters.Keys | Should -Not -Contain 'WhatIf'
+    }
+
+    It 'requests mode 1322 with the ifaceDetail requestObj as an AJAX request' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Network -MockWith {
+            [PSCustomObject]@{ ifaceDetail = [PSCustomObject]@{ interfaceListStatus = [PSCustomObject]@{} } }
+        }
+
+        Get-SfosInterfaceStatus @conn | Out-Null
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Network -Times 1 -Exactly -ParameterFilter {
+            $Mode -eq 1322 -and $RequestObject -eq '{"ifaceDetail":1}' -and $AjaxRequest
+        }
+    }
+
+    It 'parses Hardware/MacAddress/Status/Connected/Speed/Duplex/Mtu, sorted by Hardware' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Network -MockWith {
+            [PSCustomObject]@{
+                ifaceDetail = [PSCustomObject]@{
+                    interfaceListStatus = [PSCustomObject]@{
+                        Port2 = [PSCustomObject]@{ mac = '00:11:22:33:44:56'; status = 'Unplugged'; interfaceSpeed = '0'; mtu = '1500' }
+                        Port1 = [PSCustomObject]@{ mac = '00:11:22:33:44:55'; status = 'Connected, 10000 Mbps - Full Duplex, FEC off'; interfaceSpeed = '0'; mtu = '1500' }
+                    }
+                }
+            }
+        }
+
+        $result = @(Get-SfosInterfaceStatus @conn)
+
+        $result.Count | Should -Be 2
+        $result[0].Hardware | Should -Be 'Port1'
+        $result[0].MacAddress | Should -Be '00:11:22:33:44:55'
+        $result[0].Connected | Should -BeTrue
+        $result[0].Speed | Should -Be '10000 Mbps'
+        $result[0].Duplex | Should -Be 'Full Duplex'
+        $result[0].Mtu | Should -Be 1500
+        $result[1].Hardware | Should -Be 'Port2'
+        $result[1].Connected | Should -BeFalse
+        $result[1].Speed | Should -BeNullOrEmpty
+        $result[1].Duplex | Should -BeNullOrEmpty
+    }
+
+    It 'returns @(), not $null, when interfaceListStatus is empty' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Network -MockWith {
+            [PSCustomObject]@{ ifaceDetail = [PSCustomObject]@{ interfaceListStatus = $null } }
+        }
+
+        $result = @(Get-SfosInterfaceStatus @conn)
+
+        $result.Count | Should -Be 0
     }
 }
 

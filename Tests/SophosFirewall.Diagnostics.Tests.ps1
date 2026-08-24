@@ -113,8 +113,8 @@
     variant of the same view; -AsJson sets no type name at all; and a record missing one of a
     view's columns (out_interface) formats without error.
 
-    Invoke-SfosCliCommand reaches the device console, a third access path implemented in
-    SophosFirewall.Core as Connect-SfosCliConsole, Send-SfosCliInput, Receive-SfosCliOutput and
+    Invoke-SfosCliConsoleCommand reaches the device console, a third access path implemented in
+    SophosFirewall.Core as Connect-SfosCliConsole, Send-SfosCliConsoleInput, Receive-SfosCliConsoleOutput and
     Disconnect-SfosCliConsole; those four are mocked at their call site inside this module, the
     same way Invoke-SfosApi is mocked above. Coverage: the menu navigation (sending '4' then
     Enter) runs once before the command; -SkipMenu omits it; the command's own echo and the
@@ -168,13 +168,13 @@ if (-not (Test-Path $script:ModulePath)) {
 Import-Module $CoreModulePath -Force
 Import-Module $script:ModulePath -Force
 
-# The device console transport (Connect-SfosCliConsole, Send-SfosCliInput, Receive-
+# The device console transport (Connect-SfosCliConsole, Send-SfosCliConsoleInput, Receive-
 # SfosCliOutput, Disconnect-SfosCliConsole) is being added to SophosFirewall.Core separately.
 # Until that lands, this suite defines them here with the agreed signature so Invoke-
 # SfosCliCommand's tests below can mock them with working parameter binding. Once Core exports
 # the real functions, Get-Command finds them first and this block is skipped.
 if (-not (Get-Command Connect-SfosCliConsole -ErrorAction SilentlyContinue)) {
-    Write-Warning 'SophosFirewall.Core does not export the device console transport (Connect-SfosCliConsole/Send-SfosCliInput/Receive-SfosCliOutput/Disconnect-SfosCliConsole) yet - defining stand-in functions with the agreed signature for this test run.'
+    Write-Warning 'SophosFirewall.Core does not export the device console transport (Connect-SfosCliConsole/Send-SfosCliConsoleInput/Receive-SfosCliConsoleOutput/Disconnect-SfosCliConsole) yet - defining stand-in functions with the agreed signature for this test run.'
 
     function Connect-SfosCliConsole {
         param(
@@ -187,7 +187,7 @@ if (-not (Get-Command Connect-SfosCliConsole -ErrorAction SilentlyContinue)) {
         )
     }
 
-    function Send-SfosCliInput {
+    function Send-SfosCliConsoleInput {
         [CmdletBinding(DefaultParameterSetName = 'Text')]
         param(
             [Parameter(Mandatory)]
@@ -201,7 +201,7 @@ if (-not (Get-Command Connect-SfosCliConsole -ErrorAction SilentlyContinue)) {
         )
     }
 
-    function Receive-SfosCliOutput {
+    function Receive-SfosCliConsoleOutput {
         param(
             [Parameter(Mandatory)]
             [object]$CliSession,
@@ -231,11 +231,16 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 8 functions' {
-        (Get-Module SophosFirewall.Diagnostics).ExportedFunctions.Count | Should -Be 8
+    It 'Should export every function exactly once - no function missing, none exported twice' {
+        $exported = @((Get-Module SophosFirewall.Diagnostics).ExportedFunctions.Keys)
+        $exported.Count | Should -BeGreaterThan 0
+        @($exported | Sort-Object -Unique).Count | Should -Be $exported.Count
+        foreach ($mustHave in 'Get-SfosSupportAccess', 'Set-SfosSupportAccess', 'Get-SfosLog', 'Get-SfosLogCategory') {
+            $exported | Should -Contain $mustHave
+        }
     }
 
-    It 'Manifest FunctionsToExport should list exactly 8 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport lists each exported function exactly once, matching the loaded module - the count itself is not asserted, since it grows with every new cmdlet' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.Diagnostics\SophosFirewall.Diagnostics.psd1'
 
@@ -248,8 +253,20 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 8
-        @($manifest.ExportedFunctions.Keys | Sort-Object) | Should -Be @('Enter-SfosCliConsole', 'Export-SfosLog', 'Get-SfosLog', 'Get-SfosLogCategory', 'Get-SfosSupportAccess', 'Import-SfosLog', 'Invoke-SfosCliCommand', 'Set-SfosSupportAccess')
+        $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+        $loadedFunctions = @((Get-Module SophosFirewall.Diagnostics).ExportedFunctions.Keys)
+
+        # The manifest's own FunctionsToExport array is a plain string list, so a copy-paste
+        # duplicate is possible there even though Get-Module's dictionary cannot hold one.
+        @($manifestFunctions | Sort-Object -Unique).Count | Should -Be $manifestFunctions.Count
+
+        # The manifest and the loaded module agree exactly on what is exported - nothing
+        # listed that does not exist, nothing exported that the manifest omits.
+        @($manifestFunctions | Sort-Object) | Should -Be @($loadedFunctions | Sort-Object)
+
+        foreach ($name in $manifestFunctions) {
+            Get-Command $name -Module SophosFirewall.Diagnostics -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty -Because "FunctionsToExport lists '$name'"
+        }
     }
 }
 
@@ -259,8 +276,14 @@ $script:CmdletParameterCases = @(
     @{ Function = 'Get-SfosLog' }
     @{ Function = 'Get-SfosLogCategory' }
     @{ Function = 'Export-SfosLog' }
-    @{ Function = 'Invoke-SfosCliCommand' }
+    @{ Function = 'Invoke-SfosCliConsoleCommand' }
     @{ Function = 'Enter-SfosCliConsole' }
+    @{ Function = 'Get-SfosHealthCheck' }
+    @{ Function = 'Get-SfosHealthCheckSummary' }
+    @{ Function = 'Set-SfosHealthCheckOverride' }
+    @{ Function = 'Get-SfosServiceStatus' }
+    @{ Function = 'Get-SfosSystemGraph' }
+    @{ Function = 'Get-SfosControlCenter' }
 )
 
 Describe 'Cmdlet existence and parameters' {
@@ -306,8 +329,8 @@ Describe 'Cmdlet existence and parameters' {
         $cmd.Parameters.Keys | Should -Contain 'Confirm'
     }
 
-    It 'Invoke-SfosCliCommand supports ShouldProcess' {
-        $cmd = Get-Command Invoke-SfosCliCommand -Module SophosFirewall.Diagnostics
+    It 'Invoke-SfosCliConsoleCommand supports ShouldProcess' {
+        $cmd = Get-Command Invoke-SfosCliConsoleCommand -Module SophosFirewall.Diagnostics
         $cmd.Parameters.Keys | Should -Contain 'WhatIf'
         $cmd.Parameters.Keys | Should -Contain 'Confirm'
     }
@@ -512,15 +535,15 @@ Describe 'Get-SfosLogCategory' {
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
             if ($Body -like 'mode=151*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson }
             }
             if ($Uri -like '*/webconsole/webpages/index.jsp') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml }
             }
             if ($Body -like 'mode=5002*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLogCategory @conn
@@ -537,9 +560,9 @@ Describe 'Get-SfosLogCategory' {
     It 'throws naming the account and the firewall when the console login answers status -1' {
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
             if ($Body -like 'mode=151*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = '{"status":-1}' }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '{"status":-1}' }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $thrown = $null
@@ -571,15 +594,15 @@ Describe 'Get-SfosLog' {
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
             if ($Body -like 'mode=151*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson }
             }
             if ($Uri -like '*/webconsole/webpages/index.jsp') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml }
             }
             if ($Body -like 'mode=5001*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         Get-SfosLog @conn | Out-Null
@@ -602,9 +625,9 @@ Describe 'Get-SfosLog' {
         } | ConvertTo-Json -Depth 8 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
                 $limit = [int]$bodyObj.limit
@@ -613,9 +636,9 @@ Describe 'Get-SfosLog' {
                         @{ id = $_; log_type = $type } | ConvertTo-Json -Compress
                     })
                 $page = @{ status = 200; limit = $limit; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
-                return [PSCustomObject]@{ StatusCode = 200; Content = $page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Category firewall -MaxRecords 100 @conn -AsJson
@@ -637,15 +660,15 @@ Describe 'Get-SfosLog' {
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
             if ($Body -like 'mode=151*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson }
             }
             if ($Uri -like '*/webconsole/webpages/index.jsp') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml }
             }
             if ($Body -like 'mode=5001*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $warnings = $null
@@ -667,9 +690,9 @@ Describe 'Get-SfosLog' {
         } | ConvertTo-Json -Depth 8 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
                 $limit = [int]$bodyObj.limit
@@ -678,9 +701,9 @@ Describe 'Get-SfosLog' {
                 # returns exactly the requested limit).
                 $records = @(1..$limit | ForEach-Object { @{ id = $_; log_type = 'IPS' } | ConvertTo-Json -Compress })
                 $page = @{ status = 200; limit = $limit; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
-                return [PSCustomObject]@{ StatusCode = 200; Content = $page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $warnings = $null
@@ -699,15 +722,15 @@ Describe 'Get-SfosLog' {
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
             if ($Body -like 'mode=151*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson }
             }
             if ($Uri -like '*/webconsole/webpages/index.jsp') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml }
             }
             if ($Body -like 'mode=5001*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog @conn
@@ -725,10 +748,10 @@ Describe 'Get-SfosLog' {
             $script:Page = @{ status = 200; limit = 50000; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -All @conn -AsJson
@@ -744,10 +767,10 @@ Describe 'Get-SfosLog' {
             $script:Page = @{ status = 200; limit = 50000; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $warnings = $null
@@ -792,11 +815,11 @@ Describe 'Get-SfosLog' {
             } | ConvertTo-Json -Depth 8 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category firewall @conn -AsJson
@@ -819,11 +842,11 @@ Describe 'Get-SfosLog' {
             } | ConvertTo-Json -Depth 8 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category vpn @conn -AsJson
@@ -845,11 +868,11 @@ Describe 'Get-SfosLog' {
             } | ConvertTo-Json -Depth 8 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category ips @conn -AsJson
@@ -872,11 +895,11 @@ Describe 'Get-SfosLog' {
             } | ConvertTo-Json -Depth 8 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category system @conn -AsJson
@@ -901,10 +924,10 @@ Describe 'Get-SfosLog' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Since $script:Since @conn -AsJson
@@ -918,10 +941,10 @@ Describe 'Get-SfosLog' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Since $script:Since @conn -AsJson
@@ -941,10 +964,10 @@ Describe 'Get-SfosLog' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Since $since @conn -AsJson
@@ -959,10 +982,10 @@ Describe 'Get-SfosLog' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Since $since @conn -AsJson
@@ -976,10 +999,10 @@ Describe 'Get-SfosLog' {
         $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog @conn
@@ -996,10 +1019,10 @@ Describe 'Get-SfosLog' {
         $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog @conn
@@ -1019,10 +1042,10 @@ Describe 'Get-SfosLog' {
         $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $formatted = Get-SfosLog @conn
@@ -1043,10 +1066,10 @@ Describe 'Get-SfosLog' {
         $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog @conn -AsJson
@@ -1063,15 +1086,15 @@ Describe 'Get-SfosLog' {
     It 'throws pointing at the missing session instead of returning the login page as data' {
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
             if ($Body -like 'mode=151*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson }
             }
             if ($Uri -like '*/webconsole/webpages/index.jsp') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml }
             }
             if ($Body -like 'mode=5001*') {
-                return [PSCustomObject]@{ StatusCode = 200; Content = '<html><head><link rel="stylesheet" href="loginstylesheet.css"></head></html>' }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '<html><head><link rel="stylesheet" href="loginstylesheet.css"></head></html>' }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $thrown = $null
@@ -1125,14 +1148,14 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
-                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:PollPage }
+                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:PollPage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1184,14 +1207,14 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
-                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:PollPage }
+                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:PollPage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1214,10 +1237,10 @@ Describe 'Get-SfosLog -Follow' {
         $script:UnchangedPage = @{ status = 200; limit = 200; offset = 1; syslog = $backlog } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:UnchangedPage } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:UnchangedPage } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1242,14 +1265,14 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
-                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:PollPage }
+                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:PollPage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1283,14 +1306,14 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
-                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:PollPage }
+                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:PollPage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1309,10 +1332,10 @@ Describe 'Get-SfosLog -Follow' {
         $script:BacklogPage = @{ status = 200; limit = 200; offset = 1; syslog = $backlog } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         try { Get-SfosLog @conn -Follow -PollIntervalSeconds 7 -AsJson | Out-Null } catch {}
@@ -1337,15 +1360,15 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
-                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-                if ($script:Mode5001Calls -eq 2) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginPageHtml } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:PollPage }
+                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+                if ($script:Mode5001Calls -eq 2) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginPageHtml } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:PollPage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1373,12 +1396,12 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
                 if ($script:Mode5001Calls -eq 1) {
-                    return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage }
+                    return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage }
                 }
                 # Every record - at every widened limit - shares one timestamp a second after the
                 # backlog's r1, so the oldest record the call returns always still looks newer
@@ -1388,9 +1411,9 @@ Describe 'Get-SfosLog -Follow' {
                 $limit = [int]$bodyObj.limit
                 $records = @(1..$limit | ForEach-Object { @{ id = "n$_"; datetime = '2026-08-20 10:00:01' } | ConvertTo-Json -Compress })
                 $page = @{ status = 200; limit = $limit; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
-                return [PSCustomObject]@{ StatusCode = 200; Content = $page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $warnings = $null
@@ -1437,15 +1460,15 @@ Describe 'Get-SfosLog -Follow' {
 
         $script:Mode5001Calls = 0
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
             if ($Body -like 'mode=5001*') {
                 $script:Mode5001Calls++
-                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:BacklogPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:PollPage }
+                if ($script:Mode5001Calls -eq 1) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:BacklogPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:PollPage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $results = [System.Collections.Generic.List[object]]::new()
@@ -1486,10 +1509,10 @@ Describe 'Get-SfosLog field filters' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -LogType Firewall @conn -AsJson -WarningAction SilentlyContinue
@@ -1506,10 +1529,10 @@ Describe 'Get-SfosLog field filters' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -MessageLike 'timeout' @conn -AsJson -WarningAction SilentlyContinue
@@ -1527,10 +1550,10 @@ Describe 'Get-SfosLog field filters' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -LogType Firewall, IPS -Status Deny @conn -AsJson -WarningAction SilentlyContinue
@@ -1546,10 +1569,10 @@ Describe 'Get-SfosLog field filters' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -SourceIP '192.0.2.10' @conn -AsJson -WarningAction SilentlyContinue
@@ -1564,10 +1587,10 @@ Describe 'Get-SfosLog field filters' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $allOutput = Get-SfosLog -DestinationPort '8080' @conn -AsJson -Verbose -WarningAction SilentlyContinue 4>&1
@@ -1581,8 +1604,8 @@ Describe 'Get-SfosLog field filters' {
 
     It 'widens the request together with -MaxRecords, exactly like -Category, when a field filter thins the raw records' {
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
                 $limit = [int]$bodyObj.limit
@@ -1593,9 +1616,9 @@ Describe 'Get-SfosLog field filters' {
                         @{ id = $_; log_type = $type } | ConvertTo-Json -Compress
                     })
                 $page = @{ status = 200; limit = $limit; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
-                return [PSCustomObject]@{ StatusCode = 200; Content = $page }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $page }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -LogType Firewall -MaxRecords 100 @conn -AsJson
@@ -1749,11 +1772,11 @@ Describe 'Get-SfosLog field filters' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category firewall @conn
@@ -1770,10 +1793,10 @@ Describe 'Get-SfosLog field filters' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -LogType Firewall @conn
@@ -1786,10 +1809,10 @@ Describe 'Get-SfosLog field filters' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog @conn
@@ -1802,10 +1825,10 @@ Describe 'Get-SfosLog field filters' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $resultAll = Get-SfosLog -Category all @conn
@@ -1822,11 +1845,11 @@ Describe 'Get-SfosLog field filters' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category firewall @conn -AsJson
@@ -1839,11 +1862,11 @@ Describe 'Get-SfosLog field filters' {
             $script:Page = @{ status = 200; limit = 200; offset = 1; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
 
             $result = Get-SfosLog -Category firewall @conn
@@ -1884,10 +1907,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Protocol 'TCP' @conn -AsJson -WarningAction SilentlyContinue
@@ -1903,10 +1926,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Protocol 'ICMP' @conn -AsJson -WarningAction SilentlyContinue
@@ -1922,10 +1945,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -ExcludeProtocol 'TCP' @conn -AsJson -WarningAction SilentlyContinue
@@ -1942,10 +1965,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Text '192.0.2.10' @conn -AsJson -WarningAction SilentlyContinue
@@ -1961,10 +1984,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         # 'port' occurs only inside the field NAME "dst_port" on both records, never inside a
@@ -1983,10 +2006,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Text 'alpha', 'beta' @conn -AsJson -WarningAction SilentlyContinue
@@ -2003,10 +2026,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Text 'alpha' -Status 'Deny' @conn -AsJson -WarningAction SilentlyContinue
@@ -2023,10 +2046,10 @@ Describe 'Get-SfosLog -Protocol and -Text' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -ExcludeText '192.0.2.10' @conn -AsJson -WarningAction SilentlyContinue
@@ -2077,10 +2100,10 @@ Describe 'Get-SfosLog tolerates empty and malformed raw records' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $script:Result = $null
@@ -2098,10 +2121,10 @@ Describe 'Get-SfosLog tolerates empty and malformed raw records' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $allOutput = Get-SfosLog @conn -AsJson -Verbose -WarningAction SilentlyContinue 4>&1
@@ -2145,10 +2168,10 @@ Describe 'Get-SfosLog -MessageLike accepts multiple values' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -MessageLike 'timeout', 'failure' @conn -AsJson -WarningAction SilentlyContinue
@@ -2165,10 +2188,10 @@ Describe 'Get-SfosLog -MessageLike accepts multiple values' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -MessageLike 'timeout' -SourceIP '192.0.2.10' @conn -AsJson -WarningAction SilentlyContinue
@@ -2233,14 +2256,14 @@ Describe 'Get-SfosLog widening retry loop does not lose a match already found on
         $widePage = New-SparseLogPage -Count 700 -MatchIndex -1 -MatchMessage $null
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
-                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:NarrowPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:WidePage }
+                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:NarrowPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:WidePage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
         $script:NarrowPage = $narrowPage
         $script:WidePage = $widePage
@@ -2259,14 +2282,14 @@ Describe 'Get-SfosLog widening retry loop does not lose a match already found on
         $widePage = New-SparseLogPage -Count 700 -MatchIndex 50 -MatchMessage 'connection timeout on port 443' -IdPrefix 'w'
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
-                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:NarrowPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:WidePage }
+                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:NarrowPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:WidePage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
         $script:NarrowPage = $narrowPage
         $script:WidePage = $widePage
@@ -2281,14 +2304,14 @@ Describe 'Get-SfosLog widening retry loop does not lose a match already found on
         $widePage = New-SparseLogPage -Count 700 -MatchIndex -1 -MatchMessage $null
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
-                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:NarrowPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:WidePage }
+                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:NarrowPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:WidePage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
         $script:NarrowPage = $narrowPage
         $script:WidePage = $widePage
@@ -2304,14 +2327,14 @@ Describe 'Get-SfosLog widening retry loop does not lose a match already found on
         $widePage = New-SparseLogPage -Count 700 -MatchIndex -1 -MatchMessage $null
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
             if ($Body -like 'mode=5001*') {
                 $bodyObj = [uri]::UnescapeDataString(($Body -replace '^mode=5001&json=', '')) | ConvertFrom-Json
-                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Content = $script:NarrowPage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = $script:WidePage }
+                if ([int]$bodyObj.limit -eq 600) { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:NarrowPage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:WidePage }
             }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
         $script:NarrowPage = $narrowPage
         $script:WidePage = $widePage
@@ -2352,10 +2375,10 @@ Describe 'Get-SfosLog built-in field filters: negation (Exclude*)' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -ExcludeStatus 'Deny' @conn -AsJson -WarningAction SilentlyContinue
@@ -2372,10 +2395,10 @@ Describe 'Get-SfosLog built-in field filters: negation (Exclude*)' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -ExcludeStatus 'Deny', 'Reject' @conn -AsJson -WarningAction SilentlyContinue
@@ -2392,10 +2415,10 @@ Describe 'Get-SfosLog built-in field filters: negation (Exclude*)' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -Status Deny -ExcludeUser bob @conn -AsJson -WarningAction SilentlyContinue
@@ -2461,10 +2484,10 @@ Describe 'Get-SfosLog -AnyIP and -AnyPort match either side of a connection' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -AnyIP '192.0.2.10' @conn -AsJson -WarningAction SilentlyContinue
@@ -2481,10 +2504,10 @@ Describe 'Get-SfosLog -AnyIP and -AnyPort match either side of a connection' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -AnyPort '8080' @conn -AsJson -WarningAction SilentlyContinue
@@ -2500,10 +2523,10 @@ Describe 'Get-SfosLog -AnyIP and -AnyPort match either side of a connection' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -SourcePort '8080' @conn -AsJson -WarningAction SilentlyContinue
@@ -2520,10 +2543,10 @@ Describe 'Get-SfosLog -AnyIP and -AnyPort match either side of a connection' {
         $script:Page = @{ status = 200; limit = 200; offset = 0; syslog = $records } | ConvertTo-Json -Depth 5 -Compress
 
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:Page } }
-            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Page } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
         }
 
         $result = Get-SfosLog -AnyIP '192.0.2.10' -DestinationPort '443' @conn -AsJson -WarningAction SilentlyContinue
@@ -2533,13 +2556,13 @@ Describe 'Get-SfosLog -AnyIP and -AnyPort match either side of a connection' {
 }
 
 # ------------------------------------------------------------------------------------------
-# Invoke-SfosCliCommand reaches the device console, a third access path implemented in
-# SophosFirewall.Core as Connect-SfosCliConsole/Send-SfosCliInput/Receive-SfosCliOutput/
+# Invoke-SfosCliConsoleCommand reaches the device console, a third access path implemented in
+# SophosFirewall.Core as Connect-SfosCliConsole/Send-SfosCliConsoleInput/Receive-SfosCliConsoleOutput/
 # Disconnect-SfosCliConsole (see this module's own findings file). Those four are mocked here at
 # their call site inside SophosFirewall.Diagnostics - the same pattern already used above for
 # Invoke-SfosApi, a Core-defined function called from this module's own functions.
 
-Describe 'Invoke-SfosCliCommand' {
+Describe 'Invoke-SfosCliConsoleCommand' {
 
     BeforeAll {
         $conn = @{
@@ -2554,8 +2577,8 @@ Describe 'Invoke-SfosCliCommand' {
         Mock -CommandName Connect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith {
             [PSCustomObject]@{ BaseUri = 'https://192.0.2.1:4444'; Banner = 'MAIN MENU' }
         }
-        Mock -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
-        Mock -CommandName Receive-SfosCliOutput -ModuleName SophosFirewall.Diagnostics -MockWith {
+        Mock -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
+        Mock -CommandName Receive-SfosCliConsoleOutput -ModuleName SophosFirewall.Diagnostics -MockWith {
             param($CliSession, $TimeoutSeconds, $Until)
             if ($Until -eq 'console>\s*$') {
                 "show version`r`nSFOS 22.0.0`r`nconsole> "
@@ -2563,17 +2586,17 @@ Describe 'Invoke-SfosCliCommand' {
         }
         Mock -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith { }
 
-        $result = Invoke-SfosCliCommand -Command 'show version' @conn -Confirm:$false
+        $result = Invoke-SfosCliConsoleCommand -Command 'show version' @conn -Confirm:$false
 
         $result | Should -Be 'SFOS 22.0.0'
 
-        Should -Invoke -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
             $Text -eq '4'
         }
-        Should -Invoke -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
             $Text -eq 'show version'
         }
-        Should -Invoke -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -Times 2 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -Times 2 -Exactly -ParameterFilter {
             $Key -eq 'Enter'
         }
         Should -Invoke -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly
@@ -2583,15 +2606,15 @@ Describe 'Invoke-SfosCliCommand' {
         Mock -CommandName Connect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith {
             [PSCustomObject]@{ BaseUri = 'https://192.0.2.1:4444'; Banner = 'console> ' }
         }
-        Mock -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
-        Mock -CommandName Receive-SfosCliOutput -ModuleName SophosFirewall.Diagnostics -MockWith {
+        Mock -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
+        Mock -CommandName Receive-SfosCliConsoleOutput -ModuleName SophosFirewall.Diagnostics -MockWith {
             "show version`r`nSFOS 22.0.0`r`nconsole> "
         }
         Mock -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith { }
 
-        Invoke-SfosCliCommand -Command 'show version' -SkipMenu @conn -Confirm:$false | Out-Null
+        Invoke-SfosCliConsoleCommand -Command 'show version' -SkipMenu @conn -Confirm:$false | Out-Null
 
-        Should -Invoke -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
             $Text -eq '4'
         }
     }
@@ -2600,31 +2623,31 @@ Describe 'Invoke-SfosCliCommand' {
         Mock -CommandName Connect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith {
             [PSCustomObject]@{ BaseUri = 'https://192.0.2.1:4444'; Banner = 'MAIN MENU' }
         }
-        Mock -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -MockWith {
+        Mock -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -MockWith {
             param($CliSession, $Text, $Key)
             if ($PSBoundParameters.ContainsKey('Text') -and $Text -ne '4') {
                 throw 'device console rejected the command'
             }
         }
-        Mock -CommandName Receive-SfosCliOutput -ModuleName SophosFirewall.Diagnostics -MockWith { 'console> ' }
+        Mock -CommandName Receive-SfosCliConsoleOutput -ModuleName SophosFirewall.Diagnostics -MockWith { 'console> ' }
         Mock -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith { }
 
-        { Invoke-SfosCliCommand -Command 'show version' @conn -Confirm:$false } | Should -Throw '*device console rejected the command*'
+        { Invoke-SfosCliConsoleCommand -Command 'show version' @conn -Confirm:$false } | Should -Throw '*device console rejected the command*'
 
         Should -Invoke -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly
     }
 
     It 'reuses a supplied -CliSession and does not close it' {
         Mock -CommandName Connect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith { }
-        Mock -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
-        Mock -CommandName Receive-SfosCliOutput -ModuleName SophosFirewall.Diagnostics -MockWith {
+        Mock -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
+        Mock -CommandName Receive-SfosCliConsoleOutput -ModuleName SophosFirewall.Diagnostics -MockWith {
             "show version`r`nSFOS 22.0.0`r`nconsole> "
         }
         Mock -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith { }
 
         $existingSession = [PSCustomObject]@{ BaseUri = 'https://192.0.2.1:4444'; Banner = 'MAIN MENU' }
 
-        $result = Invoke-SfosCliCommand -Command 'show version' -CliSession $existingSession -SkipMenu -Confirm:$false
+        $result = Invoke-SfosCliConsoleCommand -Command 'show version' -CliSession $existingSession -SkipMenu -Confirm:$false
 
         $result | Should -Be 'SFOS 22.0.0'
         Should -Invoke -CommandName Connect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly
@@ -2635,16 +2658,16 @@ Describe 'Invoke-SfosCliCommand' {
         Mock -CommandName Connect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith {
             [PSCustomObject]@{ BaseUri = 'https://192.0.2.1:4444'; Banner = 'MAIN MENU' }
         }
-        Mock -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
-        Mock -CommandName Receive-SfosCliOutput -ModuleName SophosFirewall.Diagnostics -MockWith { 'console> ' }
+        Mock -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -MockWith { }
+        Mock -CommandName Receive-SfosCliConsoleOutput -ModuleName SophosFirewall.Diagnostics -MockWith { 'console> ' }
         Mock -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -MockWith { }
 
-        Invoke-SfosCliCommand -Command 'reboot' @conn -WhatIf
+        Invoke-SfosCliConsoleCommand -Command 'reboot' @conn -WhatIf
 
-        Should -Invoke -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
             $Text -eq '4'
         }
-        Should -Invoke -CommandName Send-SfosCliInput -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Send-SfosCliConsoleInput -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
             $Text -eq 'reboot'
         }
         Should -Invoke -CommandName Disconnect-SfosCliConsole -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly
@@ -2693,11 +2716,11 @@ Describe 'Export-SfosLog / Import-SfosLog' {
         # later run phase.
         function New-SampleConsoleMock {
             Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson } }
-                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml } }
-                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:FirewallCatalogJson } }
-                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Content = $script:SamplePage } }
-                return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+                if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+                if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+                if ($Body -like 'mode=5002*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:FirewallCatalogJson } }
+                if ($Body -like 'mode=5001*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:SamplePage } }
+                return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
             }
         }
     }
@@ -2886,6 +2909,449 @@ Describe 'Export-SfosLog / Import-SfosLog' {
         Set-Content -Path $path -Value 'this is not json {{{'
 
         { Import-SfosLog -Path $path } | Should -Throw "*$path*"
+    }
+}
+
+# ------------------------------------------------------------------------------------------
+# Get-SfosHealthCheck / Get-SfosHealthCheckSummary / Set-SfosHealthCheckOverride reach the
+# undocumented JSON REST interface through SophosFirewall.Core's Connect-SfosWebAdmin and
+# Invoke-SfosWebAdminRestRequest. Under Windows PowerShell 5.1, Invoke-SfosWebAdminRestRequest
+# builds its own [Net.HttpWebRequest] instead of calling Invoke-WebRequest (see Core's own
+# findings file), so mocking Invoke-WebRequest cannot reach it - both Core cmdlets are mocked
+# directly at the point this module calls them instead, which is also where a plain read/write
+# boundary for this transport actually is.
+
+Describe 'Get-SfosHealthCheck / Get-SfosHealthCheckSummary / Set-SfosHealthCheckOverride' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = '192.0.2.1'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+
+        $script:FakeWebAdmin = [PSCustomObject]@{
+            BaseUri              = 'https://192.0.2.1:4444'
+            WebSession           = $null
+            Csrf                 = 'tok123'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'tok123'
+        }
+
+        $script:PoliciesResponse = [PSCustomObject]@{
+            items = @(
+                [PSCustomObject]@{
+                    id             = 'id-1'
+                    policy         = 'Enable NDR essentials'
+                    policyKey      = 'NdrEssentials'
+                    module         = 'Rules and Policies'
+                    standards      = @('CIS')
+                    severity       = 'high'
+                    status         = 'nonCompliant'
+                    overriddenStatus = $null
+                    createdAt      = '2026-08-01T00:00:00Z'
+                    updatedAt      = ''
+                }
+                [PSCustomObject]@{
+                    id             = 'id-2'
+                    policy         = 'Some other check'
+                    policyKey      = 'SomeOtherCheck'
+                    module         = 'Some Module'
+                    standards      = @('CIS', 'Recommended')
+                    severity       = 'low'
+                    status         = 'compliant'
+                    overriddenStatus = 'compliant'
+                    createdAt      = '2026-08-02T00:00:00Z'
+                    updatedAt      = '2026-08-03T00:00:00Z'
+                }
+            )
+        }
+    }
+
+    Context 'Get-SfosHealthCheck' {
+
+        It 'returns one object per policy with the properties and types parsed from the REST response' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith { $script:PoliciesResponse }
+
+            $result = Get-SfosHealthCheck @conn
+
+            @($result).Count | Should -Be 2
+
+            $first = $result | Where-Object PolicyKey -eq 'NdrEssentials'
+            $first.Policy | Should -Be 'Enable NDR essentials'
+            $first.Module | Should -Be 'Rules and Policies'
+            @($first.Standard) | Should -Be @('CIS')
+            $first.Severity | Should -Be 'high'
+            $first.Status | Should -Be 'nonCompliant'
+            $first.Overridden | Should -Be $false
+            $first.Id | Should -Be 'id-1'
+            $first.CreatedAt | Should -BeOfType [datetime]
+            $first.CreatedAt.Year | Should -Be 2026
+            $first.UpdatedAt | Should -BeNullOrEmpty
+
+            $second = $result | Where-Object PolicyKey -eq 'SomeOtherCheck'
+            $second.Overridden | Should -Be $true
+            $second.UpdatedAt | Should -BeOfType [datetime]
+            @($second.Standard) | Should -Be @('CIS', 'Recommended')
+        }
+
+        It 'combines -Severity and -Status as AND, matching only the policy that satisfies both' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith { $script:PoliciesResponse }
+
+            $result = Get-SfosHealthCheck -Severity high -Status nonCompliant @conn
+
+            @($result).Count | Should -Be 1
+            $result[0].PolicyKey | Should -Be 'NdrEssentials'
+        }
+
+        It 'returns an empty array, not null, when the appliance reports no health checks' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith { [PSCustomObject]@{ items = @() } }
+
+            $result = Get-SfosHealthCheck @conn
+
+            @($result).Count | Should -Be 0
+        }
+    }
+
+    Context 'Get-SfosHealthCheckSummary' {
+
+        It 'returns the total and per-severity counts parsed from the REST response' {
+            $summary = [PSCustomObject]@{
+                totalPolicyCount        = 31
+                compliantPolicyCount    = 16
+                nonCompliantPolicyCount = 15
+                overriddenPolicyCount   = 0
+                countBySeverity         = [PSCustomObject]@{
+                    compliantHighRisk      = 3
+                    nonCompliantHighRisk   = 2
+                    overriddenHighRisk     = 0
+                    compliantMediumRisk    = 5
+                    nonCompliantMediumRisk = 4
+                    overriddenMediumRisk   = 0
+                    compliantLowRisk       = 6
+                    nonCompliantLowRisk    = 7
+                    overriddenLowRisk      = 0
+                    compliantVeryLowRisk   = 2
+                    nonCompliantVeryLowRisk = 2
+                    overriddenVeryLowRisk  = 0
+                }
+            }
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith { $summary }
+
+            $result = Get-SfosHealthCheckSummary @conn
+
+            $result.Total | Should -Be 31
+            $result.Compliant | Should -Be 16
+            $result.NonCompliant | Should -Be 15
+            $result.Overridden | Should -Be 0
+            @($result.BySeverity).Count | Should -Be 4
+            $high = $result.BySeverity | Where-Object Severity -eq 'high'
+            $high.Compliant | Should -Be 3
+            $high.NonCompliant | Should -Be 2
+        }
+    }
+
+    Context 'Set-SfosHealthCheckOverride' {
+
+        It 'supports ShouldProcess' {
+            $cmd = Get-Command Set-SfosHealthCheckOverride -Module SophosFirewall.Diagnostics
+            $cmd.Parameters.Keys | Should -Contain 'WhatIf'
+            $cmd.Parameters.Keys | Should -Contain 'Confirm'
+        }
+
+        It 'an unknown PolicyKey throws and never sends a write' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith {
+                if ($Method -eq 'Patch') { throw 'Set-SfosHealthCheckOverride test: unexpected write call' }
+                $script:PoliciesResponse
+            }
+
+            { Set-SfosHealthCheckOverride -PolicyKey 'DoesNotExist' -Overridden $true -Confirm:$false @conn } | Should -Throw '*DoesNotExist*'
+
+            Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
+                $Method -eq 'Patch'
+            }
+        }
+
+        It '-WhatIf reads the current policy list but never sends the override' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith {
+                if ($Method -eq 'Patch') { throw 'Set-SfosHealthCheckOverride test: unexpected write call' }
+                $script:PoliciesResponse
+            }
+
+            Set-SfosHealthCheckOverride -PolicyKey 'NdrEssentials' -Overridden $true -WhatIf @conn
+
+            Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
+                $Method -eq 'Patch'
+            }
+        }
+
+        It 'sets the override, sending overriddenStatus compliant for the resolved id' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith {
+                if ($Method -eq 'Patch') { return [PSCustomObject]@{ overriddenStatus = 'compliant' } }
+                $script:PoliciesResponse
+            }
+
+            Set-SfosHealthCheckOverride -PolicyKey 'NdrEssentials' -Overridden $true -Confirm:$false @conn
+
+            Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -Times 1 -Exactly -ParameterFilter {
+                $Method -eq 'Patch' -and $Path -eq '/firewall-health-check/policies/id-1' -and $Body.overriddenStatus -eq 'compliant'
+            }
+        }
+
+        It 'a check already in the requested state is left untouched' {
+            Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Diagnostics -MockWith { $script:FakeWebAdmin }
+            Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -MockWith {
+                if ($Method -eq 'Patch') { throw 'Set-SfosHealthCheckOverride test: unexpected write call' }
+                $script:PoliciesResponse
+            }
+
+            # SomeOtherCheck already carries overriddenStatus = 'compliant', so -Overridden $true
+            # is already the current state.
+            Set-SfosHealthCheckOverride -PolicyKey 'SomeOtherCheck' -Overridden $true -Confirm:$false @conn
+
+            Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Diagnostics -Times 0 -Exactly -ParameterFilter {
+                $Method -eq 'Patch'
+            }
+        }
+    }
+}
+
+# ------------------------------------------------------------------------------------------
+# Get-SfosServiceStatus, Get-SfosSystemGraph and Get-SfosControlCenter reach the web admin
+# console's Controller endpoint through Connect-SfosWebAdmin/Invoke-SfosWebAdminRequest, the
+# same transport the log viewer above uses and always through plain Invoke-WebRequest
+# regardless of PowerShell version - so, exactly like the log viewer tests, Invoke-WebRequest
+# is mocked in SophosFirewall.Core's scope, distinguishing the login/CSRF steps from the data
+# call by $Uri/$Body.
+
+Describe 'Get-SfosServiceStatus' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = '192.0.2.1'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+
+        $script:LoginOkJson = '{"status":200}'
+        $script:CsrfHtml = '<html><script>Cyberoam.c' + '$rFt0k3n' + " = 'tok123';</script></html>"
+    }
+
+    It 'returns one object per service with Name, Status and Managed, sorted by Name' {
+        $serviceMap = @{
+            IPSEngine = @{ name = 'IPSEngine'; status = 'RUNNING'; managed = $true }
+            Antivirus = @{ name = 'Antivirus'; status = 'STOPPED'; managed = $false }
+        } | ConvertTo-Json -Compress
+        $script:Mode1329Response = @{ transactionID = 1; status = 200; opcodeMessage = $serviceMap } | ConvertTo-Json -Depth 5 -Compress
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'text/html' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=1329*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Mode1329Response } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosServiceStatus @conn
+
+        @($result).Count | Should -Be 2
+        $result[0].Name | Should -Be 'Antivirus'
+        $result[0].Status | Should -Be 'STOPPED'
+        $result[0].Managed | Should -BeOfType [bool]
+        $result[0].Managed | Should -Be $false
+        $result[1].Name | Should -Be 'IPSEngine'
+        $result[1].Status | Should -Be 'RUNNING'
+        $result[1].Managed | Should -Be $true
+    }
+
+    It 'returns an empty array, not null, when the appliance reports no services' {
+        $script:Mode1329Response = @{ transactionID = 1; status = 200; opcodeMessage = '{}' } | ConvertTo-Json -Depth 5 -Compress
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'text/html' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=1329*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Mode1329Response } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosServiceStatus @conn
+
+        @($result).Count | Should -Be 0
+    }
+
+    It '-Overall maps the appliance''s numeric code to ok/warning/alert' {
+        $script:Mode1329Response = @{ transactionID = 1; status = 200; opcodeMessage = '1' } | ConvertTo-Json -Compress
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=1329*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Mode1329Response } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosServiceStatus -Overall @conn
+
+        $result.Status | Should -Be 'ok'
+        $result.RawValue | Should -Be '1'
+    }
+
+    It '-Overall throws on a value it does not recognise, naming it as unrecognised' {
+        $script:Mode1329Response = @{ transactionID = 1; status = 200; opcodeMessage = '9' } | ConvertTo-Json -Compress
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=1329*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Mode1329Response } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        { Get-SfosServiceStatus -Overall @conn } | Should -Throw '*unrecognised*'
+    }
+}
+
+Describe 'Get-SfosSystemGraph' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = '192.0.2.1'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+
+        $script:LoginOkJson = '{"status":200}'
+        $script:CsrfHtml = '<html><script>Cyberoam.c' + '$rFt0k3n' + " = 'tok123';</script></html>"
+    }
+
+    It 'parses series, values, TotalMemory and the appliance clock for -Type memory' {
+        $script:GraphXml = '<root><chart total_mem="4294967296"><xaxis lastreadtime="2026-08-20 10:00:00" duration="00:05:00" /><yaxis><set label="Language.Free" format="byte" min="100" max="500" average="300" current="250"><x>[100.5,200.25]</x></set></yaxis></chart></root>'
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=557*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'text/xml; charset=utf-8' }; Content = $script:GraphXml } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosSystemGraph -Type memory -Period hourly @conn
+
+        @($result).Count | Should -Be 1
+        $result.Series | Should -Be 'Free'
+        $result.Unit | Should -Be 'byte'
+        $result.Min | Should -Be 100
+        $result.Max | Should -Be 500
+        $result.Average | Should -Be 300
+        $result.Current | Should -Be 250
+        @($result.Values) | Should -Be @(100.5, 200.25)
+        $result.TotalMemory | Should -Be 4294967296
+        $result.LastReadTime | Should -BeOfType [datetime]
+        $result.LastReadTime.Kind | Should -Be ([DateTimeKind]::Unspecified)
+        $result.Interval | Should -Be (New-TimeSpan -Minutes 5)
+    }
+
+    It 'leaves TotalMemory $null for a graph type other than memory' {
+        $script:GraphXml = '<root><chart><xaxis lastreadtime="2026-08-20 10:00:00" duration="00:05:00" /><yaxis><set label="Language.User" format="" min="0" max="100" average="10" current="5"><x>[1,2,3]</x></set></yaxis></chart></root>'
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=557*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'text/xml; charset=utf-8' }; Content = $script:GraphXml } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosSystemGraph -Type cpu -Period hourly @conn
+
+        $result.Series | Should -Be 'User'
+        $result.TotalMemory | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-SfosControlCenter' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = '192.0.2.1'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+
+        $script:LoginOkJson = '{"status":200}'
+        $script:CsrfHtml = '<html><script>Cyberoam.c' + '$rFt0k3n' + " = 'tok123';</script></html>"
+
+        $liveConnRecords = @(
+            @{ count = '1'; username = 'u1'; bytesin = '100'; bytesout = '200' }
+            @{ count = '2'; username = 'u2'; bytesin = '300'; bytesout = '400' }
+        ) | ConvertTo-Json -Compress
+
+        $mode1322Payload = [ordered]@{
+            cpuInfo             = @{ cores = '4' }
+            uptime              = @{ systemuptime = "0 day, 3 hours, 49 minutes`n" }
+            haInfo              = @{ currMode = 'Standalone'; haMode = '0'; haConfigMode = '1'; peerConnection = '0' }
+            centralInfo         = @{ cmstatus = 'Unmanaged'; joinmethod = ''; managedsince = 'August 20, 2026 08:15:55'; accountname = 'secret-account'; email = 'secret@example.test' }
+            liveUsers           = @{ count = '5' }
+            remoteUsers         = @{ count = '2' }
+            wirelessAPStatus    = @{ total = '3'; pending = '1'; active = '2' }
+            hbStatus            = @{ registered = $true; hbEnabled = $true }
+            policyCount         = @{ business = '10'; user = '5'; network = '20' }
+            policyMetaCount     = @{ new = '1'; unused = '2'; disabled = '3'; changed = '4' }
+            allowedWebsites     = @{ count = '100' }
+            blockedWebsites     = @{ count = '50' }
+            blockedWebMalware   = @{ count = '5' }
+            blockedEmailMalware = @{ count = '3' }
+            spamEmail           = @{ count = '20'; spam = '20' }
+            intrusionAttacks    = @{ count = '7' }
+            liveConnections     = @{ records = $liveConnRecords }
+            userThreatQuotient  = @{ count = '-1' }
+        }
+        $script:Mode1322Response = $mode1322Payload | ConvertTo-Json -Depth 6 -Compress
+        $script:Mode1328Response = @{ redStatus = @{ total = '2'; active = '1' } } | ConvertTo-Json -Compress
+    }
+
+    It 'reads uptime, counters, live connection totals, high availability and RED status in a single call' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:LoginOkJson } }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:CsrfHtml } }
+            if ($Body -like 'mode=1322*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Mode1322Response } }
+            if ($Body -like 'mode=1328*') { return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = $script:Mode1328Response } }
+            return [PSCustomObject]@{ StatusCode = 200; Headers = @{ 'Content-Type' = 'application/json' }; Content = '' }
+        }
+
+        $result = Get-SfosControlCenter @conn
+
+        $result.Uptime | Should -Be (New-Object TimeSpan -ArgumentList 0, 3, 49, 0)
+        $result.UptimeText | Should -Be '0 day, 3 hours, 49 minutes'
+        $result.CpuCores | Should -Be 4
+        $result.LiveUsers | Should -Be 5
+        $result.RemoteUsers | Should -Be 2
+        $result.WirelessAP.Total | Should -Be 3
+        $result.WirelessAP.Active | Should -Be 2
+        $result.SecurityHeartbeat.Registered | Should -Be $true
+        $result.FirewallRule.Business | Should -Be 10
+        $result.FirewallRule.New | Should -Be 1
+        $result.Traffic.AllowedWebsites | Should -Be 100
+        $result.Traffic.IntrusionAttacks | Should -Be 7
+        $result.LiveConnection.Count | Should -Be 3
+        $result.LiveConnection.BytesIn | Should -Be 400
+        $result.LiveConnection.BytesOut | Should -Be 600
+        $result.UserThreatQuotient | Should -BeNullOrEmpty
+        $result.HighAvailability.CurrentMode | Should -Be 'Standalone'
+        $result.SophosCentral.ManagedSince | Should -BeOfType [datetime]
+        $result.SophosCentral.ManagedSince.Year | Should -Be 2026
+        $result.Red.Total | Should -Be 2
+        $result.Red.Active | Should -Be 1
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -like 'mode=1322*'
+        }
     }
 }
 

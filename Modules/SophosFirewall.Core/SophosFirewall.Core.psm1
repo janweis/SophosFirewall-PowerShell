@@ -11,7 +11,7 @@
     Also carries Connect-SfosWebAdmin, Invoke-SfosWebAdminRequest and
     Invoke-SfosWebAdminRestRequest, two undocumented, firmware-bound paths into the web admin
     interface (Web Admin Console) for the handful of screens that have no equivalent in the
-    XML API, and Connect-SfosCliConsole, Send-SfosCliInput, Receive-SfosCliOutput and
+    XML API, and Connect-SfosCliConsole, Send-SfosCliConsoleInput, Receive-SfosCliConsoleOutput and
     Disconnect-SfosCliConsole, a third undocumented, firmware-bound path into the appliance's
     own CLI console reached through that same web admin interface - see their own help before
     using any of them.
@@ -2662,8 +2662,8 @@ function Invoke-SfosCliWebRequest {
 
 .OUTPUTS
     System.Management.Automation.PSCustomObject. The console session, with the properties
-    BaseUri, WebSession, Csrf, SkipCertificateCheck and Banner. Pass it to Send-SfosCliInput,
-    Receive-SfosCliOutput and Disconnect-SfosCliConsole.
+    BaseUri, WebSession, Csrf, SkipCertificateCheck and Banner. Pass it to Send-SfosCliConsoleInput,
+    Receive-SfosCliConsoleOutput and Disconnect-SfosCliConsole.
 
 .EXAMPLE
     $cli = Connect-SfosCliConsole -Firewall '192.0.2.10' -Port 4444 -Username 'admin' -Password $securePw -SkipCertificateCheck
@@ -2681,10 +2681,10 @@ function Invoke-SfosCliWebRequest {
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
 .LINK
-    Send-SfosCliInput
+    Send-SfosCliConsoleInput
 
 .LINK
-    Receive-SfosCliOutput
+    Receive-SfosCliConsoleOutput
 
 .LINK
     Disconnect-SfosCliConsole
@@ -2752,15 +2752,15 @@ function Connect-SfosCliConsole {
 
     try {
         Send-SfosCliRawCommand -CliSession $cliSession -Cmd '' -CmdType 'ONLOAD'
-        Send-SfosCliInput -CliSession $cliSession -Key 'Enter'
-        Receive-SfosCliOutput -CliSession $cliSession -Until 'Password' | Out-Null
+        Send-SfosCliConsoleInput -CliSession $cliSession -Key 'Enter'
+        Receive-SfosCliConsoleOutput -CliSession $cliSession -Until 'Password' | Out-Null
 
         $passwordBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($params.Password)
         $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordBstr)
-        Send-SfosCliInput -CliSession $cliSession -Text $plainPassword
-        Send-SfosCliInput -CliSession $cliSession -Key 'Enter'
+        Send-SfosCliConsoleInput -CliSession $cliSession -Text $plainPassword
+        Send-SfosCliConsoleInput -CliSession $cliSession -Key 'Enter'
 
-        $banner = Receive-SfosCliOutput -CliSession $cliSession
+        $banner = Receive-SfosCliConsoleOutput -CliSession $cliSession
     }
     finally {
         if ($passwordBstr -ne [IntPtr]::Zero) {
@@ -2782,7 +2782,7 @@ function Connect-SfosCliConsole {
     either a string of printable text, delivered as a single action rather than one
     character at a time, or one of a fixed set of named console keys. The console applies
     the input immediately, the same as if it had been typed at a physical terminal; nothing
-    is returned, and the effect is only visible through Receive-SfosCliOutput. Because the
+    is returned, and the effect is only visible through Receive-SfosCliConsoleOutput. Because the
     session sits at a live menu-driven console, sending an entry that has not been verified
     can trigger a destructive action - such as a reboot or shutdown - with no further
     confirmation from the console itself.
@@ -2813,17 +2813,17 @@ function Connect-SfosCliConsole {
     None.
 
 .EXAMPLE
-    Send-SfosCliInput -CliSession $cli -Text '1'
+    Send-SfosCliConsoleInput -CliSession $cli -Text '1'
 
     Chooses menu entry 1 at the console's current screen.
 
 .EXAMPLE
-    Send-SfosCliInput -CliSession $cli -Key 'Enter'
+    Send-SfosCliConsoleInput -CliSession $cli -Key 'Enter'
 
     Sends Enter to the console.
 
 .EXAMPLE
-    Send-SfosCliInput -CliSession $cli -Control 'c'
+    Send-SfosCliConsoleInput -CliSession $cli -Control 'c'
 
     Sends Ctrl+C to interrupt whatever the console is currently doing.
 
@@ -2834,9 +2834,9 @@ function Connect-SfosCliConsole {
     Connect-SfosCliConsole
 
 .LINK
-    Receive-SfosCliOutput
+    Receive-SfosCliConsoleOutput
 #>
-function Send-SfosCliInput {
+function Send-SfosCliConsoleInput {
     [CmdletBinding(DefaultParameterSetName = 'Text')]
     param(
         [Parameter(Mandatory)]
@@ -2932,7 +2932,7 @@ function Send-SfosCliInput {
     System.String. The output collected during this call.
 
 .EXAMPLE
-    Receive-SfosCliOutput -CliSession $cli -Until 'console\x3E\s*$'
+    Receive-SfosCliConsoleOutput -CliSession $cli -Until 'console\x3E\s*$'
 
     Waits for the console's main prompt to reappear and returns everything printed until
     then. The prompt character itself is written as the escape sequence \x3E rather than as
@@ -2940,7 +2940,7 @@ function Send-SfosCliInput {
     rest of the line.
 
 .EXAMPLE
-    Receive-SfosCliOutput -CliSession $cli -TimeoutSeconds 20
+    Receive-SfosCliConsoleOutput -CliSession $cli -TimeoutSeconds 20
 
     Collects whatever the console has already produced, using a shorter per-poll wait.
 
@@ -2951,9 +2951,9 @@ function Send-SfosCliInput {
     Connect-SfosCliConsole
 
 .LINK
-    Send-SfosCliInput
+    Send-SfosCliConsoleInput
 #>
-function Receive-SfosCliOutput {
+function Receive-SfosCliConsoleOutput {
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -3063,8 +3063,8 @@ Export-ModuleMember -Function @(
     'Invoke-SfosWebAdminRequest',
     'Invoke-SfosWebAdminRestRequest',
     'Connect-SfosCliConsole',
-    'Send-SfosCliInput',
-    'Receive-SfosCliOutput',
+    'Send-SfosCliConsoleInput',
+    'Receive-SfosCliConsoleOutput',
     'Disconnect-SfosCliConsole'
 )
 

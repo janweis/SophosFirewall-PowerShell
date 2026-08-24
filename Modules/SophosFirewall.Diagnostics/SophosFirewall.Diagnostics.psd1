@@ -29,7 +29,7 @@
         'Get-SfosSupportAccess',
         'Get-SfosSystemGraph',
         'Import-SfosLog',
-        'Invoke-SfosCliCommand',
+        'Invoke-SfosCliConsoleCommand',
         'Set-SfosHealthCheckOverride',
         'Set-SfosSupportAccess'
     )
@@ -43,7 +43,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Diagnostics', 'SupportAccess', 'LogViewer')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Diagnostics/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Diagnostics'
-            ReleaseNotes = '1.4.1: Reads the health assessment and the control center figures that the XML API does not expose. Get-SfosHealthCheck lists the compliance checks of the firewall with severity, standard and status; Get-SfosHealthCheckSummary aggregates them, and Set-SfosHealthCheckOverride marks a single check as accepted, which also hides a real deficit from the summary. Get-SfosServiceStatus lists every system service with its state, or the overall verdict with -Overall. Get-SfosSystemGraph returns the CPU, memory, load average, connection and throughput series of the control center for four time ranges, including current, minimum, maximum and average per series. Get-SfosControlCenter answers the whole dashboard in a single request: uptime, processor cores, live and remote users, wireless access points, Security Heartbeat, firewall rule counts, traffic counters and RED status.'
+            ReleaseNotes = '1.4.1: Reads the health assessment and the control center figures that the XML API does not expose. Get-SfosHealthCheck lists the compliance checks of the firewall with severity, standard and status; Get-SfosHealthCheckSummary aggregates them, and Set-SfosHealthCheckOverride marks a single check as accepted, which also hides a real deficit from the summary. Get-SfosServiceStatus lists every system service with its state, or the overall verdict with -Overall. Get-SfosSystemGraph returns the CPU, memory, load average, connection and throughput series of the control center for four time ranges, including current, minimum, maximum and average per series. Get-SfosControlCenter answers the whole dashboard in a single request: uptime, processor cores, live and remote users, wireless access points, Security Heartbeat, firewall rule counts, traffic counters and RED status. Fixed: Enter-SfosCliConsole could wait indefinitely with no output and no error when run in a host that has no real keyboard input, such as redirected input or a non-interactive script call; it now checks for that before opening a session and fails immediately with a clear message. New -DeviceConsole switch on Enter-SfosCliConsole selects the device console automatically after connecting, so the session starts at the console prompt instead of at the main menu.'
         }
     }
 }

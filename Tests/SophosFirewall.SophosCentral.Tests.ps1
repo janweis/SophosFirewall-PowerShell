@@ -69,11 +69,7 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 2 functions' {
-        (Get-Module SophosFirewall.SophosCentral).ExportedFunctions.Count | Should -Be 2
-    }
-
-    It 'Manifest FunctionsToExport should list exactly 2 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should match the functions the loaded module actually exports, with no duplicates' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.SophosCentral\SophosFirewall.SophosCentral.psd1'
 
@@ -86,14 +82,20 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 2
-        @($manifest.ExportedFunctions.Keys | Sort-Object) | Should -Be @('Get-SfosCentralManagement', 'Set-SfosCentralManagement')
+        $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+        $moduleFunctions = @((Get-Module SophosFirewall.SophosCentral).ExportedFunctions.Keys)
+
+        @($manifestFunctions | Group-Object | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @($manifestFunctions | Sort-Object) | Should -Be @($moduleFunctions | Sort-Object)
+        @($manifestFunctions | Sort-Object) | Should -Be @('Get-SfosCentralManagement', 'Get-SfosSynchronizedSecurity', 'Set-SfosCentralManagement', 'Set-SfosSynchronizedSecurity')
     }
 }
 
 $script:CmdletParameterCases = @(
     @{ Function = 'Get-SfosCentralManagement' }
     @{ Function = 'Set-SfosCentralManagement' }
+    @{ Function = 'Get-SfosSynchronizedSecurity' }
+    @{ Function = 'Set-SfosSynchronizedSecurity' }
 )
 
 Describe 'Cmdlet existence and parameters' {
@@ -364,5 +366,118 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -Times 0 -Exactly -ParameterFilter {
             $InnerXml -match '<Set operation="update">'
         }
+    }
+}
+
+Describe 'Get-/Set-SfosSynchronizedSecurity' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.SophosCentral -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'Set-SfosSynchronizedSecurity supports ShouldProcess and exposes the four entity fields' {
+        $cmd = Get-Command Set-SfosSynchronizedSecurity -Module SophosFirewall.SophosCentral
+        $cmd.Parameters.Keys | Should -Contain 'WhatIf'
+        $cmd.Parameters.Keys | Should -Contain 'Confirm'
+        foreach ($field in 'HeartbeatEnabled', 'RestrictedZone', 'SyncAppControlEnabled', 'AppsCleanupTimeframe') {
+            $cmd.Parameters.Keys | Should -Contain $field
+        }
+    }
+
+    It 'Get-SfosSynchronizedSecurity returns HeartbeatEnabled/RestrictedZone/SyncAppControlEnabled/AppsCleanupTimeframe/UpdatedAt' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -MockWith {
+            [PSCustomObject]@{
+                heartbeatEnabled      = $true
+                restrictedZones       = @([PSCustomObject]@{ name = 'DMZ' })
+                syncAppControlEnabled = $false
+                appsCleanupTimeframe  = 6
+                updatedAt             = '2026-02-01T08:00:00Z'
+            }
+        }
+
+        $result = Get-SfosSynchronizedSecurity @conn
+
+        $result.HeartbeatEnabled | Should -BeTrue
+        @($result.RestrictedZone) | Should -Be @('DMZ')
+        $result.SyncAppControlEnabled | Should -BeFalse
+        $result.AppsCleanupTimeframe | Should -Be 6
+        $result.UpdatedAt | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Get-SfosSynchronizedSecurity returns an empty array for RestrictedZone, not $null, when the list is empty' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -MockWith {
+            [PSCustomObject]@{ heartbeatEnabled = $false; restrictedZones = @(); syncAppControlEnabled = $false; appsCleanupTimeframe = 0 }
+        }
+
+        $result = Get-SfosSynchronizedSecurity @conn
+
+        ($result.RestrictedZone -is [array]) | Should -BeTrue -Because 'a missing list should be @(), not $null'
+        $result.RestrictedZone.Count | Should -Be 0
+    }
+
+    It 'Set-SfosSynchronizedSecurity resends the full object, keeping the fields not passed from the current configuration' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{
+                    heartbeatEnabled      = $Body.heartbeatEnabled
+                    restrictedZones       = $Body.restrictedZones
+                    syncAppControlEnabled = $Body.syncAppControlEnabled
+                    appsCleanupTimeframe  = $Body.appsCleanupTimeframe
+                }
+            }
+            return [PSCustomObject]@{
+                heartbeatEnabled      = $true
+                restrictedZones       = @([PSCustomObject]@{ name = 'DMZ' })
+                syncAppControlEnabled = $false
+                appsCleanupTimeframe  = 3
+            }
+        }
+
+        Set-SfosSynchronizedSecurity -AppsCleanupTimeframe 6 @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and $Body.appsCleanupTimeframe -eq 6 -and $Body.heartbeatEnabled -eq $true -and
+            $Body.syncAppControlEnabled -eq $false -and (@($Body.restrictedZones.name) -join ',') -eq 'DMZ'
+        }
+    }
+
+    It 'Set-SfosSynchronizedSecurity throws when no functional parameter is supplied' {
+        { Set-SfosSynchronizedSecurity @conn -Confirm:$false } | Should -Throw '*Nothing to change*'
+    }
+
+    It 'Set-SfosSynchronizedSecurity -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -MockWith {
+            [PSCustomObject]@{ heartbeatEnabled = $true; restrictedZones = @(); syncAppControlEnabled = $false; appsCleanupTimeframe = 0 }
+        }
+
+        Set-SfosSynchronizedSecurity -HeartbeatEnabled $false @conn -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+
+    It 'Set-SfosSynchronizedSecurity throws naming the mismatched field when the appliance does not apply the requested value' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.SophosCentral -MockWith {
+            [PSCustomObject]@{ heartbeatEnabled = $false; restrictedZones = @(); syncAppControlEnabled = $false; appsCleanupTimeframe = 0 }
+        }
+
+        { Set-SfosSynchronizedSecurity -HeartbeatEnabled $true @conn -Confirm:$false } | Should -Throw '*HeartbeatEnabled*'
     }
 }

@@ -55,9 +55,10 @@ Describe 'SophosFirewall.Core Module' {
                 'ConvertFrom-SfosArchive',
                 'Connect-SfosWebAdmin',
                 'Invoke-SfosWebAdminRequest',
+                'Invoke-SfosWebAdminRestRequest',
                 'Connect-SfosCliConsole',
-                'Send-SfosCliInput',
-                'Receive-SfosCliOutput',
+                'Send-SfosCliConsoleInput',
+                'Receive-SfosCliConsoleOutput',
                 'Disconnect-SfosCliConsole'
             )
 
@@ -66,7 +67,7 @@ Describe 'SophosFirewall.Core Module' {
             }
         }
 
-        It 'Manifest FunctionsToExport should list exactly 15 functions, matching the loaded module' {
+        It 'Manifest FunctionsToExport should match the functions the loaded module actually exports, with no duplicates' {
             $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
             $manifestPath = Join-Path $modulesDir 'SophosFirewall.Core\SophosFirewall.Core.psd1'
 
@@ -79,24 +80,14 @@ Describe 'SophosFirewall.Core Module' {
                 $env:PSModulePath = $originalModulePath
             }
 
-            $manifest.ExportedFunctions.Count | Should -Be 15
-            @($manifest.ExportedFunctions.Keys | Sort-Object) | Should -Be @(
-                'Assert-SfosApiReturnSuccess',
-                'Connect-SfosCliConsole',
-                'Connect-SfosFirewall',
-                'Connect-SfosWebAdmin',
-                'ConvertFrom-SfosArchive',
-                'ConvertTo-SfosXmlEscaped',
-                'Disconnect-SfosCliConsole',
-                'Disconnect-SfosFirewall',
-                'Get-SfosApiStatus',
-                'Get-SfosSession',
-                'Invoke-SfosApi',
-                'Invoke-SfosWebAdminRequest',
-                'Receive-SfosCliOutput',
-                'Resolve-SfosParameters',
-                'Send-SfosCliInput'
-            )
+            $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+            $module = Get-Module -Name 'SophosFirewall.Core'
+            $moduleFunctions = @($module.ExportedFunctions.Keys)
+
+            # No duplicate entries in the manifest list itself.
+            @($manifestFunctions | Group-Object | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+
+            @($manifestFunctions | Sort-Object) | Should -Be @($moduleFunctions | Sort-Object)
         }
 
         It 'Should export the same functions the psm1 exports via Export-ModuleMember' {
@@ -1232,6 +1223,57 @@ Describe 'Connect-SfosWebAdmin' {
         $console.SkipCertificateCheck | Should -BeFalse
     }
 
+    It 'Should extract the REST API token and the appliance identity fields from the login and start page' {
+        $identityHtml = '<html><script>Cyberoam.c' + '$rFt0k3n' + " = 'tok123';" +
+            "Cyberoam.applianceKey = 'C214000AA00000';" +
+            "Cyberoam.displayModel = 'XGS 2100';" +
+            "Cyberoam.version = 'Sophos Firewall OS 22.0.1 GA-Build490';" +
+            "Cyberoam.firmwareVersionOrgFormat = '22.0.1 GA-Build490';" +
+            '</script></html>'
+
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') {
+                return [PSCustomObject]@{
+                    StatusCode = 200
+                    Content    = $script:LoginOkJson
+                    RawContent = "Set-Cookie: JSESSIONID=abc; Path=/webconsole,__Secure-ACCESS-TOKEN=jwt-token-value; Path=/api/firewall-config`r`n`r`n$($script:LoginOkJson)"
+                }
+            }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') {
+                return [PSCustomObject]@{ StatusCode = 200; Content = $identityHtml }
+            }
+            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+        }
+
+        $console = Connect-SfosWebAdmin @conn
+
+        $console.RestApiToken | Should -Be 'jwt-token-value'
+        $console.ApplianceKey | Should -Be 'C214000AA00000'
+        $console.DisplayModel | Should -Be 'XGS 2100'
+        $console.Version | Should -Be 'Sophos Firewall OS 22.0.1 GA-Build490'
+        $console.FirmwareVersionOrgFormat | Should -Be '22.0.1 GA-Build490'
+    }
+
+    It 'Should leave the identity fields null when the start page does not carry them' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            if ($Body -like 'mode=151*') {
+                return [PSCustomObject]@{ StatusCode = 200; Content = $script:LoginOkJson }
+            }
+            if ($Uri -like '*/webconsole/webpages/index.jsp') {
+                return [PSCustomObject]@{ StatusCode = 200; Content = $script:CsrfHtml }
+            }
+            return [PSCustomObject]@{ StatusCode = 200; Content = '' }
+        }
+
+        $console = Connect-SfosWebAdmin @conn
+
+        $console.RestApiToken | Should -BeNullOrEmpty
+        $console.ApplianceKey | Should -BeNullOrEmpty
+        $console.DisplayModel | Should -BeNullOrEmpty
+        $console.Version | Should -BeNullOrEmpty
+        $console.FirmwareVersionOrgFormat | Should -BeNullOrEmpty
+    }
+
     It 'Should call the root page, the login POST and the CSRF page in that order' {
         $script:CallOrder = [System.Collections.Generic.List[string]]::new()
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
@@ -1424,7 +1466,7 @@ Describe 'Invoke-SfosWebAdminRequest' {
 
     It 'Should POST to Controller with the csrf token and the required headers' {
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200,"syslog":[]}' }
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200,"syslog":[]}'; Headers = @{ 'Content-Type' = 'application/json' } }
         }
 
         Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 5001 -Json '{"limit":200,"offset":0}' | Out-Null
@@ -1439,7 +1481,7 @@ Describe 'Invoke-SfosWebAdminRequest' {
 
     It "Should default -Json to '{}' when not supplied" {
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}' }
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
         }
 
         Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 5002 | Out-Null
@@ -1459,17 +1501,142 @@ Describe 'Invoke-SfosWebAdminRequest' {
 
     It 'Should return the parsed JSON response' {
         Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
-            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200,"limit":200}' }
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200,"limit":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
         }
 
         $result = Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 5001 -Json '{}'
         $result.status | Should -Be 200
         $result.limit | Should -Be 200
     }
+
+    It 'Should append __RequestType=ajax and a millisecond timestamp to the body when -AjaxRequest is passed' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
+        }
+
+        Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 1329 -Json '{"reqmode":"svr_status"}' -AjaxRequest | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -match '^mode=1329&json=[^&]+&__RequestType=ajax&t=\d+$'
+        }
+    }
+
+    It 'Should not append __RequestType=ajax when -AjaxRequest is not passed' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
+        }
+
+        Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 5001 -Json '{}' | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -notmatch '__RequestType'
+        }
+    }
+
+    It 'Should append the requestObj field without dropping json when -RequestObject is passed' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":200}'; Headers = @{ 'Content-Type' = 'application/json' } }
+        }
+
+        Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 1322 -RequestObject '{"cpuInfo":1}' -AjaxRequest | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Body -like 'mode=1322&json=*' -and $Body -match 'requestObj=[^&]+' -and $Body -match '__RequestType=ajax'
+        }
+    }
+
+    It 'Should return the raw response string, not parsed JSON, when the response Content-Type is XML' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '<graph><point>1</point></graph>'; Headers = @{ 'Content-Type' = 'text/xml; charset=utf-8' } }
+        }
+
+        $result = Invoke-SfosWebAdminRequest -WebAdminSession $webAdminSession -Mode 557 -Json '{}' -AjaxRequest
+
+        $result | Should -BeOfType [string]
+        $result | Should -Be '<graph><point>1</point></graph>'
+    }
 }
 
 # ------------------------------------------------------------------------------------------
-# Connect-SfosCliConsole / Send-SfosCliInput / Receive-SfosCliOutput / Disconnect-SfosCliConsole
+# Invoke-SfosWebAdminRestRequest reaches the undocumented JSON REST interface under
+# /api/firewall-config/v1, a third transport next to the XML API and the mode-based Controller
+# endpoint. Covered here on PowerShell 7 (the process this suite runs under), where the
+# request goes through Invoke-WebRequest directly rather than the PS 5.1 HttpWebRequest path.
+
+Describe 'Invoke-SfosWebAdminRestRequest' {
+
+    BeforeAll {
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'tok123'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+    }
+
+    It 'Should GET the resource path under the REST base URL with the CSRF and Accept headers' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"enabled":true}' }
+        }
+
+        Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/synchronized-security/settings' | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq 'https://fw.example.test:4444/api/firewall-config/v1/synchronized-security/settings' -and
+            $Method -eq 'Get' -and
+            $Headers['X-Requested-With'] -eq 'XMLHttpRequest' -and
+            $Headers['Accept'] -eq 'application/json' -and
+            $Headers['X-Csrf-Token'] -eq 'tok123'
+        }
+    }
+
+    It 'Should send a PATCH body as JSON with a matching Content-Type' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"enabled":false}' }
+        }
+
+        Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/synchronized-security/settings' -Method Patch -Body @{ heartbeatEnabled = $false } | Out-Null
+
+        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and
+            $ContentType -eq 'application/json' -and
+            $Body -eq '{"heartbeatEnabled":false}'
+        }
+    }
+
+    It 'Should return the parsed JSON response' {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"enabled":true,"domain":"example.test"}' }
+        }
+
+        $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/authentication/services/chromebook-sso'
+
+        $result.enabled | Should -BeTrue
+        $result.domain | Should -Be 'example.test'
+    }
+
+    It "Should throw naming the path when the response contains 'loginstylesheet'" {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '<html><link href="loginstylesheet.css"></html>' }
+        }
+
+        { Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/synchronized-security/settings' } |
+            Should -Throw '*synchronized-security/settings*'
+    }
+
+    It "Should throw when the response reports 'Session Expired'" {
+        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+            [PSCustomObject]@{ StatusCode = 200; Content = '{"status":"Session Expired"}' }
+        }
+
+        { Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/synchronized-security/settings' } |
+            Should -Throw "*Session Expired*"
+    }
+}
+
+# ------------------------------------------------------------------------------------------
+# Connect-SfosCliConsole / Send-SfosCliConsoleInput / Receive-SfosCliConsoleOutput / Disconnect-SfosCliConsole
 # reach the appliance's own text console, a third path alongside the XML API and the web admin
 # interface. Covered here: the connection contract, and that closing a session that is already
 # gone does not throw.

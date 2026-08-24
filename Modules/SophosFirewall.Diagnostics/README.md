@@ -18,7 +18,7 @@ still needs permission to view the log viewer in the web admin console.
 
 ## Device console access is not the XML API either
 
-`Invoke-SfosCliCommand` and `Enter-SfosCliConsole` reach a third access path, alongside the XML
+`Invoke-SfosCliConsoleCommand` and `Enter-SfosCliConsole` reach a third access path, alongside the XML
 API and the web admin console: the appliance's device console, the menu-driven, keystroke-based
 interface an administrator would otherwise reach from a physical or serial console. Only the
 `admin` and `support` accounts can open it, and the console asks for that account's password
@@ -115,7 +115,7 @@ Get-SfosControlCenter
 | `Get-SfosLogCategory` | Lists the log viewer's own categories and the condition each one matches. |
 | `Export-SfosLog` | Captures a `Get-SfosLog` read into a file - same category pre-filter, field filters and `-Since` cutoff - so it can be filtered again later without contacting the appliance. |
 | `Import-SfosLog` | Reads a file written by `Export-SfosLog` back out, applying the same field filters `Get-SfosLog` offers, with no connection to any firewall. |
-| `Invoke-SfosCliCommand` | Runs one or more commands on the appliance's device console and returns the output of each. |
+| `Invoke-SfosCliConsoleCommand` | Runs one or more commands on the appliance's device console and returns the output of each. |
 | `Enter-SfosCliConsole` | Opens an interactive keyboard session on the appliance's device console. |
 | `Get-SfosHealthCheck` | Reads the results of the firewall health check, with client-side filters on policy key, module, severity, status, standard and override state. |
 | `Get-SfosHealthCheckSummary` | Reads the firewall health check's own compliance counts, in total and broken down by severity. |

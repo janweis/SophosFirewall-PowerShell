@@ -26,13 +26,13 @@
     CPU cores, user counts, Security Heartbeat, firewall rule counts, traffic and threat
     counters, high availability and Sophos Central state, RED appliance counts).
 
-    Total Functions: 27 (14 exported, 13 internal helpers) - see README.md for the full cmdlet
+    Total Functions: 28 (14 exported, 14 internal helpers) - see README.md for the full cmdlet
     table. The web admin console access path itself - login, CSRF, the console POST - is
     implemented in SophosFirewall.Core as Connect-SfosWebAdmin and Invoke-SfosWebAdminRequest.
     This module adds only the log-viewer-specific and dashboard-specific request and response
     handling on top of it. The device console access path - login, keystroke send/receive - is
-    implemented in SophosFirewall.Core as Connect-SfosCliConsole, Send-SfosCliInput,
-    Receive-SfosCliOutput and Disconnect-SfosCliConsole. This module adds only the
+    implemented in SophosFirewall.Core as Connect-SfosCliConsole, Send-SfosCliConsoleInput,
+    Receive-SfosCliConsoleOutput and Disconnect-SfosCliConsole. This module adds only the
     command-and-response handling on top of it. The firewall health check functions read and
     write through SophosFirewall.Core's Connect-SfosWebAdmin and Invoke-SfosWebAdminRestRequest,
     the same undocumented JSON REST interface the web admin console itself uses.
@@ -3006,9 +3006,50 @@ function Import-SfosLog {
 # menu-driven, keystroke-based interface reached the same way an administrator would reach it
 # from a physical or serial console. Per repository rule S:1, the transport - login, sending
 # keystrokes, collecting output - is implemented once in SophosFirewall.Core (Connect-
-# SfosCliConsole, Send-SfosCliInput, Receive-SfosCliOutput, Disconnect-SfosCliConsole). This
+# SfosCliConsole, Send-SfosCliConsoleInput, Receive-SfosCliConsoleOutput, Disconnect-SfosCliConsole). This
 # module only adds the command-and-response handling and the interactive pass-through on top of
 # it, never calling Invoke-WebRequest directly.
+
+<#
+.SYNOPSIS
+    Selects the device console from the CLI console's main menu. Internal helper, not exported.
+
+.DESCRIPTION
+    Shared by Invoke-SfosCliConsoleCommand and Enter-SfosCliConsole -DeviceConsole so the one
+    menu step - sending '4', then Enter, then waiting for the console's own prompt - exists in
+    exactly one place. Connect-SfosCliConsole leaves a session at the CLI console's main menu,
+    not at the device console prompt; this helper is what moves it the rest of the way.
+
+.PARAMETER CliSession
+    Required. The console session context returned by Connect-SfosCliConsole.
+
+.PARAMETER Prompt
+    Required. Regular expression that recognises the device console's own prompt.
+
+.PARAMETER TimeoutSeconds
+    Required. How long to wait for -Prompt to appear after selecting the menu entry.
+
+.OUTPUTS
+    System.String. The console's own output while making the transition, including its prompt.
+#>
+function Select-SfosCliDeviceConsole {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$CliSession,
+
+        [Parameter(Mandatory)]
+        [string]$Prompt,
+
+        [Parameter(Mandatory)]
+        [int]$TimeoutSeconds
+    )
+
+    Send-SfosCliConsoleInput -CliSession $CliSession -Text '4'
+    Send-SfosCliConsoleInput -CliSession $CliSession -Key 'Enter'
+    Receive-SfosCliConsoleOutput -CliSession $CliSession -TimeoutSeconds $TimeoutSeconds -Until $Prompt
+}
 
 <#
 .SYNOPSIS
@@ -3096,17 +3137,17 @@ function Import-SfosLog {
 
 .EXAMPLE
     Connect-SfosFirewall -Firewall '192.0.2.1' -Credential (Get-Credential) -SkipCertificateCheck
-    Invoke-SfosCliCommand -Command 'show version' -Confirm:$false
+    Invoke-SfosCliConsoleCommand -Command 'show version' -Confirm:$false
 
     Runs one command on the device console using the current connection and returns its output.
 
 .EXAMPLE
-    Invoke-SfosCliCommand -Command 'show version' -WhatIf
+    Invoke-SfosCliConsoleCommand -Command 'show version' -WhatIf
 
     Shows which command would be sent, without actually sending it.
 
 .EXAMPLE
-    'show version', 'show system diagnostic' | Invoke-SfosCliCommand -Confirm:$false
+    'show version', 'show system diagnostic' | Invoke-SfosCliConsoleCommand -Confirm:$false
 
     Runs two commands over a single device console session and returns one string per command.
 
@@ -3116,7 +3157,7 @@ function Import-SfosLog {
 .LINK
     Connect-SfosFirewall
 #>
-function Invoke-SfosCliCommand {
+function Invoke-SfosCliConsoleCommand {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     [OutputType([string])]
     param(
@@ -3163,10 +3204,9 @@ function Invoke-SfosCliCommand {
 
             if (-not $SkipMenu) {
                 # Selects menu entry 4, Device Console, and waits for its prompt - once per
-                # call, regardless of how many commands are sent afterwards.
-                Send-SfosCliInput -CliSession $cliSession -Text '4'
-                Send-SfosCliInput -CliSession $cliSession -Key 'Enter'
-                $null = Receive-SfosCliOutput -CliSession $cliSession -TimeoutSeconds $TimeoutSeconds -Until $Prompt
+                # call, regardless of how many commands are sent afterwards. The transition text
+                # itself is not part of any command's output, so it is discarded here.
+                $null = Select-SfosCliDeviceConsole -CliSession $cliSession -Prompt $Prompt -TimeoutSeconds $TimeoutSeconds
             }
 
             foreach ($cmd in $commands) {
@@ -3174,9 +3214,9 @@ function Invoke-SfosCliCommand {
                     continue
                 }
 
-                Send-SfosCliInput -CliSession $cliSession -Text $cmd
-                Send-SfosCliInput -CliSession $cliSession -Key 'Enter'
-                $raw = Receive-SfosCliOutput -CliSession $cliSession -TimeoutSeconds $TimeoutSeconds -Until $Prompt
+                Send-SfosCliConsoleInput -CliSession $cliSession -Text $cmd
+                Send-SfosCliConsoleInput -CliSession $cliSession -Key 'Enter'
+                $raw = Receive-SfosCliConsoleOutput -CliSession $cliSession -TimeoutSeconds $TimeoutSeconds -Until $Prompt
 
                 # The captured text carries the console's own echo of the typed command as its
                 # first line and the next prompt as its last line; neither belongs to the
@@ -3204,19 +3244,26 @@ function Invoke-SfosCliCommand {
 .DESCRIPTION
     Hands the keyboard to the device console and passes every keystroke and console response
     through, the same way an administrator would work at a physical or serial console, until the
-    caller ends the session with Ctrl+Q. Opens a device console session with Connect-
+    caller ends the session with Ctrl+Q; Ctrl+C is not treated as a request to end this cmdlet
+    but is forwarded to the appliance as a Break. Opens a device console session with Connect-
     SfosCliConsole when -CliSession is not supplied, and closes that session again once the
     interactive session ends; passing an existing -CliSession instead keeps that session open for
     further use once this cmdlet returns. Only the admin and support accounts can open the device
     console, and the console asks for that account's password again as a separate step, even
     though the caller already authenticated to reach it.
 
-    The console runs every command immediately, without a confirmation prompt of its own, and its
-    main menu carries an entry that shuts down or restarts the appliance - that entry is reachable
-    from this interactive session exactly as it would be at a physical console.
+    Without -DeviceConsole, the session starts at the CLI console's main menu, exactly where
+    Connect-SfosCliConsole leaves it; press 4 there yourself to reach the device console, where
+    commands actually run. With -DeviceConsole, this cmdlet selects that entry automatically
+    before handing over the keyboard, so the session starts at the device console prompt instead.
 
-    Requires an interactive host with keyboard input. Running this cmdlet from a non-interactive
-    session throws instead of waiting indefinitely for a key press that will never arrive.
+    The main menu runs every entry immediately, without a confirmation prompt of its own, and
+    carries an entry that shuts down or restarts the appliance - that entry is reachable from
+    this interactive session exactly as it would be at a physical console.
+
+    Requires an interactive host with real keyboard input and a visible console. Running this
+    cmdlet with redirected input or output throws before opening a session, instead of waiting
+    indefinitely for a key press that will never arrive.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -3257,6 +3304,15 @@ function Invoke-SfosCliCommand {
     supplied, that session is reused and left open when this cmdlet returns; when omitted, this
     cmdlet opens its own session and closes it again once the interactive session ends.
 
+.PARAMETER DeviceConsole
+    Optional. Selects menu entry 4 (Device Console) right after connecting and waits for its
+    prompt, so the session starts where commands actually run instead of at the CLI console's
+    main menu. This exists because the main menu only takes single-digit selections with no
+    confirmation of any kind, and entry 7 there shuts down or restarts the appliance immediately
+    - skipping the main menu removes the chance of a keystroke meant for something else landing
+    on it. Without this switch, the session starts at the main menu, exactly as before this
+    switch existed.
+
 .INPUTS
     None. This cmdlet reads the keyboard directly and does not accept pipeline input.
 
@@ -3267,14 +3323,19 @@ function Invoke-SfosCliCommand {
 .EXAMPLE
     Enter-SfosCliConsole -Firewall '192.0.2.1' -Username 'admin' -Password (Read-Host -AsSecureString) -SkipCertificateCheck
 
-    Opens the device console's main menu interactively. Navigate it with the keyboard as at a
+    Opens the CLI console's main menu interactively. Navigate it with the keyboard as at a
     physical console, and press Ctrl+Q to end the session.
+
+.EXAMPLE
+    Enter-SfosCliConsole -Firewall '192.0.2.1' -Username 'admin' -Password (Read-Host -AsSecureString) -SkipCertificateCheck -DeviceConsole
+
+    Opens the session directly at the device console prompt, without stopping at the main menu.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
 .LINK
-    Invoke-SfosCliCommand
+    Invoke-SfosCliConsoleCommand
 #>
 function Enter-SfosCliConsole {
     # PSAvoidUsingWriteHost is suppressed on purpose: this cmdlet is an interactive keyboard
@@ -3291,14 +3352,18 @@ function Enter-SfosCliConsole {
         [object]$Session,
         [switch]$AcceptLoginDisclaimer,
 
-        [object]$CliSession
+        [object]$CliSession,
+        [switch]$DeviceConsole
     )
 
-    try {
-        $null = $Host.UI.RawUI.KeyAvailable
-    }
-    catch {
-        throw "Enter-SfosCliConsole needs an interactive console with keyboard input. This host ('$($Host.Name)') does not provide one; run this cmdlet from a console host, not from a non-interactive session."
+    # [Console]::KeyAvailable throws InvalidOperationException when input is redirected, and a
+    # non-terminating catch of that would leave it $null - "-not $null" is $true, so the read
+    # loop below would spin forever on Start-Sleep with no output and no error. Checked here,
+    # before Connect-SfosCliConsole runs, so a host that cannot support this cmdlet never opens
+    # a console session on the appliance that it could then not use.
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+        $reason = if ([Console]::IsInputRedirected) { 'its input is redirected' } else { 'its output is redirected' }
+        throw "Enter-SfosCliConsole needs an interactive terminal with real keyboard input and a visible console; this host cannot provide one because $reason. Use Invoke-SfosCliConsoleCommand instead to run a command non-interactively."
     }
 
     $ownSession = -not $PSBoundParameters.ContainsKey('CliSession')
@@ -3314,6 +3379,11 @@ function Enter-SfosCliConsole {
         }
 
         [Console]::Write($cliSession.Banner)
+
+        if ($DeviceConsole) {
+            $deviceConsoleOutput = Select-SfosCliDeviceConsole -CliSession $cliSession -Prompt 'console>\s*$' -TimeoutSeconds 30
+            if ($deviceConsoleOutput) { [Console]::Write($deviceConsoleOutput) }
+        }
 
         # Ctrl+C would otherwise raise the console's CancelKeyPress event and terminate this
         # cmdlet outright instead of being read as a key; capturing it here lets it be forwarded
@@ -3333,7 +3403,7 @@ function Enter-SfosCliConsole {
                     break
                 }
                 if ($key.Key -eq [ConsoleKey]::C) {
-                    $output = Send-SfosCliInput -CliSession $cliSession -Key 'Break'
+                    $output = Send-SfosCliConsoleInput -CliSession $cliSession -Key 'Break'
                     if ($output) { [Console]::Write($output) }
                     continue
                 }
@@ -3355,10 +3425,10 @@ function Enter-SfosCliConsole {
             }
 
             if ($mappedKey) {
-                $output = Send-SfosCliInput -CliSession $cliSession -Key $mappedKey
+                $output = Send-SfosCliConsoleInput -CliSession $cliSession -Key $mappedKey
             }
             elseif ($key.KeyChar) {
-                $output = Send-SfosCliInput -CliSession $cliSession -Text ([string]$key.KeyChar)
+                $output = Send-SfosCliConsoleInput -CliSession $cliSession -Text ([string]$key.KeyChar)
             }
             else {
                 continue
@@ -4532,7 +4602,22 @@ function Get-SfosControlCenter {
     $recordsText = Get-SfosControlCenterField -Object $liveConnectionsRaw -Name 'records'
     if ($recordsText) {
         try {
-            $records = @([string]$recordsText | ConvertFrom-Json -ErrorAction Stop)
+            # Under Windows PowerShell 5.1, wrapping this pipe directly in @() double-wraps a
+            # JSON array: ConvertFrom-Json already returns its own array output as a flat
+            # [object[]], but the pipe as a whole hands @() that array as ONE un-enumerated
+            # pipeline object, so @() adds a second array layer around it. $record then resolved
+            # 'count' to the outer array's own intrinsic Count property instead of any record's
+            # real field - the coincidence that Count equalled the record total made this look
+            # almost plausible instead of obviously wrong. Parsing first and wrapping the result
+            # afterwards avoids the double-wrap; the extra Count/array check unwraps the same
+            # double-wrap if the parsed JSON held exactly one record (where @() around a
+            # single-element array collapses inconsistently instead of double-wrapping), so
+            # $records is always a flat array regardless of how many records the appliance sent.
+            $parsedRecords = [string]$recordsText | ConvertFrom-Json -ErrorAction Stop
+            $records = @($parsedRecords)
+            if ($records.Count -eq 1 -and $records[0] -is [array]) {
+                $records = $records[0]
+            }
             foreach ($record in $records) {
                 $liveConnCount += [long](Get-SfosControlCenterField -Object $record -Name 'count')
                 $liveConnBytesIn += [long](Get-SfosControlCenterField -Object $record -Name 'bytesin')

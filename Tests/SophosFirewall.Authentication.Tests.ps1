@@ -68,11 +68,7 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 97 functions' {
-        (Get-Module SophosFirewall.Authentication).ExportedFunctions.Count | Should -Be 97
-    }
-
-    It 'Manifest FunctionsToExport should list exactly 96 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should match the functions the loaded module actually exports, with no duplicates' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.Authentication\SophosFirewall.Authentication.psd1'
 
@@ -90,13 +86,17 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 97
+        $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+        $moduleFunctions = @((Get-Module SophosFirewall.Authentication).ExportedFunctions.Keys)
+
+        @($manifestFunctions | Group-Object | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @($manifestFunctions | Sort-Object) | Should -Be @($moduleFunctions | Sort-Object)
     }
 
     Context 'Private helper is not exported' {
-        # ConvertTo-SfosClientlessUserSanitizedXml is the module's one internal helper (98
-        # functions total, 97 exported). If FunctionsToExport ever grew to include it by
-        # accident, callers could bypass ClientlessUser's own sanitisation.
+        # ConvertTo-SfosClientlessUserSanitizedXml is the module's one internal helper. If
+        # FunctionsToExport ever grew to include it by accident, callers could bypass
+        # ClientlessUser's own sanitisation.
         It 'ConvertTo-SfosClientlessUserSanitizedXml should not be visible' {
             Get-Command ConvertTo-SfosClientlessUserSanitizedXml -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         }
@@ -3399,6 +3399,120 @@ Describe 'DirectWebProxyAuthentication - Set, Read-Modify-Write, member cmdlets 
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Authentication -Times 3 -Exactly
         }
+    }
+}
+
+Describe 'Get-/Set-SfosChromebookSSO' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Authentication -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'both cmdlets carry the connection parameters in the fixed order and types' {
+        $expectedTypes = [ordered]@{
+            Firewall             = [string]
+            Port                 = [int]
+            Username             = [string]
+            Password             = [securestring]
+            SkipCertificateCheck = [switch]
+            Session              = [object]
+        }
+
+        foreach ($function in 'Get-SfosChromebookSSO', 'Set-SfosChromebookSSO') {
+            $cmd = Get-Command $function -Module SophosFirewall.Authentication
+            $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
+            $connKeys | Should -Be @($expectedTypes.Keys) -Because "$function should keep the fixed connection parameter order"
+            foreach ($name in $expectedTypes.Keys) {
+                $cmd.Parameters[$name].ParameterType | Should -Be $expectedTypes[$name]
+            }
+        }
+    }
+
+    It 'Set-SfosChromebookSSO supports ShouldProcess' {
+        $cmd = Get-Command Set-SfosChromebookSSO -Module SophosFirewall.Authentication
+        $cmd.Parameters.Keys | Should -Contain 'WhatIf'
+        $cmd.Parameters.Keys | Should -Contain 'Confirm'
+    }
+
+    It 'Get-SfosChromebookSSO returns Enabled/Domain/Port/ServerCertificateName/LogLevel/UpdatedAt, with ServerPort as an alias of Port' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Authentication -MockWith {
+            [PSCustomObject]@{
+                enabled           = $true
+                domain            = 'example.test'
+                port              = 65123
+                serverCertificate = [PSCustomObject]@{ name = 'ApplianceCertificate' }
+                logLevel          = 'info'
+                updatedAt         = '2026-02-07T08:54:42.588Z'
+            }
+        }
+
+        $result = Get-SfosChromebookSSO @conn
+
+        $result.Enabled | Should -BeTrue
+        $result.Domain | Should -Be 'example.test'
+        $result.Port | Should -Be 65123
+        $result.ServerPort | Should -Be 65123
+        $result.ServerCertificateName | Should -Be 'ApplianceCertificate'
+        $result.LogLevel | Should -Be 'info'
+        $result.UpdatedAt | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Set-SfosChromebookSSO sends only the bound field(s), never resending Domain unchanged' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Authentication -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ enabled = $true; domain = ''; port = 65123; serverCertificate = [PSCustomObject]@{ name = 'ApplianceCertificate' }; logLevel = 'debug' }
+            }
+            return [PSCustomObject]@{ enabled = $true; domain = ''; port = 65123; serverCertificate = [PSCustomObject]@{ name = 'ApplianceCertificate' }; logLevel = 'info' }
+        }
+
+        Set-SfosChromebookSSO -LogLevel debug @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Authentication -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and $Body.Keys.Count -eq 1 -and $Body['logLevel'] -eq 'debug'
+        }
+    }
+
+    It 'Set-SfosChromebookSSO throws when no functional parameter is supplied' {
+        { Set-SfosChromebookSSO @conn -Confirm:$false } | Should -Throw '*Nothing to change*'
+    }
+
+    It 'Set-SfosChromebookSSO -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Authentication -MockWith {
+            [PSCustomObject]@{ enabled = $false; domain = ''; port = 65123; serverCertificate = [PSCustomObject]@{ name = 'ApplianceCertificate' }; logLevel = 'info' }
+        }
+
+        Set-SfosChromebookSSO -Enabled $true @conn -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Authentication -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+
+    It 'Set-SfosChromebookSSO throws naming the mismatched field when the appliance does not apply the requested value' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Authentication -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ enabled = $false; domain = ''; port = 65123; serverCertificate = [PSCustomObject]@{ name = 'ApplianceCertificate' }; logLevel = 'info' }
+            }
+            return [PSCustomObject]@{ enabled = $false; domain = ''; port = 65123; serverCertificate = [PSCustomObject]@{ name = 'ApplianceCertificate' }; logLevel = 'info' }
+        }
+
+        { Set-SfosChromebookSSO -Enabled $true @conn -Confirm:$false } | Should -Throw '*Enabled*'
     }
 }
 

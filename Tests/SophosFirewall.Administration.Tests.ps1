@@ -53,11 +53,7 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 34 functions' {
-        (Get-Module SophosFirewall.Administration).ExportedFunctions.Count | Should -Be 34
-    }
-
-    It 'Manifest FunctionsToExport should list exactly 34 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should match the functions the loaded module actually exports, with no duplicates' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.Administration\SophosFirewall.Administration.psd1'
 
@@ -70,17 +66,30 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 34
+        $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+        $moduleFunctions = @((Get-Module SophosFirewall.Administration).ExportedFunctions.Keys)
+
+        @($manifestFunctions | Group-Object | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @($manifestFunctions | Sort-Object) | Should -Be @($moduleFunctions | Sort-Object)
+    }
+
+    It 'Every exported function name follows the Verb-Sfos-Entity naming scheme' {
+        $moduleFunctions = @((Get-Module SophosFirewall.Administration).ExportedFunctions.Keys)
+        foreach ($name in $moduleFunctions) {
+            $name | Should -Match '^[A-Z][a-zA-Z]*-Sfos[A-Z]' -Because "$name should follow the Verb-Sfos naming scheme"
+        }
     }
 
     It 'Every documented function exists' {
         $expected = @(
-            'Get-SfosAdminSettings', 'Get-SfosApplianceAccess', 'Get-SfosLocalServiceACL',
+            'Add-SfosAPIAccessAllowedHost', 'Disable-SfosAPIAccess', 'Enable-SfosAPIAccess',
+            'Get-SfosAdminSettings', 'Get-SfosAPIAccess', 'Get-SfosApplianceAccess',
+            'Get-SfosApplianceInfo', 'Get-SfosHostname', 'Get-SfosLocalServiceACL',
             'Get-SfosMessages', 'Get-SfosNetFlowConfiguration', 'Get-SfosNotification',
             'Get-SfosSNMPAgentConfiguration',
             'Get-SfosSNMPCommunity', 'Get-SfosSNMPv3User', 'Get-SfosTime',
             'New-SfosLocalServiceACL', 'New-SfosSNMPCommunity', 'New-SfosSNMPv3User',
-            'Remove-SfosLocalServiceACL', 'Remove-SfosSNMPCommunity',
+            'Remove-SfosAPIAccessAllowedHost', 'Remove-SfosLocalServiceACL', 'Remove-SfosSNMPCommunity',
             'Remove-SfosSNMPv3User', 'Reset-SfosToFactoryDefaults',
             'Restart-SfosFirewall',
             'Set-SfosAdminPassword',
@@ -550,6 +559,313 @@ Describe 'Restart-SfosFirewall / Stop-SfosFirewall' {
         }
 
         { Restart-SfosFirewall @conn -Reason 'Maintenance window' -Confirm:$false } | Should -Throw '*not logged in*'
+    }
+}
+
+Describe 'Get-/Enable-/Disable-SfosAPIAccess and Add-/Remove-SfosAPIAccessAllowedHost' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Administration -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'the connection parameters keep the fixed order and types on all five cmdlets' {
+        $expectedTypes = [ordered]@{
+            Firewall             = [string]
+            Port                 = [int]
+            Username             = [string]
+            Password             = [securestring]
+            SkipCertificateCheck = [switch]
+            Session              = [object]
+        }
+
+        foreach ($function in 'Get-SfosAPIAccess', 'Enable-SfosAPIAccess', 'Disable-SfosAPIAccess', 'Add-SfosAPIAccessAllowedHost', 'Remove-SfosAPIAccessAllowedHost') {
+            $cmd = Get-Command $function -Module SophosFirewall.Administration
+            $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
+            $connKeys | Should -Be @($expectedTypes.Keys) -Because "$function should keep the fixed connection parameter order"
+
+            foreach ($name in $expectedTypes.Keys) {
+                $cmd.Parameters[$name].ParameterType | Should -Be $expectedTypes[$name]
+            }
+        }
+    }
+
+    It 'Disable-SfosAPIAccess and Remove-SfosAPIAccessAllowedHost declare ConfirmImpact High; Enable-/Add- do not' {
+        foreach ($function in 'Disable-SfosAPIAccess', 'Remove-SfosAPIAccessAllowedHost') {
+            $cmd = Get-Command $function -Module SophosFirewall.Administration
+            $attr = $cmd.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] }
+            $attr.ConfirmImpact | Should -Be ([System.Management.Automation.ConfirmImpact]::High) -Because "$function is a security-relevant write"
+        }
+
+        foreach ($function in 'Enable-SfosAPIAccess', 'Add-SfosAPIAccessAllowedHost') {
+            $cmd = Get-Command $function -Module SophosFirewall.Administration
+            $attr = $cmd.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] }
+            $attr.ConfirmImpact | Should -Not -Be ([System.Management.Automation.ConfirmImpact]::High)
+        }
+    }
+
+    It 'every write cmdlet in this group supports ShouldProcess' {
+        foreach ($function in 'Enable-SfosAPIAccess', 'Disable-SfosAPIAccess', 'Add-SfosAPIAccessAllowedHost', 'Remove-SfosAPIAccessAllowedHost') {
+            $cmd = Get-Command $function -Module SophosFirewall.Administration
+            $cmd.Parameters.Keys | Should -Contain 'WhatIf' -Because "$function should support ShouldProcess"
+            $cmd.Parameters.Keys | Should -Contain 'Confirm' -Because "$function should support ShouldProcess"
+        }
+    }
+
+    It 'Get-SfosAPIAccess returns Enabled, AllowedHost and UpdatedAt from the REST response' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{
+                apiAccess    = $true
+                allowedHosts = @([PSCustomObject]@{ name = 'Host1' }, [PSCustomObject]@{ name = 'Host2' })
+                updatedAt    = '2026-01-15T10:30:00Z'
+            }
+        }
+
+        $result = Get-SfosAPIAccess @conn
+
+        $result.Enabled | Should -BeTrue
+        @($result.AllowedHost) | Should -Be @('Host1', 'Host2')
+        $result.UpdatedAt | Should -Be ([datetime]::Parse('2026-01-15T10:30:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind))
+    }
+
+    It 'Get-SfosAPIAccess returns an empty array for AllowedHost, not $null, when the list is empty' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $false; allowedHosts = @() }
+        }
+
+        $result = Get-SfosAPIAccess @conn
+
+        ($result.AllowedHost -is [array]) | Should -BeTrue -Because 'a missing list should be @(), not $null'
+        $result.AllowedHost.Count | Should -Be 0
+        $result.Enabled | Should -BeFalse
+    }
+
+    It 'Enable-SfosAPIAccess sends apiAccess=true, keeping the existing allowed hosts' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ apiAccess = $Body.apiAccess; allowedHosts = @($Body.allowedHosts) }
+            }
+            return [PSCustomObject]@{ apiAccess = $false; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        Enable-SfosAPIAccess @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and $Body.apiAccess -eq $true -and @($Body.allowedHosts.name) -contains 'Host1'
+        }
+    }
+
+    It 'Enable-SfosAPIAccess throws without writing when the allowed host list is empty' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $false; allowedHosts = @() }
+        }
+
+        { Enable-SfosAPIAccess @conn -Confirm:$false } | Should -Throw '*allowed host list is empty*'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+
+    It 'Enable-SfosAPIAccess -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $false; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        Enable-SfosAPIAccess @conn -WhatIf
+
+        Should -Invoke -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Administration -Times 0 -Exactly
+    }
+
+    It 'Disable-SfosAPIAccess sends apiAccess=false, keeping the existing allowed hosts' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ apiAccess = $Body.apiAccess; allowedHosts = @($Body.allowedHosts) }
+            }
+            return [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        Disable-SfosAPIAccess @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and $Body.apiAccess -eq $false
+        }
+    }
+
+    It 'Disable-SfosAPIAccess -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        Disable-SfosAPIAccess @conn -WhatIf
+
+        Should -Invoke -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Administration -Times 0 -Exactly
+    }
+
+    It 'Add-SfosAPIAccessAllowedHost adds the name to the list, accepting pipeline input by property name' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ apiAccess = $Body.apiAccess; allowedHosts = @($Body.allowedHosts) }
+            }
+            return [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        [PSCustomObject]@{ Name = 'Host2' } | Add-SfosAPIAccessAllowedHost @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and (@($Body.allowedHosts.name) -join ',') -eq 'Host1,Host2'
+        }
+    }
+
+    It 'Add-SfosAPIAccessAllowedHost does not write when the name is already in the list' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        Add-SfosAPIAccessAllowedHost -Name 'Host1' @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+
+    It 'Remove-SfosAPIAccessAllowedHost removes the name from the list' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ apiAccess = $Body.apiAccess; allowedHosts = @($Body.allowedHosts) }
+            }
+            return [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }, [PSCustomObject]@{ name = 'Host2' }) }
+        }
+
+        Remove-SfosAPIAccessAllowedHost -Name 'Host1' @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and (@($Body.allowedHosts.name) -join ',') -eq 'Host2'
+        }
+    }
+
+    It 'Remove-SfosAPIAccessAllowedHost throws naming the host when it is not in the list' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        { Remove-SfosAPIAccessAllowedHost -Name 'DoesNotExist' @conn -Confirm:$false } | Should -Throw "*DoesNotExist*"
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+
+    It 'Remove-SfosAPIAccessAllowedHost refuses to remove the last host while API access is enabled' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }) }
+        }
+
+        { Remove-SfosAPIAccessAllowedHost -Name 'Host1' @conn -Confirm:$false } | Should -Throw '*last allowed host*'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+
+    It 'Remove-SfosAPIAccessAllowedHost -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ apiAccess = $true; allowedHosts = @([PSCustomObject]@{ name = 'Host1' }, [PSCustomObject]@{ name = 'Host2' }) }
+        }
+
+        Remove-SfosAPIAccessAllowedHost -Name 'Host1' @conn -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-SfosHostname' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+    }
+
+    It 'exists with the documented parameters' {
+        $cmd = Get-Command Get-SfosHostname -Module SophosFirewall.Administration
+        $cmd | Should -Not -BeNullOrEmpty
+        $cmd.Parameters.Keys | Should -Contain 'AsXml'
+        $cmd.Parameters.Keys | Should -Contain 'Session'
+    }
+
+    It 'returns Hostname and Description parsed from AdminSettings HostnameSettings' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><AdminSettings><HostnameSettings><HostName>fw1</HostName><HostNameDesc>Branch firewall</HostNameDesc></HostnameSettings></AdminSettings></Response>' }
+        }
+
+        $result = Get-SfosHostname @conn
+
+        $result.Hostname | Should -Be 'fw1'
+        $result.Description | Should -Be 'Branch firewall'
+    }
+
+    It '-AsXml returns the raw HostnameSettings node' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><AdminSettings><HostnameSettings><HostName>fw1</HostName><HostNameDesc>Branch firewall</HostNameDesc></HostnameSettings></AdminSettings></Response>' }
+        }
+
+        $result = Get-SfosHostname @conn -AsXml
+
+        $result | Should -BeOfType [System.Xml.XmlNode]
+        $result.HostName | Should -Be 'fw1'
+    }
+}
+
+Describe 'Get-SfosApplianceInfo' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+    }
+
+    It 'combines the AdminSettings hostname, the Response root attributes and the web admin identity fields' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ Content = '<Response APIVersion="2200.1" IPS_CAT_VER="123" IS_WIFI6="1"><Login><status>Authentication Successful</status></Login><AdminSettings><HostnameSettings><HostName>fw1</HostName><HostNameDesc>Branch firewall</HostNameDesc></HostnameSettings></AdminSettings></Response>' }
+        }
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{
+                BaseUri                  = 'https://fw.example.test:4444'
+                Csrf                     = 'token'
+                DisplayModel             = 'XGS 2100'
+                ApplianceKey             = 'C214000AA00000'
+                Version                  = 'Sophos Firewall OS 22.0.1 GA-Build490'
+                FirmwareVersionOrgFormat = '22.0.1 GA-Build490'
+            }
+        }
+
+        $result = Get-SfosApplianceInfo @conn
+
+        $result.Hostname | Should -Be 'fw1'
+        $result.Description | Should -Be 'Branch firewall'
+        $result.Model | Should -Be 'XGS 2100'
+        $result.SerialNumber | Should -Be 'C214000AA00000'
+        $result.FirmwareVersion | Should -Be 'Sophos Firewall OS 22.0.1 GA-Build490'
+        $result.FirmwareVersionRaw | Should -Be '22.0.1 GA-Build490'
+        $result.ApiVersion | Should -Be '2200.1'
+        $result.IpsCatalogVersion | Should -Be '123'
+        $result.WiFi6Capable | Should -BeTrue
     }
 }
 

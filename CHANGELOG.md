@@ -11,6 +11,17 @@ Each module also publishes its own `ReleaseNotes` in its manifest, shown on
 its package page in the PowerShell Gallery. This file gives the same
 information in one place, with more detail than the per-module notes allow.
 
+## 1.4.1
+
+### SophosFirewall.Diagnostics
+
+Fixed: `Enter-SfosCliConsole` could wait indefinitely, with no output and no error, when run in
+a host that cannot report real keyboard input - for example an embedded terminal or a call with
+redirected input. It now checks for that before opening a session and fails immediately with a
+message pointing at `Invoke-SfosCliConsoleCommand` as the non-interactive alternative. New
+`-DeviceConsole` switch selects the device console automatically after connecting, so the
+session starts at the console prompt instead of at the main menu.
+
 ## 1.4.0
 
 ### SophosFirewall.Core

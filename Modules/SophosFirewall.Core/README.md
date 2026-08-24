@@ -81,7 +81,7 @@ this parameter existed.
 
 ### Reaching the appliance's CLI console
 
-`Connect-SfosCliConsole`, `Send-SfosCliInput`, `Receive-SfosCliOutput` and
+`Connect-SfosCliConsole`, `Send-SfosCliConsoleInput`, `Receive-SfosCliConsoleOutput` and
 `Disconnect-SfosCliConsole` reach the appliance's own text console - the same screen an
 administrator opens from the "Console" entry of the web admin interface - rather than the
 XML API or the web admin screens `Connect-SfosWebAdmin` reaches. Use it only for actions
@@ -105,9 +105,9 @@ A few things to know before using it:
 ```powershell
 $cli = Connect-SfosCliConsole -Session 'fw1'
 $cli.Banner
-Send-SfosCliInput -CliSession $cli -Text '4'
-Send-SfosCliInput -CliSession $cli -Key 'Enter'
-Receive-SfosCliOutput -CliSession $cli -Until 'console>'
+Send-SfosCliConsoleInput -CliSession $cli -Text '4'
+Send-SfosCliConsoleInput -CliSession $cli -Key 'Enter'
+Receive-SfosCliConsoleOutput -CliSession $cli -Until 'console>'
 Disconnect-SfosCliConsole -CliSession $cli
 ```
 
@@ -148,8 +148,8 @@ independently of the tar structure.
 | `Invoke-SfosWebAdminRequest` | Sends one request to the web admin interface's controller. Undocumented and firmware-bound - see its own help before using it. |
 | `Invoke-SfosWebAdminRestRequest` | Sends one request to the web admin interface's own REST API, a separate transport used by a handful of screens for reading and writing the same resource. Undocumented and firmware-bound - see its own help before using it. |
 | `Connect-SfosCliConsole` | Opens a session on the appliance's own CLI console (reached through the web admin interface's "Console" entry) and returns its context. Undocumented and firmware-bound - see its own help before using it. |
-| `Send-SfosCliInput` | Sends one piece of input - text or a named key - to an open CLI console session. |
-| `Receive-SfosCliOutput` | Collects pending output from an open CLI console session. |
+| `Send-SfosCliConsoleInput` | Sends one piece of input - text or a named key - to an open CLI console session. |
+| `Receive-SfosCliConsoleOutput` | Collects pending output from an open CLI console session. |
 | `Disconnect-SfosCliConsole` | Closes a CLI console session. |
 
 ## Status codes

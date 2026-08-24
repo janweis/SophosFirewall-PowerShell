@@ -60,11 +60,7 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 10 functions' {
-        (Get-Module SophosFirewall.ActiveThreatResponse).ExportedFunctions.Count | Should -Be 10
-    }
-
-    It 'Manifest FunctionsToExport should list exactly 10 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should match the functions the loaded module actually exports, with no duplicates' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.ActiveThreatResponse\SophosFirewall.ActiveThreatResponse.psd1'
 
@@ -82,7 +78,11 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 10
+        $manifestFunctions = @($manifest.ExportedFunctions.Keys)
+        $moduleFunctions = @((Get-Module SophosFirewall.ActiveThreatResponse).ExportedFunctions.Keys)
+
+        @($manifestFunctions | Group-Object | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @($manifestFunctions | Sort-Object) | Should -Be @($moduleFunctions | Sort-Object)
     }
 
     It 'Every documented function exists' {
@@ -91,7 +91,10 @@ Describe 'Module Loading' {
             'Add-SfosATPHostException', 'Remove-SfosATPHostException',
             'Add-SfosATPThreatException', 'Remove-SfosATPThreatException',
             'Get-SfosThirdPartyFeed', 'New-SfosThirdPartyFeed',
-            'Set-SfosThirdPartyFeed', 'Remove-SfosThirdPartyFeed'
+            'Set-SfosThirdPartyFeed', 'Remove-SfosThirdPartyFeed',
+            'Get-SfosNDRSettings', 'Set-SfosNDRSettings',
+            'Get-SfosMDRThreatFeed', 'Set-SfosMDRThreatFeed',
+            'Sync-SfosThirdPartyFeed'
         )
         foreach ($name in $expected) {
             Get-Command $name -Module SophosFirewall.ActiveThreatResponse -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty -Because "$name should be exported"
@@ -634,6 +637,274 @@ Describe 'Remove-SfosThirdPartyFeed - untrustworthy delete status resolved via f
         }
 
         { Remove-SfosThirdPartyFeed -Name 'LoginFailFeed' @conn -Confirm:$false } | Should -Throw '*login failed*'
+    }
+}
+
+Describe 'Get-/Set-SfosNDRSettings' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'both cmdlets carry the connection parameters in the fixed order and types' {
+        $expectedTypes = [ordered]@{
+            Firewall             = [string]
+            Port                 = [int]
+            Username             = [string]
+            Password             = [securestring]
+            SkipCertificateCheck = [switch]
+            Session              = [object]
+        }
+
+        foreach ($function in 'Get-SfosNDRSettings', 'Set-SfosNDRSettings') {
+            $cmd = Get-Command $function -Module SophosFirewall.ActiveThreatResponse
+            $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
+            $connKeys | Should -Be @($expectedTypes.Keys) -Because "$function should keep the fixed connection parameter order"
+            foreach ($name in $expectedTypes.Keys) {
+                $cmd.Parameters[$name].ParameterType | Should -Be $expectedTypes[$name]
+            }
+        }
+    }
+
+    It 'Set-SfosNDRSettings supports ShouldProcess' {
+        $cmd = Get-Command Set-SfosNDRSettings -Module SophosFirewall.ActiveThreatResponse
+        $cmd.Parameters.Keys | Should -Contain 'WhatIf'
+        $cmd.Parameters.Keys | Should -Contain 'Confirm'
+    }
+
+    It 'Get-SfosNDRSettings returns Enabled, Severity and UpdatedAt from the REST response' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ enabled = $true; severity = 'major'; updatedAt = '2026-02-01T08:00:00Z' }
+        }
+
+        $result = Get-SfosNDRSettings @conn
+
+        $result.Enabled | Should -BeTrue
+        $result.Severity | Should -Be 'major'
+        $result.UpdatedAt | Should -Be ([datetime]::Parse('2026-02-01T08:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind))
+    }
+
+    It 'Get-SfosNDRSettings reports UpdatedAt as $null for the placeholder date 0001-01-01' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ enabled = $false; severity = 'warning'; updatedAt = '0001-01-01T00:00:00Z' }
+        }
+
+        $result = Get-SfosNDRSettings @conn
+
+        $result.UpdatedAt | Should -BeNullOrEmpty
+    }
+
+    It 'Set-SfosNDRSettings sends only the changed field, keeping the other from the current configuration' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ enabled = $Body.enabled; severity = $Body.severity }
+            }
+            return [PSCustomObject]@{ enabled = $true; severity = 'warning'; updatedAt = '2026-02-01T08:00:00Z' }
+        }
+
+        Set-SfosNDRSettings -Severity critical @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and $Body.severity -eq 'critical' -and $Body.enabled -eq $true
+        }
+    }
+
+    It 'Set-SfosNDRSettings throws when neither -Enabled nor -Severity is passed' {
+        { Set-SfosNDRSettings @conn -Confirm:$false } | Should -Throw '*nothing to change*'
+    }
+
+    It 'Set-SfosNDRSettings -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ enabled = $true; severity = 'warning' }
+        }
+
+        Set-SfosNDRSettings -Severity critical @conn -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-/Set-SfosMDRThreatFeed' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'both cmdlets carry the connection parameters in the fixed order and types' {
+        $expectedTypes = [ordered]@{
+            Firewall             = [string]
+            Port                 = [int]
+            Username             = [string]
+            Password             = [securestring]
+            SkipCertificateCheck = [switch]
+            Session              = [object]
+        }
+
+        foreach ($function in 'Get-SfosMDRThreatFeed', 'Set-SfosMDRThreatFeed') {
+            $cmd = Get-Command $function -Module SophosFirewall.ActiveThreatResponse
+            $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
+            $connKeys | Should -Be @($expectedTypes.Keys) -Because "$function should keep the fixed connection parameter order"
+            foreach ($name in $expectedTypes.Keys) {
+                $cmd.Parameters[$name].ParameterType | Should -Be $expectedTypes[$name]
+            }
+        }
+    }
+
+    It 'Set-SfosMDRThreatFeed supports ShouldProcess' {
+        $cmd = Get-Command Set-SfosMDRThreatFeed -Module SophosFirewall.ActiveThreatResponse
+        $cmd.Parameters.Keys | Should -Contain 'WhatIf'
+        $cmd.Parameters.Keys | Should -Contain 'Confirm'
+    }
+
+    It 'Get-SfosMDRThreatFeed returns Enabled, Action and UpdatedAt from the REST response' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ enabled = $true; action = 'logAndDrop'; updatedAt = '2026-02-01T08:00:00Z' }
+        }
+
+        $result = Get-SfosMDRThreatFeed @conn
+
+        $result.Enabled | Should -BeTrue
+        $result.Action | Should -Be 'logAndDrop'
+        $result.UpdatedAt | Should -Be ([datetime]::Parse('2026-02-01T08:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind))
+    }
+
+    It 'Set-SfosMDRThreatFeed sends only the changed field, keeping the other from the current configuration' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            if ($Method -eq 'Patch') {
+                return [PSCustomObject]@{ enabled = $Body.enabled; action = $Body.action }
+            }
+            return [PSCustomObject]@{ enabled = $false; action = 'logAndDrop'; updatedAt = '2026-02-01T08:00:00Z' }
+        }
+
+        Set-SfosMDRThreatFeed -Enabled $true @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Patch' -and $Body.enabled -eq $true -and $Body.action -eq 'logAndDrop'
+        }
+    }
+
+    It 'Set-SfosMDRThreatFeed throws when neither -Enabled nor -Action is passed' {
+        { Set-SfosMDRThreatFeed @conn -Confirm:$false } | Should -Throw '*nothing to change*'
+    }
+
+    It 'Set-SfosMDRThreatFeed -WhatIf does not contact the firewall at all' {
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ enabled = $true; action = 'logAndDrop' }
+        }
+
+        Set-SfosMDRThreatFeed -Enabled $false @conn -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+}
+
+Describe 'Sync-SfosThirdPartyFeed' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+            RestApiToken         = 'jwt-token-value'
+        }
+        $script:existingFeedXml = '<Response><Login><status>Authentication Successful</status></Login><ThirdPartyFeed transactionid=""><Id>id-9</Id><Name>VendorIPFeed</Name><Description></Description><Action>monitor</Action><IndicatorType>ip</IndicatorType><ExternalURL>https://feeds.example.com/blocklist.txt</ExternalURL><Authorization>noAuthentication</Authorization><ValidateServerCertificate>1</ValidateServerCertificate><PollingInterval>1h</PollingInterval><Enabled>1</Enabled></ThirdPartyFeed></Response>'
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            $webAdminSession
+        }
+    }
+
+    It 'supports ShouldProcess and accepts -Name from the pipeline by property name' {
+        $cmd = Get-Command Sync-SfosThirdPartyFeed -Module SophosFirewall.ActiveThreatResponse
+        $cmd.Parameters.Keys | Should -Contain 'WhatIf'
+        $nameParam = $cmd.Parameters['Name']
+        $nameParam.Attributes.ValueFromPipelineByPropertyName | Should -Contain $true
+    }
+
+    It 'POSTs to the synchronize endpoint for an existing feed, URL-encoding the name' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ Content = $script:existingFeedXml }
+        }
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ synchronize = $true }
+        }
+
+        Sync-SfosThirdPartyFeed -Name 'VendorIPFeed' @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Post' -and $Path -eq '/active-threat-response/thirdparty-threat-feeds/VendorIPFeed/synchronize'
+        }
+    }
+
+    It 'throws "was not found" for a feed that does not exist, without calling the synchronize endpoint' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><ThirdPartyFeed transactionid=""><Status>No. of records Zero.</Status></ThirdPartyFeed></Response>' }
+        }
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ synchronize = $true }
+        }
+
+        { Sync-SfosThirdPartyFeed -Name 'Ghost' @conn -Confirm:$false } | Should -Throw '*was not found*'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -Times 0 -Exactly
+    }
+
+    It '-WhatIf does not call the synchronize endpoint' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ Content = $script:existingFeedXml }
+        }
+        Mock -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -MockWith {
+            [PSCustomObject]@{ synchronize = $true }
+        }
+
+        Sync-SfosThirdPartyFeed -Name 'VendorIPFeed' @conn -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.ActiveThreatResponse -Times 0 -Exactly
     }
 }
 
