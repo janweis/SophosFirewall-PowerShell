@@ -1353,8 +1353,10 @@ function Get-SfosSession {
 
 .PARAMETER ScriptBlock
     Required. The code to run with the bypass active, typically a single Invoke-WebRequest
-    call (or, for Invoke-SfosRawWebRequest, the whole request/response handling). Its output is
-    returned unchanged.
+    call (or, for Invoke-SfosRawWebRequest, the whole request/response handling). It can also
+    carry an entire multi-step flow - Connect-SfosWebAdmin passes its whole multi-request login
+    here, and the callback deliberately stays active across every request the block makes, not
+    just the first. Its output is returned unchanged.
 
 .PARAMETER SkipCertificateCheck
     Optional. Whether the caller wants the firewall certificate accepted without validation.
@@ -1382,14 +1384,10 @@ function Invoke-SfosWithCertificateBypass {
     try {
         $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
         [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
-        try {
-            & $ScriptBlock
-        }
-        finally {
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
-        }
+        & $ScriptBlock
     }
     finally {
+        [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
         [System.Threading.Monitor]::Exit($script:CertCallbackLock)
     }
 }
@@ -1467,6 +1465,55 @@ function Get-SfosWebAdminInlineScriptVariable {
     }
 
     return $null
+}
+
+<#
+.SYNOPSIS
+    Builds the header set shared by every web admin request. Internal helper, not exported.
+
+.DESCRIPTION
+    X-Requested-With and Referer are required on every request against the web admin
+    controller and its REST interface - see Invoke-SfosWebAdminRequest and
+    Invoke-SfosWebAdminRestRequest for what an appliance answers when either is missing. This
+    helper builds that pair once instead of once per caller, and optionally adds the two
+    headers only the REST transport needs: 'Accept: application/json' and 'X-Csrf-Token'.
+
+.PARAMETER BaseUri
+    Required. The web admin session's base URI, used to build the Referer.
+
+.PARAMETER Csrf
+    Optional. The CSRF token to send as the 'X-Csrf-Token' header. The header is only added
+    when this parameter is passed.
+
+.PARAMETER IncludeAccept
+    Optional. Adds 'Accept' = 'application/json' to the header set.
+#>
+function Get-SfosWebAdminHeader {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$BaseUri,
+
+        [string]$Csrf,
+
+        [switch]$IncludeAccept
+    )
+
+    $headers = @{
+        'X-Requested-With' = 'XMLHttpRequest'
+        'Referer'          = "$BaseUri/webconsole/webpages/index.jsp"
+    }
+
+    if ($IncludeAccept) {
+        $headers['Accept'] = 'application/json'
+    }
+
+    if ($PSBoundParameters.ContainsKey('Csrf')) {
+        $headers['X-Csrf-Token'] = $Csrf
+    }
+
+    return $headers
 }
 
 <#
@@ -1594,15 +1641,17 @@ function Connect-SfosWebAdmin {
     # The whole login exchange (root request, credential POST, optional disclaimer
     # confirmation, start-page GET) runs inside one certificate-bypass window, since the PS
     # 5.1 callback is process-wide and has to stay in place for every request this login
-    # makes, not just the first. The password's own try/finally is nested inside so the BSTR
-    # is created and freed in the same scope, rather than crossing into
-    # Invoke-SfosWithCertificateBypass's scope where a plain assignment would not be visible
-    # back here.
-    $loginScriptBlock = {
-        $plainPassword = $null
-        $passwordBstr = [IntPtr]::Zero
+    # makes, not just the first. The password's own try/finally wraps that whole window in
+    # this function's own scope; the script block only ever reads $plainPassword through its
+    # closure over this scope, the same way it already reads $baseUri and $params.
+    $plainPassword = $null
+    $passwordBstr = [IntPtr]::Zero
 
-        try {
+    try {
+        $passwordBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($params.Password)
+        $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordBstr)
+
+        $loginScriptBlock = {
             try {
                 $rootResponse = Invoke-WebRequest -Uri "$baseUri/" -SessionVariable webSession -ErrorAction Stop @invokeCommon
             }
@@ -1612,9 +1661,6 @@ function Connect-SfosWebAdmin {
             if ($rootResponse.StatusCode -ne 200) {
                 throw "Sophos Firewall web console at $baseUri returned HTTP $($rootResponse.StatusCode) while opening a session."
             }
-
-            $passwordBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($params.Password)
-            $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordBstr)
 
             $loginJson = @{ username = $params.Username; password = $plainPassword; languageid = '1' } | ConvertTo-Json -Compress
             $loginBody = 'mode=151&json=' + [uri]::EscapeDataString($loginJson)
@@ -1761,8 +1807,15 @@ function Connect-SfosWebAdmin {
                 throw "Could not load the Sophos Firewall web console start page on $baseUri after login: $($_.Exception.Message)"
             }
 
-            $csrfMatch = [regex]::Match($pageResponse.Content, 'Cyberoam\.c\$rFt0k3n\s*=\s*''([^'']+)''')
-            if (-not $csrfMatch.Success) {
+            # Same shape as the four identity variables read below, reusing that helper - but
+            # its general regex matches an empty value too (['"]([^'"]*)['"]), where the
+            # hand-written pattern this replaced required at least one character. A missing or
+            # empty token still has to fail the same way, so that is checked explicitly here
+            # instead of relying on a non-match. 'c$rFt0k3n' is single-quoted so the literal
+            # dollar sign reaches the helper unchanged - a double-quoted string would try to
+            # interpolate '$rFt0k3n' as a variable.
+            $csrfToken = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'c\$rFt0k3n'
+            if ([string]::IsNullOrEmpty($csrfToken)) {
                 if ($otherRedirection) {
                     throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri redirected to '$otherRedirection' after login, so the session is not usable. The console interface may have changed."
                 }
@@ -1778,7 +1831,7 @@ function Connect-SfosWebAdmin {
             return [PSCustomObject]@{
                 BaseUri                  = $baseUri
                 WebSession               = $webSession
-                Csrf                     = $csrfMatch.Groups[1].Value
+                Csrf                     = $csrfToken
                 SkipCertificateCheck     = [bool]$params.SkipCertificateCheck
                 RestApiToken             = $restApiToken
                 ApplianceKey             = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'applianceKey'
@@ -1787,15 +1840,15 @@ function Connect-SfosWebAdmin {
                 FirmwareVersionOrgFormat = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'firmwareVersionOrgFormat'
             }
         }
-        finally {
-            if ($passwordBstr -ne [IntPtr]::Zero) {
-                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordBstr)
-            }
-            $plainPassword = $null
-        }
-    }
 
-    return Invoke-SfosWithCertificateBypass -SkipCertificateCheck:([bool]$params.SkipCertificateCheck) -ScriptBlock $loginScriptBlock
+        return Invoke-SfosWithCertificateBypass -SkipCertificateCheck:([bool]$params.SkipCertificateCheck) -ScriptBlock $loginScriptBlock
+    }
+    finally {
+        if ($passwordBstr -ne [IntPtr]::Zero) {
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordBstr)
+        }
+        $plainPassword = $null
+    }
 }
 
 <#
@@ -1951,10 +2004,7 @@ function Invoke-SfosWebAdminRequest {
         [Nullable[int]]$Operation
     )
 
-    $headers = @{
-        'X-Requested-With' = 'XMLHttpRequest'
-        'Referer'           = "$($WebAdminSession.BaseUri)/webconsole/webpages/index.jsp"
-    }
+    $headers = Get-SfosWebAdminHeader -BaseUri $WebAdminSession.BaseUri
 
     $controllerUri = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
 
@@ -2252,12 +2302,7 @@ function Invoke-SfosWebAdminRestRequest {
 
     $isPS5 = $PSVersionTable.PSVersion.Major -le 5
 
-    $headers = @{
-        'X-Requested-With' = 'XMLHttpRequest'
-        'Referer'          = "$($WebAdminSession.BaseUri)/webconsole/webpages/index.jsp"
-        'Accept'           = 'application/json'
-        'X-Csrf-Token'     = $WebAdminSession.Csrf
-    }
+    $headers = Get-SfosWebAdminHeader -BaseUri $WebAdminSession.BaseUri -Csrf $WebAdminSession.Csrf -IncludeAccept
 
     # Windows PowerShell 5.1's classic CookieContainer drops the __Secure-ACCESS-TOKEN cookie the
     # login answer sends alongside JSESSIONID (see Connect-SfosWebAdmin): both cookies arrive in
@@ -2282,24 +2327,8 @@ function Invoke-SfosWebAdminRestRequest {
         $bodyJson = $Body | ConvertTo-Json -Compress -Depth 10
     }
 
-    $invokeParams = @{
-        Uri             = $uri
-        Method          = $Method
-        Headers         = $headers
-        UseBasicParsing = $true
-        TimeoutSec      = 30
-        ErrorAction     = 'Stop'
-    }
-    if (-not $isPS5) {
-        $invokeParams['WebSession'] = $WebAdminSession.WebSession
-    }
-    if ($null -ne $bodyJson) {
-        $invokeParams['Body'] = $bodyJson
-        $invokeParams['ContentType'] = 'application/json'
-    }
-
-    # PS 7's -SkipCertificateCheck is applied through $invokeParams above; the PS 5.1
-    # compiled-callback bypass is applied inside Invoke-SfosRawWebRequest itself below.
+    # PS 7's -SkipCertificateCheck is applied through $invokeParams below; the PS 5.1
+    # compiled-callback bypass is applied inside Invoke-SfosRawWebRequest itself.
 
     try {
         if ($isPS5) {
@@ -2313,10 +2342,23 @@ function Invoke-SfosWebAdminRestRequest {
             # at all; everything else (headers, body, timeout, error surfacing) mirrors the
             # PowerShell 7 path below.
             $response = Invoke-SfosRawWebRequest -Uri $uri -Method $Method -Headers $headers `
-                -Body $bodyJson -ContentType 'application/json' -TimeoutSec 30 `
+                -Body $bodyJson -ContentType 'application/json' `
                 -SkipCertificateCheck:([bool]$WebAdminSession.SkipCertificateCheck)
         }
         else {
+            $invokeParams = @{
+                Uri             = $uri
+                Method          = $Method
+                Headers         = $headers
+                UseBasicParsing = $true
+                TimeoutSec      = 30
+                ErrorAction     = 'Stop'
+                WebSession      = $WebAdminSession.WebSession
+            }
+            if ($null -ne $bodyJson) {
+                $invokeParams['Body'] = $bodyJson
+                $invokeParams['ContentType'] = 'application/json'
+            }
             if ($WebAdminSession.SkipCertificateCheck) {
                 $invokeParams['SkipCertificateCheck'] = $true
             }
