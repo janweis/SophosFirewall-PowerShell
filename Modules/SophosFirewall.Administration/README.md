@@ -4,9 +4,10 @@
 Firewall: mail server notification, SNMP agent and communities, SNMPv3 users, system time,
 end-user messages, the appliance access matrix, the admin settings singleton (hostname, web
 admin ports, login security, password complexity, login disclaimer), the Local Service ACL,
-the XML API access allow list, a factory reset, and restart/shutdown of the appliance. It is
-for administrators who script the device-level configuration that sits outside network,
-routing and policy objects.
+the XML API access allow list, a factory reset, restart/shutdown of the appliance, and
+appliance identity (host name, model, serial number, firmware version). It is for
+administrators who script the device-level configuration that sits outside network, routing
+and policy objects.
 
 Several cmdlets in this module change the settings that the current management session
 itself depends on. A wrong value on `Set-SfosApplianceAccess`, `Set-SfosWebAdminSettings`,
@@ -84,7 +85,9 @@ Set-SfosApplianceAccess -Ping 'LAN', 'WiFi', 'DMZ' -WhatIf
 | `Set-SfosLoginSecurity` | Updates the admin login security policy. |
 | `Set-SfosAdminPasswordComplexity` | Updates the admin password complexity policy. |
 | `Set-SfosLoginDisclaimer` | Updates the admin login disclaimer toggle. |
+| `Get-SfosHostname` | Reads the appliance host name and description. |
 | `Set-SfosHostname` | Updates the appliance host name and description. |
+| `Get-SfosApplianceInfo` | Reads the appliance's host name, model, serial number and firmware version (partly web admin interface, not the XML API). |
 | `Reset-SfosToFactoryDefaults` | Resets the appliance to its factory default configuration. |
 | `Set-SfosAdminPassword` | Changes the password of the built-in administrator account. |
 | `Get-SfosLocalServiceACL` | Reads Local Service ACL rules. |
@@ -159,6 +162,12 @@ they can change or break on a firmware update without notice. There is no `Set-`
 allowed host list is maintained with `Add-`/`Remove-` instead of being replaced wholesale,
 because a `Set-` accepting the full list would make it too easy to send an empty or
 incomplete one by mistake.
+
+`Get-SfosApplianceInfo` reads its host name and version attributes through the documented
+XML API, but its `Model`, `SerialNumber`, `FirmwareVersion` and `FirmwareVersionRaw` come from
+the web admin interface, because the XML API has no operation that returns them. That part is
+undocumented and can change or break on a firmware update without notice; a value it cannot
+find is returned as `$null` rather than guessed.
 
 **Lock-out risk.** `Disable-SfosAPIAccess` switches off the XML management API for the whole
 appliance - not just for this session. The moment it succeeds, every cmdlet in this module

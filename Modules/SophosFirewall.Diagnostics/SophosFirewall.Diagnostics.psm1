@@ -22,9 +22,11 @@
     in the web admin console. Get-SfosServiceStatus and Get-SfosSystemGraph read the web admin
     console's own dashboard widgets: the running state of the appliance's internal services, and
     its CPU, memory, load average, policy connection, policy data transfer and zone data transfer
-    graphs.
+    graphs. Get-SfosControlCenter reads the same dashboard's control center summary (uptime,
+    CPU cores, user counts, Security Heartbeat, firewall rule counts, traffic and threat
+    counters, high availability and Sophos Central state, RED appliance counts).
 
-    Total Functions: 26 (13 exported, 13 internal helpers) - see README.md for the full cmdlet
+    Total Functions: 27 (14 exported, 13 internal helpers) - see README.md for the full cmdlet
     table. The web admin console access path itself - login, CSRF, the console POST - is
     implemented in SophosFirewall.Core as Connect-SfosWebAdmin and Invoke-SfosWebAdminRequest.
     This module adds only the log-viewer-specific and dashboard-specific request and response
@@ -74,6 +76,11 @@
     Get-SfosSystemGraph -Type cpu -Period hourly
 
     Shows the appliance's overall service health, then reads the last hour of CPU usage.
+
+.EXAMPLE
+    Get-SfosControlCenter
+
+    Shows the dashboard's control center summary.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -4289,6 +4296,312 @@ function Get-SfosSystemGraph {
             Values       = $values
             TotalMemory  = $totalMemory
         }
+    }
+}
+
+#endregion
+
+#region ControlCenter
+
+<#
+.SYNOPSIS
+    Retrieves the Sophos Firewall dashboard's control center summary.
+
+.DESCRIPTION
+    Returns the same at-a-glance figures the web admin console shows on its dashboard control
+    center widget: uptime, CPU core count, logged-in user counts, wireless access point counts,
+    Security Heartbeat state, firewall rule counts, a day's traffic and threat counters, the
+    current live connection total, the user threat quotient, high availability state, Sophos
+    Central management state, and RED appliance counts. The data does not come from the Sophos
+    Firewall XML API: it is read through the appliance's undocumented web admin console
+    interface, the same one the console itself uses to build the widget. Because the vendor
+    does not document this interface, it can change or break on a firmware update without
+    notice. The cmdlet only reads; nothing on the firewall is changed. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
+
+    Every group of figures is read in a single request; only the RED appliance count comes from
+    a second request, because the appliance answers it through a separate control center screen.
+    A group the appliance does not report for this appliance (for example because a feature is
+    not licensed) comes back as $null or with zero values, never as an error.
+
+    Account name and email address are part of the appliance's raw answer for the Sophos Central
+    group but are deliberately not exposed here.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. A single object with the properties: Uptime
+    ([timespan], parsed from the appliance's own text and $null if that text could not be
+    parsed) and UptimeText ([string], the appliance's raw uptime text, trailing whitespace
+    trimmed); CpuCores ([int] or $null); LiveUsers and RemoteUsers ([int]); WirelessAP (an
+    object with Total/Pending/Active, all [int]); SecurityHeartbeat (an object with Registered
+    and Enabled, both [bool]); FirewallRule (an object with Business/User/Network/New/Unused/
+    Disabled/Changed, all [int]); Traffic (an object with AllowedWebsites/BlockedWebsites/
+    BlockedWebMalware/BlockedEmailMalware/SpamEmail/IntrusionAttacks, all [int]); LiveConnection
+    (an object with Count/BytesIn/BytesOut, all [long], summed across every connection record
+    the appliance reports); UserThreatQuotient ([int], or $null when the appliance reports -1,
+    which means the feature is not active); HighAvailability (an object with Mode, ConfigMode
+    and PeerConnected, passed through exactly as the appliance sends them - their numeric
+    coding is not documented by the vendor and is not interpreted here - plus CurrentMode, a
+    raw text label that is empty while high availability is not active); SophosCentral (an
+    object with Status and JoinMethod passed through as the appliance sends them, and
+    ManagedSince as a [datetime] when the appliance's text parses cleanly, otherwise the raw
+    text); and Red (an object with Total/Active, both [int]).
+
+.EXAMPLE
+    Get-SfosControlCenter
+
+    Shows the dashboard control center summary of the firewall of the current connection.
+
+.EXAMPLE
+    (Get-SfosControlCenter).FirewallRule
+
+    Shows only the firewall rule counts (business, user, network rules, and how many are new,
+    unused, disabled or changed).
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosSystemGraph
+#>
+function Get-SfosControlCenter {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    function Get-SfosControlCenterField {
+        param($Object, [string]$Name)
+        if ($Object -and $Object.PSObject.Properties.Match($Name).Count -gt 0) {
+            return $Object.$Name
+        }
+        return $null
+    }
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    # One request carries every field below at once - the appliance answers them all together,
+    # which is why this cmdlet never queries mode 1322 more than once per call.
+    $fields = @(
+        'cpuInfo', 'uptime', 'haInfo', 'centralInfo', 'liveUsers', 'remoteUsers',
+        'wirelessAPStatus', 'hbStatus', 'policyCount', 'policyMetaCount',
+        'allowedWebsites', 'blockedWebsites', 'blockedWebMalware', 'blockedEmailMalware',
+        'spamEmail', 'intrusionAttacks', 'liveConnections', 'userThreatQuotient'
+    )
+    $requestObj = [ordered]@{}
+    foreach ($field in $fields) { $requestObj[$field] = 1 }
+    $requestObjJson = $requestObj | ConvertTo-Json -Compress
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1322 -RequestObject $requestObjJson -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the control center summary from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response) {
+        throw "Failed to read the control center summary from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    # RED appliance counts come from a second control center screen, mode 1328, and are read
+    # with their own single request - not folded into the mode 1322 request above.
+    $redTotal = $null
+    $redActive = $null
+    try {
+        $redResponse = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1328 -RequestObject '{"redStatus":1}' -AjaxRequest -ErrorAction Stop
+        $redStatus = Get-SfosControlCenterField -Object $redResponse -Name 'redStatus'
+        if ($redStatus) {
+            $redTotal = Get-SfosControlCenterField -Object $redStatus -Name 'total'
+            $redActive = Get-SfosControlCenterField -Object $redStatus -Name 'active'
+        }
+    }
+    catch {
+        throw "Failed to read the RED appliance status from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    # Uptime text is free-form ("0 day, 3 hours, 49 minutes"); singular/plural and the presence
+    # of a seconds component both vary, so each unit is matched independently rather than
+    # assumed. $null is returned, not a guessed value, if nothing recognisable is found.
+    $uptimeText = [string](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'uptime') -Name 'systemuptime')
+    $uptime = $null
+    $days = 0; $hours = 0; $minutes = 0; $seconds = 0
+    $uptimeMatched = $false
+    if ($uptimeText -match '(\d+)\s*day') { $days = [int]$Matches[1]; $uptimeMatched = $true }
+    if ($uptimeText -match '(\d+)\s*hour') { $hours = [int]$Matches[1]; $uptimeMatched = $true }
+    if ($uptimeText -match '(\d+)\s*minute') { $minutes = [int]$Matches[1]; $uptimeMatched = $true }
+    if ($uptimeText -match '(\d+)\s*second') { $seconds = [int]$Matches[1]; $uptimeMatched = $true }
+    if ($uptimeMatched) {
+        $uptime = New-Object -TypeName TimeSpan -ArgumentList $days, $hours, $minutes, $seconds
+    }
+
+    $cpuInfo = Get-SfosControlCenterField -Object $response -Name 'cpuInfo'
+    $cpuCores = $null
+    $cpuCoresRaw = Get-SfosControlCenterField -Object $cpuInfo -Name 'cores'
+    if ($null -ne $cpuCoresRaw) { $cpuCores = [int]$cpuCoresRaw }
+
+    $liveUsersRaw = Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'liveUsers') -Name 'count'
+    $remoteUsersRaw = Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'remoteUsers') -Name 'count'
+
+    $wirelessRaw = Get-SfosControlCenterField -Object $response -Name 'wirelessAPStatus'
+    $wirelessAP = [PSCustomObject]@{
+        Total   = [int](Get-SfosControlCenterField -Object $wirelessRaw -Name 'total')
+        Pending = [int](Get-SfosControlCenterField -Object $wirelessRaw -Name 'pending')
+        Active  = [int](Get-SfosControlCenterField -Object $wirelessRaw -Name 'active')
+    }
+
+    $hbRaw = Get-SfosControlCenterField -Object $response -Name 'hbStatus'
+    $securityHeartbeat = [PSCustomObject]@{
+        Registered = [bool](Get-SfosControlCenterField -Object $hbRaw -Name 'registered')
+        Enabled    = [bool](Get-SfosControlCenterField -Object $hbRaw -Name 'hbEnabled')
+    }
+
+    $policyCountRaw = Get-SfosControlCenterField -Object $response -Name 'policyCount'
+    $policyMetaRaw = Get-SfosControlCenterField -Object $response -Name 'policyMetaCount'
+    $firewallRule = [PSCustomObject]@{
+        Business = [int](Get-SfosControlCenterField -Object $policyCountRaw -Name 'business')
+        User     = [int](Get-SfosControlCenterField -Object $policyCountRaw -Name 'user')
+        Network  = [int](Get-SfosControlCenterField -Object $policyCountRaw -Name 'network')
+        New      = [int](Get-SfosControlCenterField -Object $policyMetaRaw -Name 'new')
+        Unused   = [int](Get-SfosControlCenterField -Object $policyMetaRaw -Name 'unused')
+        Disabled = [int](Get-SfosControlCenterField -Object $policyMetaRaw -Name 'disabled')
+        Changed  = [int](Get-SfosControlCenterField -Object $policyMetaRaw -Name 'changed')
+    }
+
+    $traffic = [PSCustomObject]@{
+        AllowedWebsites     = [int](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'allowedWebsites') -Name 'count')
+        BlockedWebsites     = [int](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'blockedWebsites') -Name 'count')
+        BlockedWebMalware   = [int](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'blockedWebMalware') -Name 'count')
+        BlockedEmailMalware = [int](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'blockedEmailMalware') -Name 'count')
+        SpamEmail           = [int](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'spamEmail') -Name 'count')
+        IntrusionAttacks    = [int](Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'intrusionAttacks') -Name 'count')
+    }
+
+    # liveConnections.records is a JSON string, not a nested object - it has to be decoded a
+    # second time. Its entries are summed rather than kept as a per-entry list, matching the
+    # single Count/BytesIn/BytesOut summary this cmdlet exposes for it.
+    $liveConnCount = [long]0
+    $liveConnBytesIn = [long]0
+    $liveConnBytesOut = [long]0
+    $liveConnectionsRaw = Get-SfosControlCenterField -Object $response -Name 'liveConnections'
+    $recordsText = Get-SfosControlCenterField -Object $liveConnectionsRaw -Name 'records'
+    if ($recordsText) {
+        try {
+            $records = @([string]$recordsText | ConvertFrom-Json -ErrorAction Stop)
+            foreach ($record in $records) {
+                $liveConnCount += [long](Get-SfosControlCenterField -Object $record -Name 'count')
+                $liveConnBytesIn += [long](Get-SfosControlCenterField -Object $record -Name 'bytesin')
+                $liveConnBytesOut += [long](Get-SfosControlCenterField -Object $record -Name 'bytesout')
+            }
+        }
+        catch {
+            Write-Verbose "Get-SfosControlCenter: could not parse the liveConnections records text from $($params.Firewall): $($_.Exception.Message)"
+        }
+    }
+    $liveConnection = [PSCustomObject]@{
+        Count    = $liveConnCount
+        BytesIn  = $liveConnBytesIn
+        BytesOut = $liveConnBytesOut
+    }
+
+    $userThreatQuotientRaw = Get-SfosControlCenterField -Object (Get-SfosControlCenterField -Object $response -Name 'userThreatQuotient') -Name 'count'
+    $userThreatQuotient = $null
+    if ($null -ne $userThreatQuotientRaw -and [int]$userThreatQuotientRaw -ne -1) {
+        $userThreatQuotient = [int]$userThreatQuotientRaw
+    }
+
+    $haRaw = Get-SfosControlCenterField -Object $response -Name 'haInfo'
+    $highAvailability = [PSCustomObject]@{
+        Mode          = Get-SfosControlCenterField -Object $haRaw -Name 'haMode'
+        ConfigMode    = Get-SfosControlCenterField -Object $haRaw -Name 'haConfigMode'
+        PeerConnected = Get-SfosControlCenterField -Object $haRaw -Name 'peerConnection'
+        CurrentMode   = [string](Get-SfosControlCenterField -Object $haRaw -Name 'currMode')
+    }
+
+    # accountname and email are part of the appliance's raw centralInfo answer and are
+    # deliberately never read into the returned object.
+    $centralRaw = Get-SfosControlCenterField -Object $response -Name 'centralInfo'
+    $managedSinceRaw = Get-SfosControlCenterField -Object $centralRaw -Name 'managedsince'
+    $managedSince = $managedSinceRaw
+    if ($managedSinceRaw) {
+        $parsedManagedSince = [datetime]::MinValue
+        $managedSinceParsed = [datetime]::TryParseExact([string]$managedSinceRaw, 'MMMM d, yyyy HH:mm:ss',
+            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsedManagedSince)
+        if ($managedSinceParsed) {
+            $managedSince = [datetime]::SpecifyKind($parsedManagedSince, [DateTimeKind]::Unspecified)
+        }
+    }
+    $sophosCentral = [PSCustomObject]@{
+        Status       = Get-SfosControlCenterField -Object $centralRaw -Name 'cmstatus'
+        JoinMethod   = [string](Get-SfosControlCenterField -Object $centralRaw -Name 'joinmethod')
+        ManagedSince = $managedSince
+    }
+
+    $red = [PSCustomObject]@{
+        Total  = if ($null -ne $redTotal) { [int]$redTotal } else { $null }
+        Active = if ($null -ne $redActive) { [int]$redActive } else { $null }
+    }
+
+    return [PSCustomObject]@{
+        Uptime             = $uptime
+        UptimeText         = $uptimeText.TrimEnd()
+        CpuCores           = $cpuCores
+        LiveUsers          = if ($null -ne $liveUsersRaw) { [int]$liveUsersRaw } else { $null }
+        RemoteUsers        = if ($null -ne $remoteUsersRaw) { [int]$remoteUsersRaw } else { $null }
+        WirelessAP         = $wirelessAP
+        SecurityHeartbeat  = $securityHeartbeat
+        FirewallRule       = $firewallRule
+        Traffic            = $traffic
+        LiveConnection     = $liveConnection
+        UserThreatQuotient = $userThreatQuotient
+        HighAvailability   = $highAvailability
+        SophosCentral      = $sophosCentral
+        Red                = $red
     }
 }
 

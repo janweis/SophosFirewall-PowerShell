@@ -125,7 +125,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Authentication', 'LDAP', 'RADIUS', 'OTP', 'SSO')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Authentication/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Authentication'
-            ReleaseNotes = '1.4.0: No functional change in this module. The version numbers of the module collection are aligned, and this module now requires SophosFirewall.Core 1.4.0.'
+            ReleaseNotes = '1.4.1: Get-SfosChromebookSSO and Set-SfosChromebookSSO read and change the Chromebook SSO service - domain, port, server certificate and log level. The screen has no XML API equivalent and is reached through the JSON REST path of the web admin interface. Set-SfosChromebookSSO sends only the fields you pass: this endpoint rejects a full write that repeats an empty domain, so the read-modify-write rule that applies elsewhere in this suite does not apply here.'
         }
     }
 }

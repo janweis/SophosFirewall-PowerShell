@@ -1,5 +1,5 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 <#
         .SYNOPSIS
         Manages network configuration on Sophos Firewall: interfaces, VLANs, zones, gateways,
@@ -22,7 +22,12 @@
         gateway configuration and the cellular WAN have no name and no create or delete
         operation, only a read and an update.
 
-        Total Functions: 117 (100 exported, 17 internal helpers) - see README.md for the full
+        Get-SfosInterfaceStatus complements Get-SfosInterface with the live link status the web
+        admin console's dashboard shows - connected, speed, duplex, MAC address, MTU - for every
+        interface, including virtual and internal ones the XML API's Interface object does not
+        cover.
+
+        Total Functions: 118 (101 exported, 17 internal helpers) - see README.md for the full
         cmdlet table.
 
         All functions support pipeline input, filtering, and connection context management.
@@ -682,6 +687,9 @@ function ConvertTo-SfosInterfaceXml {
 
 .LINK
     Set-SfosInterface
+
+.LINK
+    Get-SfosInterfaceStatus
 #>
 function Get-SfosInterface {
     [CmdletBinding()]
@@ -1050,6 +1058,156 @@ function Set-SfosInterface {
         $XmlResponse = [xml]$response.Content
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Interface' -Action 'update' -Target $Hardware
     }
+}
+
+<#
+.SYNOPSIS
+    Retrieves the live link status of every network interface on a Sophos Firewall.
+
+.DESCRIPTION
+    Returns the per-interface connection state shown on the web admin console's dashboard
+    interface widget: whether an interface is connected, its negotiated speed and duplex mode
+    where the appliance reports them, its MAC address and MTU. This complements
+    Get-SfosInterface, which reads an interface's configured settings through the XML API -
+    Get-SfosInterfaceStatus reads its current link state instead, and covers every interface the
+    dashboard shows, including virtual and internal ones Get-SfosInterface does not return (for
+    example GuestAP or dummy0). The data does not come from the Sophos Firewall XML API: it is
+    read through the appliance's undocumented web admin console interface, the same one the
+    console itself uses to build its dashboard. Because the vendor does not document this
+    interface, it can change or break on a firmware update without notice. The cmdlet only
+    reads; nothing on the firewall is changed. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still
+    takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object per interface, sorted by Hardware,
+    with the properties Hardware (the interface identifier, using the same property name
+    Get-SfosInterface reports for a physical port, for example Port1 - virtual and internal
+    interfaces such as GuestAP or dummy0 have no Get-SfosInterface counterpart and are still
+    listed here), MacAddress ([string]), Status (the appliance's raw status text, always present
+    so nothing is lost), Connected ([bool], true when Status starts with "Connected"), Speed
+    ([string], for example "10000 Mbps", parsed out of Status, or $null when the text carries
+    none), Duplex ([string], "Full Duplex" or "Half Duplex" parsed out of Status, or $null when
+    the text carries none), and Mtu ([int], or $null when the appliance did not report a numeric
+    value). Returns an empty array, never $null, if the appliance reports no interfaces.
+
+.EXAMPLE
+    Get-SfosInterfaceStatus | Where-Object { -not $_.Connected }
+
+    Lists every interface that is currently not connected.
+
+.EXAMPLE
+    $status = Get-SfosInterfaceStatus
+    Get-SfosInterface | Select-Object Hardware, NetworkZone,
+        @{n='Connected'; e={($status | Where-Object Hardware -eq $_.Hardware).Connected}}
+
+    Combines each physical interface's configured zone with its current link state, matched on
+    Hardware.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosInterface
+#>
+function Get-SfosInterfaceStatus {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1322 -RequestObject '{"ifaceDetail":1}' -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the interface status from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('ifaceDetail').Count -eq 0) {
+        throw "Failed to read the interface status from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $list = $response.ifaceDetail.interfaceListStatus
+    if (-not $list) {
+        return @()
+    }
+
+    $results = @(
+        foreach ($property in $list.PSObject.Properties) {
+            $entry = $property.Value
+            $statusText = [string]$entry.status
+
+            $speed = $null
+            if ($statusText -match '(\d+\s*Mbps)') { $speed = $Matches[1] }
+
+            $duplex = $null
+            if ($statusText -match '(Full Duplex|Half Duplex)') { $duplex = $Matches[1] }
+
+            $mtu = $null
+            $mtuValue = 0
+            if ([int]::TryParse([string]$entry.mtu, [ref]$mtuValue)) { $mtu = $mtuValue }
+
+            [PSCustomObject]@{
+                Hardware   = $property.Name
+                MacAddress = [string]$entry.mac
+                Status     = $statusText
+                Connected  = [bool]($statusText -match '^\s*Connected')
+                Speed      = $speed
+                Duplex     = $duplex
+                Mtu        = $mtu
+            }
+        }
+    )
+
+    return @($results | Sort-Object -Property Hardware)
 }
 
 #endregion

@@ -41,12 +41,14 @@ review what is being overridden and why before setting one.
 
 ## Dashboard access is not the XML API either
 
-`Get-SfosServiceStatus` and `Get-SfosSystemGraph` read the same two widgets the web admin
-console shows on its own dashboard - the running state of the appliance's internal services,
-and the CPU, memory, load average, policy connection, policy data transfer and zone data
-transfer graphs - through the same undocumented web admin console interface the log viewer
-above uses. There is no XML API equivalent for either. Both are read-only and can change or
-break with a firmware update without notice.
+`Get-SfosServiceStatus`, `Get-SfosSystemGraph` and `Get-SfosControlCenter` read the widgets
+the web admin console shows on its own dashboard - the running state of the appliance's
+internal services, the CPU, memory, load average, policy connection, policy data transfer and
+zone data transfer graphs, and the control center summary (uptime, CPU cores, user counts,
+Security Heartbeat, firewall rule counts, traffic and threat counters, high availability and
+Sophos Central state, RED appliance counts) - through the same undocumented web admin console
+interface the log viewer above uses. There is no XML API equivalent for any of them. All three
+are read-only and can change or break with a firmware update without notice.
 
 ## Security note
 
@@ -99,6 +101,8 @@ Get-SfosHealthCheck -Severity high -Status nonCompliant
 Get-SfosServiceStatus -Overall
 Get-SfosServiceStatus | Where-Object Status -ne 'RUNNING'
 Get-SfosSystemGraph -Type cpu -Period hourly
+
+Get-SfosControlCenter
 ```
 
 ## Cmdlets
@@ -118,6 +122,7 @@ Get-SfosSystemGraph -Type cpu -Period hourly
 | `Set-SfosHealthCheckOverride` | Sets or clears the administrator override on one or more firewall health checks. |
 | `Get-SfosServiceStatus` | Reads the running state of the appliance's internal services, or, with `-Overall`, a single summarised health value for the whole appliance. |
 | `Get-SfosSystemGraph` | Reads one of the dashboard's system usage graphs (CPU, memory, load average, policy connections, policy data transfer, zone data transfer) for a chosen time range. |
+| `Get-SfosControlCenter` | Reads the dashboard's control center summary: uptime, CPU cores, user counts, Security Heartbeat, firewall rule counts, traffic and threat counters, live connections, high availability and Sophos Central state, and RED appliance counts. |
 
 ## Log type or category - they are not the same thing
 

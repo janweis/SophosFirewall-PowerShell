@@ -10,17 +10,18 @@
     (zones per management service), the admin settings singleton (hostname, web admin ports,
     login security, password complexity, login disclaimer, factory reset), the
     Local Service ACL rule list (management access control by zone/source host), the API
-    access allow list, and restart/shutdown of the appliance through the undocumented web
-    admin console.
+    access allow list, restart/shutdown of the appliance through the undocumented web
+    admin console, and appliance identity (host name, model, serial number, firmware
+    version).
 
-    Total Functions: 41 (39 exported, 2 internal helpers) - see README.md for the full
+    Total Functions: 43 (41 exported, 2 internal helpers) - see README.md for the full
     cmdlet table.
 
-    Requires SophosFirewall.Core (>= 1.4.0) for transport, session state, status
+    Requires SophosFirewall.Core (>= 1.4.1) for transport, session state, status
     evaluation and the web admin access used by Get-SfosAPIAccess/Enable-SfosAPIAccess/
     Disable-SfosAPIAccess/Add-SfosAPIAccessAllowedHost/Remove-SfosAPIAccessAllowedHost/
-    Restart-SfosFirewall/Stop-SfosFirewall. All XML building and entity parsing happens
-    here; all HTTP(S) happens in Core.
+    Restart-SfosFirewall/Stop-SfosFirewall/Get-SfosApplianceInfo. All XML building and
+    entity parsing happens here; all HTTP(S) happens in Core.
 
     API reference:
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3562,6 +3563,9 @@ function Set-SfosApplianceAccess {
     Set-SfosLoginDisclaimer
 
 .LINK
+    Get-SfosHostname
+
+.LINK
     Set-SfosHostname
 
 .LINK
@@ -4276,6 +4280,123 @@ function Set-SfosLoginDisclaimer {
 
 <#
 .SYNOPSIS
+    Retrieves the appliance host name and description from a Sophos Firewall.
+
+.DESCRIPTION
+    Returns the HostnameSettings block of the AdminSettings singleton (System >
+    Administration > Settings > Hostname Settings): the appliance host name and its
+    free-text description. Use this cmdlet to review the current value or to feed it into
+    Set-SfosHostname. Get-SfosAdminSettings returns the same two fields together with every
+    other administration setting; use this cmdlet when only the host name is of interest.
+    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs read permission for the
+    administration settings. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AsXml
+    Optional. Returns the raw XML element sent by the firewall instead of a PowerShell
+    object.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject with Hostname and Description. Returns
+    System.Xml.XmlElement when -AsXml is used.
+
+.EXAMPLE
+    Get-SfosHostname
+
+    Shows the appliance's current host name and description.
+
+.EXAMPLE
+    (Get-SfosHostname).Hostname
+
+    Shows only the host name.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosHostname
+
+.LINK
+    Get-SfosAdminSettings
+#>
+function Get-SfosHostname {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject], [System.Xml.XmlNode])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AsXml
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $inner = '<Get><AdminSettings></AdminSettings></Get>'
+
+    try {
+        $response = Invoke-SfosApi -Firewall $params.Firewall `
+            -Port $params.Port `
+            -Username $params.Username `
+            -Password $params.Password `
+            -InnerXml $inner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+    }
+    catch {
+        throw "Error retrieving AdminSettings HostnameSettings: $($_.Exception.Message)"
+    }
+
+    $XmlResponse = [xml]$response.Content
+    Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'AdminSettings' -Action 'get'
+
+    $node = $XmlResponse.SelectSingleNode('/Response/AdminSettings/HostnameSettings')
+    if (-not $node) {
+        throw 'AdminSettings HostnameSettings could not be retrieved from the firewall.'
+    }
+
+    if ($AsXml) {
+        return $node
+    }
+
+    return [PSCustomObject]@{
+        Hostname    = [string]$node.HostName
+        Description = [string]$node.HostNameDesc
+    }
+}
+
+<#
+.SYNOPSIS
     Updates the appliance host name and description on a Sophos Firewall.
 
 .DESCRIPTION
@@ -4339,6 +4460,9 @@ function Set-SfosLoginDisclaimer {
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosHostname
 
 .LINK
     Get-SfosAdminSettings
@@ -6718,6 +6842,160 @@ function Remove-SfosAPIAccessAllowedHost {
             Send-SfosAPIAccessPatch -WebAdmin $webAdmin -Firewall $params.Firewall `
                 -ApiAccess $state.ApiAccess -AllowedHostName $newList -Action "remove host '$hostName' from the API access allowed host list"
         }
+    }
+}
+
+#endregion
+
+#region ApplianceInfo
+# ApplianceInfo is not a single Sophos entity: the XML API has no such entity at all. Twelve
+# candidate wire roots were measured and every one answered 529 Input request module is
+# Invalid: DeviceInfo, ApplianceInfo, SystemInfo, DeviceStatus, Firmware, FirmwareInfo,
+# ApplianceKey, SerialNumber, DeviceDetail, SystemStatus, LicenseInformation, License.
+#
+# What this cmdlet returns instead is assembled from three independent sources:
+#   - the root attributes carried on every XML API response (APIVersion, IPS_CAT_VER,
+#     IS_WIFI6), read here from a plain AdminSettings Get, needed anyway for the host name;
+#   - the AdminSettings HostnameSettings block, the same source Get-SfosHostname uses;
+#   - four inline script variables on the web admin start page (Cyberoam.applianceKey,
+#     .displayModel, .version, .firmwareVersionOrgFormat), read by Connect-SfosWebAdmin and
+#     carried on its returned session object - see SophosFirewall.Core's own findings file.
+#
+# The third source is undocumented and can change or disappear on a firmware update without
+# notice; a missing value there is $null, not an error.
+
+<#
+.SYNOPSIS
+    Retrieves identifying information about a Sophos Firewall appliance.
+
+.DESCRIPTION
+    Returns a single summary of what identifies the appliance: its host name and
+    description, model, serial number, firmware version, and the API/IPS-catalog/WiFi6
+    details carried on every XML API response. There is no single Sophos entity for this -
+    the host name and the three API-response attributes come from the documented XML API,
+    while the model, serial number and firmware version are read from the web admin
+    interface's start page, because the XML API has no operation that returns them. That
+    part is undocumented and can change or break silently on a firmware update; a value this
+    cmdlet cannot find is returned as $null rather than guessed. The cmdlet only reads;
+    nothing on the firewall is changed. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with administrative permission for the web admin part.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API and web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API and web admin login, as a SecureString. If omitted, the
+    value from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object with Hostname, Description,
+    Model, SerialNumber, FirmwareVersion, FirmwareVersionRaw, ApiVersion,
+    IpsCatalogVersion and WiFi6Capable. Model, SerialNumber, FirmwareVersion and
+    FirmwareVersionRaw are $null if the web admin start page did not carry them.
+
+.EXAMPLE
+    Get-SfosApplianceInfo
+
+    Shows the connected appliance's host name, model, serial number and firmware version.
+
+.EXAMPLE
+    (Get-SfosApplianceInfo).SerialNumber
+
+    Shows only the appliance's serial number.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosHostname
+
+.LINK
+    Get-SfosAdminSettings
+#>
+function Get-SfosApplianceInfo {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $inner = '<Get><AdminSettings></AdminSettings></Get>'
+
+    try {
+        $response = Invoke-SfosApi -Firewall $params.Firewall `
+            -Port $params.Port `
+            -Username $params.Username `
+            -Password $params.Password `
+            -InnerXml $inner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+    }
+    catch {
+        throw "Error retrieving AdminSettings for Get-SfosApplianceInfo: $($_.Exception.Message)"
+    }
+
+    $XmlResponse = [xml]$response.Content
+    Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'AdminSettings' -Action 'get'
+
+    $hostnameNode = $XmlResponse.SelectSingleNode('/Response/AdminSettings/HostnameSettings')
+    if (-not $hostnameNode) {
+        throw 'AdminSettings HostnameSettings could not be retrieved from the firewall.'
+    }
+
+    $responseRoot = $XmlResponse.SelectSingleNode('/Response')
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    [PSCustomObject]@{
+        Hostname            = [string]$hostnameNode.HostName
+        Description         = [string]$hostnameNode.HostNameDesc
+        Model               = $webAdmin.DisplayModel
+        SerialNumber        = $webAdmin.ApplianceKey
+        FirmwareVersion     = $webAdmin.Version
+        FirmwareVersionRaw  = $webAdmin.FirmwareVersionOrgFormat
+        ApiVersion          = if ($responseRoot) { [string]$responseRoot.GetAttribute('APIVersion') } else { $null }
+        IpsCatalogVersion   = if ($responseRoot) { [string]$responseRoot.GetAttribute('IPS_CAT_VER') } else { $null }
+        WiFi6Capable        = if ($responseRoot -and $responseRoot.GetAttribute('IS_WIFI6')) { [bool][int]$responseRoot.GetAttribute('IS_WIFI6') } else { $null }
     }
 }
 

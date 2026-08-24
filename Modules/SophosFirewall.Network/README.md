@@ -36,6 +36,8 @@ Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credenti
 
 Get-SfosInterface | Format-Table Name, Hardware, NetworkZone, InterfaceStatus
 Set-SfosInterface -Hardware 'Port1' -MTU 9000 -WhatIf
+
+Get-SfosInterfaceStatus | Where-Object { -not $_.Connected }
 ```
 
 ### VLANs and zones
@@ -64,6 +66,7 @@ New-SfosDNSRequestRoute -DomainName 'internal.example.com' -TargetServer 'Intern
 |---|---|
 | `Get-SfosInterface` | Retrieves interface objects. |
 | `Set-SfosInterface` | Updates a physical interface. |
+| `Get-SfosInterfaceStatus` | Reads the live link status of every interface (connected, speed, duplex, MAC address, MTU) from the web admin console's dashboard. |
 | `New-SfosInterfaceIPv4Configuration` | Builds an IPv4 configuration for `Set-SfosInterface`. |
 | `New-SfosInterfaceIPv6Configuration` | Builds an IPv6 configuration for `Set-SfosInterface`. |
 | `New-SfosInterfaceMSSConfiguration` | Builds an MSS configuration for `Set-SfosInterface`. |
@@ -167,6 +170,12 @@ New-SfosDNSRequestRoute -DomainName 'internal.example.com' -TargetServer 'Intern
 
 Physical ports cannot be created or removed through this API; only `Get-SfosInterface` and
 `Set-SfosInterface` exist.
+
+`Get-SfosInterfaceStatus` is not part of the XML API: it reads the appliance's undocumented web
+admin console dashboard, the same interface widget an administrator sees there. It can change
+or break with a firmware update without notice, and it is read-only. Its `Hardware` property is
+named to match `Get-SfosInterface`, but not every interface it lists (for example `GuestAP` or
+`dummy0`) has a `Get-SfosInterface` counterpart.
 
 `Remove-SfosVLAN` by `Name` alone does not remove anything; a VLAN is identified for removal
 by the firewall-computed `Hardware` value, so the cmdlet resolves `Interface`/`VLANID` to

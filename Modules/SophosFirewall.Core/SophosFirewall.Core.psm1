@@ -1400,6 +1400,12 @@ function Get-SfosSession {
     the JSON REST interface requires; empty if the login answer did not carry one). Pass it to
     Invoke-SfosWebAdminRequest or Invoke-SfosWebAdminRestRequest.
 
+    The start page loaded during login also carries the appliance's identity, which this
+    cmdlet reads out of the same page instead of costing the caller a second request:
+    ApplianceKey (serial number), DisplayModel, Version and FirmwareVersionOrgFormat. Each is
+    $null if its variable is not present on the page (older or different firmware), never an
+    error.
+
 .EXAMPLE
     $webAdmin = Connect-SfosWebAdmin -Firewall '192.0.2.10' -Port 4444 -Username 'admin' -Password $securePw -SkipCertificateCheck
     Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 5002
@@ -1636,12 +1642,26 @@ function Connect-SfosWebAdmin {
             throw "Could not read the CSRF token from the Sophos Firewall web console start page on $baseUri. The console interface may have changed."
         }
 
+        # The same start page also carries the appliance's identity as inline script
+        # variables. Read here, once, since the page was already loaded for the CSRF token -
+        # a cmdlet that needs this data would otherwise have to load the page a second time.
+        # Each match is optional: a variable absent from the page (older/different firmware)
+        # yields $null, not an error.
+        $applianceKeyMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.applianceKey\s*=\s*['""]([^'""]*)['""]")
+        $displayModelMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.displayModel\s*=\s*['""]([^'""]*)['""]")
+        $versionMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.version\s*=\s*['""]([^'""]*)['""]")
+        $firmwareRawMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.firmwareVersionOrgFormat\s*=\s*['""]([^'""]*)['""]")
+
         return [PSCustomObject]@{
-            BaseUri              = $baseUri
-            WebSession           = $webSession
-            Csrf                 = $csrfMatch.Groups[1].Value
-            SkipCertificateCheck = [bool]$params.SkipCertificateCheck
-            RestApiToken         = $restApiToken
+            BaseUri                  = $baseUri
+            WebSession               = $webSession
+            Csrf                     = $csrfMatch.Groups[1].Value
+            SkipCertificateCheck     = [bool]$params.SkipCertificateCheck
+            RestApiToken             = $restApiToken
+            ApplianceKey             = if ($applianceKeyMatch.Success) { $applianceKeyMatch.Groups[1].Value } else { $null }
+            DisplayModel             = if ($displayModelMatch.Success) { $displayModelMatch.Groups[1].Value } else { $null }
+            Version                  = if ($versionMatch.Success) { $versionMatch.Groups[1].Value } else { $null }
+            FirmwareVersionOrgFormat = if ($firmwareRawMatch.Success) { $firmwareRawMatch.Groups[1].Value } else { $null }
         }
     }
     finally {
@@ -1694,6 +1714,11 @@ function Connect-SfosWebAdmin {
     string instead of being run through the JSON parser, so the caller casts it with [xml]
     itself.
 
+    Some screens - measured on the dashboard's control center widget - key their request on a
+    separate 'requestObj' body field instead of, or alongside, 'json'. Pass -RequestObject for
+    those; it is appended to the body as 'requestObj=<value>' without changing 'json' (which
+    still defaults to '{}'), so a mode that needs both fields at once gets both.
+
 .PARAMETER WebAdminSession
     Required. The session context returned by Connect-SfosWebAdmin.
 
@@ -1704,6 +1729,11 @@ function Connect-SfosWebAdmin {
 .PARAMETER Json
     Optional. The JSON body for this mode, as a compact string. Only used with -Method Post
     (the default). Default '{}'.
+
+.PARAMETER RequestObject
+    Optional. A JSON object, as a compact string, sent as the body field 'requestObj' instead
+    of - or, if -Json is also given, alongside - 'json'. Only used with -Method Post. If
+    omitted, no 'requestObj' field is sent, exactly as before this parameter existed.
 
 .PARAMETER Method
     Optional. The HTTP method to use against the controller: 'Post' (default) sends mode and
@@ -1747,6 +1777,12 @@ function Connect-SfosWebAdmin {
     Reads the appliance's overall service status widget, which only answers when the request
     is marked as an AJAX call.
 
+.EXAMPLE
+    $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
+    Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1322 -RequestObject '{"cpuInfo":1,"uptime":1}' -AjaxRequest
+
+    Reads the appliance's dashboard control center widget for two fields in a single call.
+
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -1765,6 +1801,8 @@ function Invoke-SfosWebAdminRequest {
         [int]$Mode,
 
         [string]$Json = '{}',
+
+        [string]$RequestObject,
 
         [ValidateSet('Post', 'Get')]
         [string]$Method = 'Post',
@@ -1800,6 +1838,9 @@ function Invoke-SfosWebAdminRequest {
     }
     else {
         $body = "mode=$Mode&json=" + [uri]::EscapeDataString($Json)
+        if ($RequestObject) {
+            $body += "&requestObj=" + [uri]::EscapeDataString($RequestObject)
+        }
         if ($AjaxRequest) {
             $unixMillis = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $body += "&__RequestType=ajax&t=$unixMillis"

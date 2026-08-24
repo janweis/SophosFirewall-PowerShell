@@ -21,6 +21,8 @@
         'Get-SfosAdminSettings',
         'Get-SfosAPIAccess',
         'Get-SfosApplianceAccess',
+        'Get-SfosApplianceInfo',
+        'Get-SfosHostname',
         'Get-SfosLocalServiceACL',
         'Get-SfosMessages',
         'Get-SfosNetFlowConfiguration',
@@ -65,7 +67,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Administration', 'Notification', 'SNMP', 'Time', 'ApplianceAccess', 'AdminSettings')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Administration/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Administration'
-            ReleaseNotes = '1.4.0: Adds Restart-SfosFirewall and Stop-SfosFirewall, reaching the appliance through the web admin console because the XML API offers no restart or shutdown operation. New -AcceptLoginDisclaimer switch, matching SophosFirewall.Core: where the appliance has a login disclaimer configured, these cmdlets now report the disclaimer text and require the switch to proceed, instead of failing with an unrelated error.'
+            ReleaseNotes = '1.4.1: Adds Get-SfosHostname, the counterpart to the existing Set-SfosHostname, and Get-SfosApplianceInfo, which reports the appliance''s model, serial number and firmware version alongside its host name and the version attributes carried on every XML API response. The model, serial number and firmware version come from the web admin interface, since the XML API has no operation that returns them; that part is undocumented and can change on a firmware update. Also carries forward the 1.4.0 content: Restart-SfosFirewall and Stop-SfosFirewall, reaching the appliance through the web admin console because the XML API offers no restart or shutdown operation, with the -AcceptLoginDisclaimer switch matching SophosFirewall.Core - where the appliance has a login disclaimer configured, these cmdlets report the disclaimer text and require the switch to proceed, instead of failing with an unrelated error.'
         }
     }
 }

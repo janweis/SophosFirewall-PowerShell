@@ -41,7 +41,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'ActiveThreatResponse', 'ATP', 'ThreatFeed')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.ActiveThreatResponse/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.ActiveThreatResponse'
-            ReleaseNotes = '1.4.0: No functional change in this module. The version numbers of the module collection are aligned, and this module now requires SophosFirewall.Core 1.4.0.'
+            ReleaseNotes = '1.4.1: Get-SfosNDRSettings and Set-SfosNDRSettings read and change NDR intrusion detection; Get-SfosMDRThreatFeed and Set-SfosMDRThreatFeed do the same for the MDR threat feed. Both screens have no XML API equivalent and are reached through the JSON REST path of the web admin interface. Sync-SfosThirdPartyFeed triggers an immediate poll of a third-party threat feed instead of waiting for its schedule; the XML API can configure feeds but cannot trigger one.'
         }
     }
 }
