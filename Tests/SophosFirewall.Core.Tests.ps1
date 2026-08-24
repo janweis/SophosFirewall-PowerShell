@@ -1584,8 +1584,16 @@ Describe 'Invoke-SfosWebAdminRequest' {
 # ------------------------------------------------------------------------------------------
 # Invoke-SfosWebAdminRestRequest reaches the undocumented JSON REST interface under
 # /api/firewall-config/v1, a third transport next to the XML API and the mode-based Controller
-# endpoint. Covered here on PowerShell 7 (the process this suite runs under), where the
-# request goes through Invoke-WebRequest directly rather than the PS 5.1 HttpWebRequest path.
+# endpoint. Under PowerShell 7 the request goes through Invoke-WebRequest directly; under
+# Windows PowerShell 5.1 it goes through the private helper Invoke-SfosRawWebRequest instead,
+# because Invoke-WebRequest's CookieContainer silently drops the manually built 'Cookie'
+# header this transport needs (see that helper's own comment-based help). Mocking the command
+# each PS version actually calls, rather than always Invoke-WebRequest, is what keeps this
+# suite from making a real network call under 5.1 - it used to reach a live DNS lookup for
+# 'fw.example.test' and fail every one of these tests in that environment.
+#
+# Invoke-SfosRawWebRequest's parameter names (Uri, Method, Headers, Body, ContentType) mirror
+# Invoke-WebRequest's on purpose, so the same -ParameterFilter works against either mock.
 
 Describe 'Invoke-SfosWebAdminRestRequest' {
 
@@ -1597,16 +1605,23 @@ Describe 'Invoke-SfosWebAdminRestRequest' {
             SkipCertificateCheck = $false
             RestApiToken         = 'jwt-token-value'
         }
+
+        # PS 5.1 never reaches Invoke-WebRequest for this cmdlet - see the block comment above.
+        $script:restTransportCommand = if ($PSVersionTable.PSVersion.Major -le 5) {
+            'Invoke-SfosRawWebRequest'
+        } else {
+            'Invoke-WebRequest'
+        }
     }
 
     It 'Should GET the resource path under the REST base URL with the CSRF and Accept headers' {
-        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+        Mock -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -MockWith {
             [PSCustomObject]@{ StatusCode = 200; Content = '{"enabled":true}' }
         }
 
         Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/synchronized-security/settings' | Out-Null
 
-        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
             $Uri -eq 'https://fw.example.test:4444/api/firewall-config/v1/synchronized-security/settings' -and
             $Method -eq 'Get' -and
             $Headers['X-Requested-With'] -eq 'XMLHttpRequest' -and
@@ -1616,13 +1631,13 @@ Describe 'Invoke-SfosWebAdminRestRequest' {
     }
 
     It 'Should send a PATCH body as JSON with a matching Content-Type' {
-        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+        Mock -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -MockWith {
             [PSCustomObject]@{ StatusCode = 200; Content = '{"enabled":false}' }
         }
 
         Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdminSession -Path '/synchronized-security/settings' -Method Patch -Body @{ heartbeatEnabled = $false } | Out-Null
 
-        Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'Patch' -and
             $ContentType -eq 'application/json' -and
             $Body -eq '{"heartbeatEnabled":false}'
@@ -1630,7 +1645,7 @@ Describe 'Invoke-SfosWebAdminRestRequest' {
     }
 
     It 'Should return the parsed JSON response' {
-        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+        Mock -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -MockWith {
             [PSCustomObject]@{ StatusCode = 200; Content = '{"enabled":true,"domain":"example.test"}' }
         }
 
@@ -1641,7 +1656,7 @@ Describe 'Invoke-SfosWebAdminRestRequest' {
     }
 
     It "Should throw naming the path when the response contains 'loginstylesheet'" {
-        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+        Mock -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -MockWith {
             [PSCustomObject]@{ StatusCode = 200; Content = '<html><link href="loginstylesheet.css"></html>' }
         }
 
@@ -1650,7 +1665,7 @@ Describe 'Invoke-SfosWebAdminRestRequest' {
     }
 
     It "Should throw when the response reports 'Session Expired'" {
-        Mock -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -MockWith {
+        Mock -CommandName $script:restTransportCommand -ModuleName SophosFirewall.Core -MockWith {
             [PSCustomObject]@{ StatusCode = 200; Content = '{"status":"Session Expired"}' }
         }
 

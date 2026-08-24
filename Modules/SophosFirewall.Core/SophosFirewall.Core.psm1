@@ -16,7 +16,7 @@
     own CLI console reached through that same web admin interface - see their own help before
     using any of them.
 
-    Total Functions: 22 (16 exported, 6 internal helpers) - see README.md for the full
+    Total Functions: 26 (16 exported, 10 internal helpers) - see README.md for the full
     cmdlet table.
 
     API reference:
@@ -1336,6 +1336,141 @@ function Get-SfosSession {
 
 <#
 .SYNOPSIS
+    Runs a script block with the PS 5.1 certificate bypass active. Internal helper, not
+    exported.
+
+.DESCRIPTION
+    Carries the certificate-bypass ceremony shared by every web admin request path: take the
+    process-wide lock, save the current ServerCertificateValidationCallback, install the
+    compiled bypass callback, run the script block, and restore the saved callback and release
+    the lock in a finally - always, including when the script block throws. Only does any of
+    this under Windows PowerShell 5.1 and only when -SkipCertificateCheck is passed; otherwise
+    it runs the script block directly, unchanged, since PowerShell 7's own
+    -SkipCertificateCheck parameter needs no global state at all.
+
+    Callers still add 'SkipCertificateCheck' = $true to their own -InvokeParams for the PS 7
+    path themselves; this helper only ever touches the PS 5.1 callback.
+
+.PARAMETER ScriptBlock
+    Required. The code to run with the bypass active, typically a single Invoke-WebRequest
+    call (or, for Invoke-SfosRawWebRequest, the whole request/response handling). Its output is
+    returned unchanged.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Whether the caller wants the firewall certificate accepted without validation.
+    When this is not set, or the process is running PowerShell 7 or later, the script block
+    runs with no bypass and no lock is taken.
+#>
+function Invoke-SfosWithCertificateBypass {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)]
+        [scriptblock]$ScriptBlock,
+
+        [switch]$SkipCertificateCheck
+    )
+
+    if (-not ($SkipCertificateCheck -and $PSVersionTable.PSVersion.Major -le 5)) {
+        return & $ScriptBlock
+    }
+
+    # Shares the same process-wide lock as every other PS 5.1 certificate bypass in this
+    # module: ServicePointManager's callback is static, so two independent locks would give
+    # each other no protection at all against a concurrent call.
+    [System.Threading.Monitor]::Enter($script:CertCallbackLock)
+    try {
+        $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+        [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
+        try {
+            & $ScriptBlock
+        }
+        finally {
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
+        }
+    }
+    finally {
+        [System.Threading.Monitor]::Exit($script:CertCallbackLock)
+    }
+}
+
+<#
+.SYNOPSIS
+    Detects an unauthenticated web admin response. Internal helper, not exported.
+
+.DESCRIPTION
+    The web admin controller and its REST interface both answer a request that is missing its
+    session or CSRF token with one of two bodies instead of an error status: the login page
+    itself (detected by the string 'loginstylesheet'), or an unrelated-looking
+    '{"status":"Session Expired"}' body on some GET-based screens. Neither looks like a
+    parsing failure or a recognised error, so a caller that does not check for them explicitly
+    reads an empty or malformed result instead of a clear cause. Callers still build their own
+    error text, since the two request functions using this describe the failure differently
+    (mode number vs. method/path).
+
+.PARAMETER Content
+    Required. The raw response body to check. Accepts an empty string.
+#>
+function Test-SfosWebAdminNotAuthenticated {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Content
+    )
+
+    if ($Content -match 'loginstylesheet') {
+        return 'LoginPage'
+    }
+
+    if ($Content -match '^\s*\{\s*"status"\s*:\s*"Session Expired"\s*\}\s*$') {
+        return 'SessionExpired'
+    }
+
+    return $null
+}
+
+<#
+.SYNOPSIS
+    Reads one inline script variable off the web admin login page. Internal helper, not
+    exported.
+
+.DESCRIPTION
+    The web admin start page loaded during login carries several identity values as inline
+    'Cyberoam.<name> = "..."' script assignments (applianceKey, displayModel, version,
+    firmwareVersionOrgFormat). All four are read with the same shape of regular expression,
+    differing only in the variable name; this helper carries that pattern once instead of once
+    per field. A variable absent from the page is not an error - a firmware update can change
+    or drop any of these without notice - so a non-match returns $null rather than throwing.
+
+.PARAMETER PageContent
+    Required. The HTML of the web admin start page (index.jsp) to search.
+
+.PARAMETER VariableName
+    Required. The Cyberoam.<name> variable to read, for example 'applianceKey'.
+#>
+function Get-SfosWebAdminInlineScriptVariable {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$PageContent,
+
+        [Parameter(Mandatory)]
+        [string]$VariableName
+    )
+
+    $match = [regex]::Match($PageContent, "Cyberoam\.$VariableName\s*=\s*['""]([^'""]*)['""]")
+    if ($match.Success) {
+        return $match.Groups[1].Value
+    }
+
+    return $null
+}
+
+<#
+.SYNOPSIS
     Logs into the Sophos Firewall's web admin interface and returns a session context.
 
 .DESCRIPTION
@@ -1452,230 +1587,215 @@ function Connect-SfosWebAdmin {
         TimeoutSec      = 30
     }
 
-    $savedCertCallback = $null
-    $certCallbackChanged = $false
-    $certLockTaken = $false
-
-    if ($params.SkipCertificateCheck) {
-        if ($PSVersionTable.PSVersion.Major -le 5) {
-            # Shares Invoke-SfosApi's own process-wide lock: both guard the same static
-            # ServicePointManager callback, and two independent locks would give each other
-            # no protection at all against a concurrent call.
-            [System.Threading.Monitor]::Enter($script:CertCallbackLock)
-            $certLockTaken = $true
-            $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
-            $certCallbackChanged = $true
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
-        }
-        else {
-            $invokeCommon['SkipCertificateCheck'] = $true
-        }
+    if ($params.SkipCertificateCheck -and $PSVersionTable.PSVersion.Major -gt 5) {
+        $invokeCommon['SkipCertificateCheck'] = $true
     }
 
-    $plainPassword = $null
-    $passwordBstr = [IntPtr]::Zero
-
-    try {
-        try {
-            $rootResponse = Invoke-WebRequest -Uri "$baseUri/" -SessionVariable webSession -ErrorAction Stop @invokeCommon
-        }
-        catch {
-            throw "Could not reach the Sophos Firewall web console at $baseUri : $($_.Exception.Message)"
-        }
-        if ($rootResponse.StatusCode -ne 200) {
-            throw "Sophos Firewall web console at $baseUri returned HTTP $($rootResponse.StatusCode) while opening a session."
-        }
-
-        $passwordBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($params.Password)
-        $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordBstr)
-
-        $loginJson = @{ username = $params.Username; password = $plainPassword; languageid = '1' } | ConvertTo-Json -Compress
-        $loginBody = 'mode=151&json=' + [uri]::EscapeDataString($loginJson)
+    # The whole login exchange (root request, credential POST, optional disclaimer
+    # confirmation, start-page GET) runs inside one certificate-bypass window, since the PS
+    # 5.1 callback is process-wide and has to stay in place for every request this login
+    # makes, not just the first. The password's own try/finally is nested inside so the BSTR
+    # is created and freed in the same scope, rather than crossing into
+    # Invoke-SfosWithCertificateBypass's scope where a plain assignment would not be visible
+    # back here.
+    $loginScriptBlock = {
+        $plainPassword = $null
+        $passwordBstr = [IntPtr]::Zero
 
         try {
-            $loginResponse = Invoke-WebRequest -Uri "$baseUri/webconsole/Controller" -Method Post `
-                -Body $loginBody -ContentType 'application/x-www-form-urlencoded' `
-                -WebSession $webSession -ErrorAction Stop @invokeCommon
-        }
-        catch {
-            throw "Sophos Firewall web console login failed for '$($params.Username)' on $baseUri : $($_.Exception.Message)"
-        }
-
-        # The login answer carries a second cookie next to JSESSIONID: __Secure-ACCESS-TOKEN, a
-        # JWT scoped to Path=/api/firewall-config - the actual credential the JSON REST interface
-        # (Invoke-SfosWebAdminRestRequest) checks; JSESSIONID alone answers 401 there regardless
-        # of path. Under Windows PowerShell 5.1 the classic CookieContainer drops this cookie
-        # outright, because both Set-Cookie values arrive joined by a comma into one header and
-        # its parser only reads the first of the two - not a path-scoping effect, the cookie
-        # never reaches the container at all. PowerShell 7 keeps both values separate and is not
-        # affected. Reading the raw header directly, on both versions, sidesteps that parser
-        # rather than depending on it. Matched without splitting on the comma, since the token
-        # itself never contains one.
-        $restApiToken = $null
-        $tokenMatch = [regex]::Match([string]$loginResponse.RawContent, '__Secure-ACCESS-TOKEN=([^;,]+)')
-        if ($tokenMatch.Success) {
-            $restApiToken = $tokenMatch.Groups[1].Value
-        }
-
-        $loginResult = $null
-        try {
-            $loginResult = $loginResponse.Content | ConvertFrom-Json -ErrorAction Stop
-        }
-        catch {
-            throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri did not answer with the expected JSON. The console interface may have changed."
-        }
-
-        if (-not $loginResult.PSObject.Properties.Match('status').Count -or [int]$loginResult.status -ne 200) {
-            throw "Sophos Firewall web console login failed for '$($params.Username)' on $baseUri (status '$($loginResult.status)')."
-        }
-
-        # A successful login (status 200) does not by itself mean the session is usable: an
-        # appliance with a login disclaimer configured answers with redirectionURL pointing at
-        # AccessBanner.html instead of index.jsp, and the session stays at that banner until it
-        # is confirmed with mode=716 (Modes.LOGIN_DISCLAIMER), accessaction 1 for "I accept" or
-        # 2 for "I decline" - only "I accept" is implemented here.
-        #
-        # The confirmation has to be sent immediately after the login answer, with no other
-        # request in between - measured, not a style choice. Fetching index.jsp first discards
-        # the session: the confirmation then answers {"status":"Session Expired"} and the
-        # session is dead, needing a fresh login. This is why the check below runs, and either
-        # throws or confirms, before index.jsp is ever requested - on every path, including the
-        # one that gives up.
-        $redirectionUrl = $null
-        if ($loginResult.PSObject.Properties.Match('redirectionURL').Count -gt 0) {
-            $redirectionUrl = [string]$loginResult.redirectionURL
-        }
-
-        $otherRedirection = $null
-        if ($redirectionUrl -match 'AccessBanner') {
-            $disclaimerText = [string]$loginResult.disclaimer_message
-            $disclaimerText = ($disclaimerText -replace '\s+', ' ').Trim()
-            if ($disclaimerText.Length -gt 200) {
-                $disclaimerText = $disclaimerText.Substring(0, 200) + '...'
+            try {
+                $rootResponse = Invoke-WebRequest -Uri "$baseUri/" -SessionVariable webSession -ErrorAction Stop @invokeCommon
+            }
+            catch {
+                throw "Could not reach the Sophos Firewall web console at $baseUri : $($_.Exception.Message)"
+            }
+            if ($rootResponse.StatusCode -ne 200) {
+                throw "Sophos Firewall web console at $baseUri returned HTTP $($rootResponse.StatusCode) while opening a session."
             }
 
-            if (-not $AcceptLoginDisclaimer) {
-                throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri shows a login disclaimer. The session is not usable until the disclaimer is confirmed - pass -AcceptLoginDisclaimer to confirm it on behalf of this account, or disable the disclaimer on the appliance. Disclaimer text: $disclaimerText"
-            }
+            $passwordBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($params.Password)
+            $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordBstr)
 
-            $disclaimerJsonObj = [ordered]@{
-                accessaction = 1
-                languageid   = $loginResult.languageid
-                uname        = $loginResult.username
-            }
-            if ($loginResult.PSObject.Properties.Match('iviewfromwebadmin').Count -gt 0) {
-                $disclaimerJsonObj['iviewfromwebadmin'] = $loginResult.iviewfromwebadmin
-            }
-            if ($loginResult.PSObject.Properties.Match('myAccountAdmin').Count -gt 0) {
-                $disclaimerJsonObj['myAccountAdmin'] = $loginResult.myAccountAdmin
-            }
-            $disclaimerJson = $disclaimerJsonObj | ConvertTo-Json -Compress
-            $disclaimerBody = 'mode=716&json=' + [uri]::EscapeDataString($disclaimerJson)
-
-            # The Referer decides whether this request is answered at all: without it the
-            # appliance replies with the login page, and with X-Requested-With but no Referer it
-            # reports the session as expired. Both are sent, as the console itself does.
-            $disclaimerHeaders = @{
-                'X-Requested-With' = 'XMLHttpRequest'
-                'Referer'          = "$baseUri/webconsole/webpages/login.jsp"
-            }
+            $loginJson = @{ username = $params.Username; password = $plainPassword; languageid = '1' } | ConvertTo-Json -Compress
+            $loginBody = 'mode=151&json=' + [uri]::EscapeDataString($loginJson)
 
             try {
-                $disclaimerResponse = Invoke-WebRequest -Uri "$baseUri/webconsole/Controller" -Method Post `
-                    -Body $disclaimerBody -ContentType 'application/x-www-form-urlencoded' `
-                    -Headers $disclaimerHeaders `
+                $loginResponse = Invoke-WebRequest -Uri "$baseUri/webconsole/Controller" -Method Post `
+                    -Body $loginBody -ContentType 'application/x-www-form-urlencoded' `
                     -WebSession $webSession -ErrorAction Stop @invokeCommon
             }
             catch {
-                throw "Sophos Firewall web console login disclaimer confirmation failed for '$($params.Username)' on $baseUri : $($_.Exception.Message)"
+                throw "Sophos Firewall web console login failed for '$($params.Username)' on $baseUri : $($_.Exception.Message)"
             }
 
-            # A confirmation sent too late (the session was already discarded, see above) answers
-            # with space-separated decimal character codes instead of JSON text - measured on a
-            # session that had been invalidated this way. Decode that shape before parsing so the
-            # failure surfaces as the clear error below, not as a JSON parser error.
-            $disclaimerContent = [string]$disclaimerResponse.Content
-            if ($disclaimerContent -match '^[\d\s]+$') {
-                $disclaimerContent = -join (@($disclaimerContent -split '\s+' | Where-Object { $_ -ne '' }) | ForEach-Object { [char][int]$_ })
+            # The login answer carries a second cookie next to JSESSIONID: __Secure-ACCESS-TOKEN, a
+            # JWT scoped to Path=/api/firewall-config - the actual credential the JSON REST interface
+            # (Invoke-SfosWebAdminRestRequest) checks; JSESSIONID alone answers 401 there regardless
+            # of path. Under Windows PowerShell 5.1 the classic CookieContainer drops this cookie
+            # outright, because both Set-Cookie values arrive joined by a comma into one header and
+            # its parser only reads the first of the two - not a path-scoping effect, the cookie
+            # never reaches the container at all. PowerShell 7 keeps both values separate and is not
+            # affected. Reading the raw header directly, on both versions, sidesteps that parser
+            # rather than depending on it. Matched without splitting on the comma, since the token
+            # itself never contains one.
+            $restApiToken = $null
+            $tokenMatch = [regex]::Match([string]$loginResponse.RawContent, '__Secure-ACCESS-TOKEN=([^;,]+)')
+            if ($tokenMatch.Success) {
+                $restApiToken = $tokenMatch.Groups[1].Value
             }
 
-            $disclaimerResult = $null
+            $loginResult = $null
             try {
-                $disclaimerResult = $disclaimerContent | ConvertFrom-Json -ErrorAction Stop
+                $loginResult = $loginResponse.Content | ConvertFrom-Json -ErrorAction Stop
             }
             catch {
-                throw "Sophos Firewall web console login disclaimer confirmation for '$($params.Username)' on $baseUri did not answer with the expected JSON. The console interface may have changed."
+                throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri did not answer with the expected JSON. The console interface may have changed."
             }
 
-            # status is not guaranteed numeric here: a confirmation sent too late answers with
-            # the text "Session Expired" instead of a status code (see the decode step above).
-            # [int]::TryParse - not a direct cast - so that text fails the check cleanly instead
-            # of throwing an unrelated type-conversion error.
-            $disclaimerStatusOk = $false
-            if ($disclaimerResult.PSObject.Properties.Match('status').Count -gt 0) {
-                $parsedStatus = 0
-                if ([int]::TryParse([string]$disclaimerResult.status, [ref]$parsedStatus) -and $parsedStatus -eq 200) {
-                    $disclaimerStatusOk = $true
+            if (-not $loginResult.PSObject.Properties.Match('status').Count -or [int]$loginResult.status -ne 200) {
+                throw "Sophos Firewall web console login failed for '$($params.Username)' on $baseUri (status '$($loginResult.status)')."
+            }
+
+            # A successful login (status 200) does not by itself mean the session is usable: an
+            # appliance with a login disclaimer configured answers with redirectionURL pointing at
+            # AccessBanner.html instead of index.jsp, and the session stays at that banner until it
+            # is confirmed with mode=716 (Modes.LOGIN_DISCLAIMER), accessaction 1 for "I accept" or
+            # 2 for "I decline" - only "I accept" is implemented here.
+            #
+            # The confirmation has to be sent immediately after the login answer, with no other
+            # request in between - measured, not a style choice. Fetching index.jsp first discards
+            # the session: the confirmation then answers {"status":"Session Expired"} and the
+            # session is dead, needing a fresh login. This is why the check below runs, and either
+            # throws or confirms, before index.jsp is ever requested - on every path, including the
+            # one that gives up.
+            $redirectionUrl = $null
+            if ($loginResult.PSObject.Properties.Match('redirectionURL').Count -gt 0) {
+                $redirectionUrl = [string]$loginResult.redirectionURL
+            }
+
+            $otherRedirection = $null
+            if ($redirectionUrl -match 'AccessBanner') {
+                $disclaimerText = [string]$loginResult.disclaimer_message
+                $disclaimerText = ($disclaimerText -replace '\s+', ' ').Trim()
+                if ($disclaimerText.Length -gt 200) {
+                    $disclaimerText = $disclaimerText.Substring(0, 200) + '...'
+                }
+
+                if (-not $AcceptLoginDisclaimer) {
+                    throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri shows a login disclaimer. The session is not usable until the disclaimer is confirmed - pass -AcceptLoginDisclaimer to confirm it on behalf of this account, or disable the disclaimer on the appliance. Disclaimer text: $disclaimerText"
+                }
+
+                $disclaimerJsonObj = [ordered]@{
+                    accessaction = 1
+                    languageid   = $loginResult.languageid
+                    uname        = $loginResult.username
+                }
+                if ($loginResult.PSObject.Properties.Match('iviewfromwebadmin').Count -gt 0) {
+                    $disclaimerJsonObj['iviewfromwebadmin'] = $loginResult.iviewfromwebadmin
+                }
+                if ($loginResult.PSObject.Properties.Match('myAccountAdmin').Count -gt 0) {
+                    $disclaimerJsonObj['myAccountAdmin'] = $loginResult.myAccountAdmin
+                }
+                $disclaimerJson = $disclaimerJsonObj | ConvertTo-Json -Compress
+                $disclaimerBody = 'mode=716&json=' + [uri]::EscapeDataString($disclaimerJson)
+
+                # The Referer decides whether this request is answered at all: without it the
+                # appliance replies with the login page, and with X-Requested-With but no Referer it
+                # reports the session as expired. Both are sent, as the console itself does.
+                $disclaimerHeaders = @{
+                    'X-Requested-With' = 'XMLHttpRequest'
+                    'Referer'          = "$baseUri/webconsole/webpages/login.jsp"
+                }
+
+                try {
+                    $disclaimerResponse = Invoke-WebRequest -Uri "$baseUri/webconsole/Controller" -Method Post `
+                        -Body $disclaimerBody -ContentType 'application/x-www-form-urlencoded' `
+                        -Headers $disclaimerHeaders `
+                        -WebSession $webSession -ErrorAction Stop @invokeCommon
+                }
+                catch {
+                    throw "Sophos Firewall web console login disclaimer confirmation failed for '$($params.Username)' on $baseUri : $($_.Exception.Message)"
+                }
+
+                # A confirmation sent too late (the session was already discarded, see above) answers
+                # with space-separated decimal character codes instead of JSON text - measured on a
+                # session that had been invalidated this way. Decode that shape before parsing so the
+                # failure surfaces as the clear error below, not as a JSON parser error.
+                $disclaimerContent = [string]$disclaimerResponse.Content
+                if ($disclaimerContent -match '^[\d\s]+$') {
+                    $disclaimerContent = -join (@($disclaimerContent -split '\s+' | Where-Object { $_ -ne '' }) | ForEach-Object { [char][int]$_ })
+                }
+
+                $disclaimerResult = $null
+                try {
+                    $disclaimerResult = $disclaimerContent | ConvertFrom-Json -ErrorAction Stop
+                }
+                catch {
+                    throw "Sophos Firewall web console login disclaimer confirmation for '$($params.Username)' on $baseUri did not answer with the expected JSON. The console interface may have changed."
+                }
+
+                # status is not guaranteed numeric here: a confirmation sent too late answers with
+                # the text "Session Expired" instead of a status code (see the decode step above).
+                # [int]::TryParse - not a direct cast - so that text fails the check cleanly instead
+                # of throwing an unrelated type-conversion error.
+                $disclaimerStatusOk = $false
+                if ($disclaimerResult.PSObject.Properties.Match('status').Count -gt 0) {
+                    $parsedStatus = 0
+                    if ([int]::TryParse([string]$disclaimerResult.status, [ref]$parsedStatus) -and $parsedStatus -eq 200) {
+                        $disclaimerStatusOk = $true
+                    }
+                }
+                if (-not $disclaimerStatusOk) {
+                    throw "Sophos Firewall web console login disclaimer confirmation failed for '$($params.Username)' on $baseUri (status '$($disclaimerResult.status)')."
                 }
             }
-            if (-not $disclaimerStatusOk) {
-                throw "Sophos Firewall web console login disclaimer confirmation failed for '$($params.Username)' on $baseUri (status '$($disclaimerResult.status)')."
+            elseif ($redirectionUrl -and $redirectionUrl -notmatch 'index\.jsp') {
+                $otherRedirection = $redirectionUrl
+            }
+
+            try {
+                $pageResponse = Invoke-WebRequest -Uri "$baseUri/webconsole/webpages/index.jsp" `
+                    -WebSession $webSession -ErrorAction Stop @invokeCommon
+            }
+            catch {
+                throw "Could not load the Sophos Firewall web console start page on $baseUri after login: $($_.Exception.Message)"
+            }
+
+            $csrfMatch = [regex]::Match($pageResponse.Content, 'Cyberoam\.c\$rFt0k3n\s*=\s*''([^'']+)''')
+            if (-not $csrfMatch.Success) {
+                if ($otherRedirection) {
+                    throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri redirected to '$otherRedirection' after login, so the session is not usable. The console interface may have changed."
+                }
+                throw "Could not read the CSRF token from the Sophos Firewall web console start page on $baseUri. The console interface may have changed."
+            }
+
+            # The same start page also carries the appliance's identity as inline script
+            # variables. Read here, once, since the page was already loaded for the CSRF token -
+            # a cmdlet that needs this data would otherwise have to load the page a second time.
+            # Each match is optional: a variable absent from the page (older/different firmware)
+            # yields $null, not an error.
+
+            return [PSCustomObject]@{
+                BaseUri                  = $baseUri
+                WebSession               = $webSession
+                Csrf                     = $csrfMatch.Groups[1].Value
+                SkipCertificateCheck     = [bool]$params.SkipCertificateCheck
+                RestApiToken             = $restApiToken
+                ApplianceKey             = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'applianceKey'
+                DisplayModel             = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'displayModel'
+                Version                  = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'version'
+                FirmwareVersionOrgFormat = Get-SfosWebAdminInlineScriptVariable -PageContent $pageResponse.Content -VariableName 'firmwareVersionOrgFormat'
             }
         }
-        elseif ($redirectionUrl -and $redirectionUrl -notmatch 'index\.jsp') {
-            $otherRedirection = $redirectionUrl
-        }
-
-        try {
-            $pageResponse = Invoke-WebRequest -Uri "$baseUri/webconsole/webpages/index.jsp" `
-                -WebSession $webSession -ErrorAction Stop @invokeCommon
-        }
-        catch {
-            throw "Could not load the Sophos Firewall web console start page on $baseUri after login: $($_.Exception.Message)"
-        }
-
-        $csrfMatch = [regex]::Match($pageResponse.Content, 'Cyberoam\.c\$rFt0k3n\s*=\s*''([^'']+)''')
-        if (-not $csrfMatch.Success) {
-            if ($otherRedirection) {
-                throw "Sophos Firewall web console login for '$($params.Username)' on $baseUri redirected to '$otherRedirection' after login, so the session is not usable. The console interface may have changed."
+        finally {
+            if ($passwordBstr -ne [IntPtr]::Zero) {
+                [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordBstr)
             }
-            throw "Could not read the CSRF token from the Sophos Firewall web console start page on $baseUri. The console interface may have changed."
-        }
-
-        # The same start page also carries the appliance's identity as inline script
-        # variables. Read here, once, since the page was already loaded for the CSRF token -
-        # a cmdlet that needs this data would otherwise have to load the page a second time.
-        # Each match is optional: a variable absent from the page (older/different firmware)
-        # yields $null, not an error.
-        $applianceKeyMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.applianceKey\s*=\s*['""]([^'""]*)['""]")
-        $displayModelMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.displayModel\s*=\s*['""]([^'""]*)['""]")
-        $versionMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.version\s*=\s*['""]([^'""]*)['""]")
-        $firmwareRawMatch = [regex]::Match($pageResponse.Content, "Cyberoam\.firmwareVersionOrgFormat\s*=\s*['""]([^'""]*)['""]")
-
-        return [PSCustomObject]@{
-            BaseUri                  = $baseUri
-            WebSession               = $webSession
-            Csrf                     = $csrfMatch.Groups[1].Value
-            SkipCertificateCheck     = [bool]$params.SkipCertificateCheck
-            RestApiToken             = $restApiToken
-            ApplianceKey             = if ($applianceKeyMatch.Success) { $applianceKeyMatch.Groups[1].Value } else { $null }
-            DisplayModel             = if ($displayModelMatch.Success) { $displayModelMatch.Groups[1].Value } else { $null }
-            Version                  = if ($versionMatch.Success) { $versionMatch.Groups[1].Value } else { $null }
-            FirmwareVersionOrgFormat = if ($firmwareRawMatch.Success) { $firmwareRawMatch.Groups[1].Value } else { $null }
+            $plainPassword = $null
         }
     }
-    finally {
-        if ($certCallbackChanged) {
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
-        }
-        if ($certLockTaken) {
-            [System.Threading.Monitor]::Exit($script:CertCallbackLock)
-        }
-        if ($passwordBstr -ne [IntPtr]::Zero) {
-            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordBstr)
-        }
-        $plainPassword = $null
-    }
+
+    return Invoke-SfosWithCertificateBypass -SkipCertificateCheck:([bool]$params.SkipCertificateCheck) -ScriptBlock $loginScriptBlock
 }
 
 <#
@@ -1836,8 +1956,18 @@ function Invoke-SfosWebAdminRequest {
         'Referer'           = "$($WebAdminSession.BaseUri)/webconsole/webpages/index.jsp"
     }
 
+    $controllerUri = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
+
+    $invokeParams = @{
+        WebSession      = $WebAdminSession.WebSession
+        Headers         = $headers
+        UseBasicParsing = $true
+        TimeoutSec      = 30
+        ErrorAction     = 'Stop'
+    }
+
     if ($Method -eq 'Get') {
-        $uri = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
+        $uri = $controllerUri
         if ($QueryParameter) {
             foreach ($key in $QueryParameter.Keys) {
                 $uri += "&$key=" + [uri]::EscapeDataString([string]$QueryParameter[$key])
@@ -1845,15 +1975,8 @@ function Invoke-SfosWebAdminRequest {
         }
         $uri += "&mode=$Mode"
 
-        $invokeParams = @{
-            Uri             = $uri
-            Method          = 'Get'
-            WebSession      = $WebAdminSession.WebSession
-            Headers         = $headers
-            UseBasicParsing = $true
-            TimeoutSec      = 30
-            ErrorAction     = 'Stop'
-        }
+        $invokeParams['Uri'] = $uri
+        $invokeParams['Method'] = 'Get'
     }
     else {
         $body = "mode=$Mode&json=" + [uri]::EscapeDataString($Json)
@@ -1868,65 +1991,40 @@ function Invoke-SfosWebAdminRequest {
             $body += "&__RequestType=ajax&t=$unixMillis"
         }
 
-        $invokeParams = @{
-            Uri             = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
-            Method          = 'Post'
-            Body            = $body
-            ContentType     = 'application/x-www-form-urlencoded'
-            WebSession      = $WebAdminSession.WebSession
-            Headers         = $headers
-            UseBasicParsing = $true
-            TimeoutSec      = 30
-            ErrorAction     = 'Stop'
-        }
+        $invokeParams['Uri'] = $controllerUri
+        $invokeParams['Method'] = 'Post'
+        $invokeParams['Body'] = $body
+        $invokeParams['ContentType'] = 'application/x-www-form-urlencoded'
     }
 
     # The certificate callback Connect-SfosWebAdmin installs for PS 5.1 is restored before
     # that cmdlet returns, so every later request in the same web admin session - this one
     # included - has to re-apply -SkipCertificateCheck itself rather than relying on a
     # callback left over from login.
-    $savedCertCallback = $null
-    $certCallbackChanged = $false
-    $certLockTaken = $false
-    if ($WebAdminSession.SkipCertificateCheck) {
-        if ($PSVersionTable.PSVersion.Major -le 5) {
-            [System.Threading.Monitor]::Enter($script:CertCallbackLock)
-            $certLockTaken = $true
-            $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
-            $certCallbackChanged = $true
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
-        }
-        else {
-            $invokeParams['SkipCertificateCheck'] = $true
-        }
+    if ($WebAdminSession.SkipCertificateCheck -and $PSVersionTable.PSVersion.Major -gt 5) {
+        $invokeParams['SkipCertificateCheck'] = $true
     }
 
     try {
-        try {
-            $response = Invoke-WebRequest @invokeParams
-        }
-        finally {
-            if ($certCallbackChanged) {
-                [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
-            }
-            if ($certLockTaken) {
-                [System.Threading.Monitor]::Exit($script:CertCallbackLock)
-            }
+        $response = Invoke-SfosWithCertificateBypass -SkipCertificateCheck:([bool]$WebAdminSession.SkipCertificateCheck) -ScriptBlock {
+            Invoke-WebRequest @invokeParams
         }
     }
     catch {
         throw "Sophos Firewall web console request (mode $Mode) failed: $($_.Exception.Message)"
     }
 
-    if ($response.Content -match 'loginstylesheet') {
-        throw "Sophos Firewall web console request (mode $Mode) received the login page instead of data. This happens when the session is no longer valid, or when the required headers 'X-Requested-With: XMLHttpRequest' and 'Referer' are missing from the request."
-    }
-
-    # Some GET-based screens answer this instead of the login page when the session or CSRF
-    # token is not accepted. It is neither the login page nor a recognised error status, so a
-    # caller that does not check for it explicitly reads an empty result and reports success.
-    if ($response.Content -match '^\s*\{\s*"status"\s*:\s*"Session Expired"\s*\}\s*$') {
-        throw "Sophos Firewall web console request (mode $Mode) reported 'Session Expired'. This happens when the session is no longer valid or the CSRF token was not accepted."
+    switch (Test-SfosWebAdminNotAuthenticated -Content ([string]$response.Content)) {
+        'LoginPage' {
+            throw "Sophos Firewall web console request (mode $Mode) received the login page instead of data. This happens when the session is no longer valid, or when the required headers 'X-Requested-With: XMLHttpRequest' and 'Referer' are missing from the request."
+        }
+        'SessionExpired' {
+            # Some GET-based screens answer this instead of the login page when the session or
+            # CSRF token is not accepted. It is neither the login page nor a recognised error
+            # status, so a caller that does not check for it explicitly reads an empty result
+            # and reports success.
+            throw "Sophos Firewall web console request (mode $Mode) reported 'Session Expired'. This happens when the session is no longer valid or the CSRF token was not accepted."
+        }
     }
 
     # Most modes answer JSON, but the system graph widgets (reached with -AjaxRequest) answer
@@ -1943,6 +2041,134 @@ function Invoke-SfosWebAdminRequest {
     }
     catch {
         throw "Sophos Firewall web console request (mode $Mode) did not answer with the expected JSON. The console interface may have changed."
+    }
+}
+
+<#
+.SYNOPSIS
+    Sends one HTTP request with System.Net.HttpWebRequest. Internal helper, not exported.
+
+.DESCRIPTION
+    Used only by Invoke-SfosWebAdminRestRequest under Windows PowerShell 5.1, where
+    Invoke-WebRequest cannot be used: its CookieContainer always rebuilds the wire-level
+    Cookie header at send time, silently dropping a manually added 'Cookie' entry in
+    -Headers, and that REST interface only accepts its access token as such a header (see
+    that cmdlet's own help). A plain HttpWebRequest with no CookieContainer sends the header
+    unchanged.
+
+    Kept separate from Invoke-SfosWebAdminRestRequest so the request can be exercised in a
+    test without a network call - the caller mocks this cmdlet instead of Invoke-WebRequest
+    when running under PS 5.1. Carries its own certificate-bypass handling (compiled
+    callback, process-wide lock, restore in finally), the same pattern used everywhere else
+    in this module for PS 5.1.
+
+.PARAMETER Uri
+    Required. The absolute request URI.
+
+.PARAMETER Method
+    Required. The HTTP method, for example 'Get' or 'Patch'.
+
+.PARAMETER Headers
+    Optional. Request headers as a hashtable. 'Accept' and 'Referer' are set through the
+    matching HttpWebRequest properties, since HttpWebRequest rejects them from its generic
+    Headers collection; every other entry is added as-is, including a manually built
+    'Cookie' header.
+
+.PARAMETER Body
+    Optional. Request body text, UTF-8 encoded onto the wire. Omit for a request with no
+    body. Kept as a string rather than a byte array so a mocked test can assert on it with
+    the same equality check used for Invoke-WebRequest's own -Body parameter.
+
+.PARAMETER ContentType
+    Optional. Content-Type of -Body. Only meaningful together with -Body.
+
+.PARAMETER TimeoutSec
+    Optional. Request timeout in seconds. Default 30.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the remote certificate without validating it, using the same
+    compiled-callback bypass Invoke-SfosApi uses under PS 5.1.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject with StatusCode, Content and Headers,
+    mirroring the properties of an Invoke-WebRequest response that the callers of this
+    cmdlet actually read.
+#>
+function Invoke-SfosRawWebRequest {
+    # PSReviewUnusedParameter: every one of these is read inside the script block passed to
+    # Invoke-SfosWithCertificateBypass - a closure over this function's own scope, resolved at
+    # runtime - which the analyzer's static parameter-usage check does not look into.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Uri')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Method')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Headers')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Body')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ContentType')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TimeoutSec')]
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Uri,
+
+        [Parameter(Mandatory)]
+        [string]$Method,
+
+        [hashtable]$Headers = @{},
+
+        [string]$Body,
+
+        [string]$ContentType,
+
+        [int]$TimeoutSec = 30,
+
+        [switch]$SkipCertificateCheck
+    )
+
+    return Invoke-SfosWithCertificateBypass -SkipCertificateCheck:$SkipCertificateCheck -ScriptBlock {
+        $webRequest = [Net.HttpWebRequest]::Create($Uri)
+        $webRequest.Method = $Method.ToUpperInvariant()
+        $webRequest.Timeout = $TimeoutSec * 1000
+        foreach ($headerName in $Headers.Keys) {
+            switch ($headerName) {
+                'Accept' { $webRequest.Accept = $Headers[$headerName] }
+                'Referer' { $webRequest.Referer = $Headers[$headerName] }
+                default { $webRequest.Headers.Add($headerName, $Headers[$headerName]) }
+            }
+        }
+
+        if ($Body) {
+            if ($ContentType) {
+                $webRequest.ContentType = $ContentType
+            }
+            $bodyBytes = [Text.Encoding]::UTF8.GetBytes($Body)
+            $webRequest.ContentLength = $bodyBytes.Length
+            $requestStream = $webRequest.GetRequestStream()
+            try {
+                $requestStream.Write($bodyBytes, 0, $bodyBytes.Length)
+            }
+            finally {
+                $requestStream.Close()
+            }
+        }
+
+        $webResponse = $webRequest.GetResponse()
+        try {
+            $responseHeaders = @{}
+            foreach ($key in $webResponse.Headers.AllKeys) {
+                $responseHeaders[$key] = $webResponse.Headers[$key]
+            }
+            $responseReader = New-Object IO.StreamReader($webResponse.GetResponseStream())
+            $responseContent = $responseReader.ReadToEnd()
+
+            [PSCustomObject]@{
+                StatusCode = [int]$webResponse.StatusCode
+                Content    = $responseContent
+                Headers    = $responseHeaders
+            }
+        }
+        finally {
+            $webResponse.Close()
+        }
     }
 }
 
@@ -2072,95 +2298,42 @@ function Invoke-SfosWebAdminRestRequest {
         $invokeParams['ContentType'] = 'application/json'
     }
 
-    # Same PS 5.1 static-callback handling as Connect-SfosWebAdmin and
-    # Invoke-SfosWebAdminRequest: the callback Connect-SfosWebAdmin installs is restored
-    # before that cmdlet returns, so every later request in the same web admin session has
-    # to re-apply -SkipCertificateCheck itself.
-    $savedCertCallback = $null
-    $certCallbackChanged = $false
-    $certLockTaken = $false
-    if ($WebAdminSession.SkipCertificateCheck) {
-        if ($isPS5) {
-            [System.Threading.Monitor]::Enter($script:CertCallbackLock)
-            $certLockTaken = $true
-            $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
-            $certCallbackChanged = $true
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
-        }
-        else {
-            $invokeParams['SkipCertificateCheck'] = $true
-        }
-    }
+    # PS 7's -SkipCertificateCheck is applied through $invokeParams above; the PS 5.1
+    # compiled-callback bypass is applied inside Invoke-SfosRawWebRequest itself below.
 
     try {
-        try {
-            if ($isPS5) {
-                # Invoke-WebRequest always attaches its own CookieContainer under Windows
-                # PowerShell 5.1 - the one from -WebSession, or an internal one when -WebSession
-                # is omitted - and .NET then rebuilds the wire-level Cookie header from that
-                # container at send time, silently discarding whatever 'Cookie' value was set
-                # through -Headers. Measured both ways: with -WebSession and without, both still
-                # answer 401 even though the header carries the right token. A plain
-                # System.Net.HttpWebRequest with no CookieContainer sends a manually added Cookie
-                # header unchanged, so the request is built on it directly instead of on
-                # Invoke-WebRequest, solely so the header survives; everything else (headers,
-                # body, timeout, error surfacing) mirrors the PowerShell 7 path below.
-                $webRequest = [Net.HttpWebRequest]::Create($uri)
-                $webRequest.Method = $Method.ToUpperInvariant()
-                $webRequest.Timeout = 30000
-                $webRequest.Accept = $headers['Accept']
-                $webRequest.Referer = $headers['Referer']
-                foreach ($headerName in $headers.Keys) {
-                    if ($headerName -in @('Accept', 'Referer')) {
-                        continue
-                    }
-                    $webRequest.Headers.Add($headerName, $headers[$headerName])
-                }
-                if ($null -ne $bodyJson) {
-                    $webRequest.ContentType = 'application/json'
-                    $bodyBytes = [Text.Encoding]::UTF8.GetBytes($bodyJson)
-                    $webRequest.ContentLength = $bodyBytes.Length
-                    $requestStream = $webRequest.GetRequestStream()
-                    try {
-                        $requestStream.Write($bodyBytes, 0, $bodyBytes.Length)
-                    }
-                    finally {
-                        $requestStream.Close()
-                    }
-                }
-                $webResponse = $webRequest.GetResponse()
-                try {
-                    $responseReader = New-Object IO.StreamReader($webResponse.GetResponseStream())
-                    $responseContent = $responseReader.ReadToEnd()
-                }
-                finally {
-                    $webResponse.Close()
-                }
-                $response = [PSCustomObject]@{ Content = $responseContent }
-            }
-            else {
-                $response = Invoke-WebRequest @invokeParams
-            }
+        if ($isPS5) {
+            # Invoke-WebRequest always attaches its own CookieContainer under Windows
+            # PowerShell 5.1 - the one from -WebSession, or an internal one when -WebSession
+            # is omitted - and .NET then rebuilds the wire-level Cookie header from that
+            # container at send time, silently discarding whatever 'Cookie' value was set
+            # through -Headers. Measured both ways: with -WebSession and without, both still
+            # answer 401 even though the header carries the right token. Invoke-SfosRawWebRequest
+            # sends a manually added Cookie header unchanged because it uses no CookieContainer
+            # at all; everything else (headers, body, timeout, error surfacing) mirrors the
+            # PowerShell 7 path below.
+            $response = Invoke-SfosRawWebRequest -Uri $uri -Method $Method -Headers $headers `
+                -Body $bodyJson -ContentType 'application/json' -TimeoutSec 30 `
+                -SkipCertificateCheck:([bool]$WebAdminSession.SkipCertificateCheck)
         }
-        finally {
-            if ($certCallbackChanged) {
-                [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
+        else {
+            if ($WebAdminSession.SkipCertificateCheck) {
+                $invokeParams['SkipCertificateCheck'] = $true
             }
-            if ($certLockTaken) {
-                [System.Threading.Monitor]::Exit($script:CertCallbackLock)
-            }
+            $response = Invoke-WebRequest @invokeParams
         }
     }
     catch {
         throw "Sophos Firewall web admin REST request ($Method $Path) failed: $($_.Exception.Message)"
     }
 
-    if ($response.Content -match 'loginstylesheet') {
-        throw "Sophos Firewall web admin REST request ($Method $Path) received the login page instead of data. This happens when the session is no longer valid, or when the required headers 'X-Requested-With: XMLHttpRequest', 'Referer' and 'X-Csrf-Token' are missing from the request."
-    }
-
-    if ($response.Content -match '^\s*\{\s*"status"\s*:\s*"Session Expired"\s*\}\s*$') {
-        throw "Sophos Firewall web admin REST request ($Method $Path) reported 'Session Expired'. This happens when the session is no longer valid or the CSRF token was not accepted."
+    switch (Test-SfosWebAdminNotAuthenticated -Content ([string]$response.Content)) {
+        'LoginPage' {
+            throw "Sophos Firewall web admin REST request ($Method $Path) received the login page instead of data. This happens when the session is no longer valid, or when the required headers 'X-Requested-With: XMLHttpRequest', 'Referer' and 'X-Csrf-Token' are missing from the request."
+        }
+        'SessionExpired' {
+            throw "Sophos Firewall web admin REST request ($Method $Path) reported 'Session Expired'. This happens when the session is no longer valid or the CSRF token was not accepted."
+        }
     }
 
     try {
