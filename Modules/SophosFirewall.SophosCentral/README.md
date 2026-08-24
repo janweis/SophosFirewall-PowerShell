@@ -51,7 +51,13 @@ Get-SfosCentralManagement
 | Cmdlet | Purpose |
 |---|---|
 | `Get-SfosCentralManagement` | Reads the four cloud central management switches: configuration backup, join method, centralized reporting, management from Sophos Central. |
+| `Get-SfosSynchronizedSecurity` | Reads the Security Heartbeat and Synchronized Application Control settings. |
 | `Set-SfosCentralManagement` | Updates those switches, reading the current object first and resending every field. |
+| `Set-SfosSynchronizedSecurity` | Updates the Security Heartbeat and Synchronized Application Control settings, reading the current object first and resending every field. |
+
+`Get-/Set-SfosSynchronizedSecurity` read and write through the web admin interface's own JSON
+REST endpoint (`/synchronized-security/settings`), not through the documented XML management
+API - see "Behaviour worth knowing" below.
 
 ## Behaviour worth knowing
 
@@ -91,6 +97,11 @@ neither the attribute table nor the sample XML of the vendor's API reference; on
 object shows them. The wire element for the settings object is
 `EnableCloudCentralManagement`, which despite its name is a settings object rather than a
 command.
+
+**Synchronized Security is not part of the XML API at all.** `Get-/Set-SfosSynchronizedSecurity`
+go through the web admin interface's own JSON REST endpoint, the same call the web admin
+console itself makes when the *Synchronized Security* screen loads or saves. This interface is
+undocumented by the vendor and can change or break on a firmware update without notice.
 
 ## License
 

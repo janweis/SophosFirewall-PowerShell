@@ -1,17 +1,18 @@
 ﻿#requires -Version 5.1
-#requires -Modules SophosFirewall.Core
-
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 <#
     SophosFirewall.ActiveThreatResponse
     ====================================
-    PowerShell module for the Sophos Firewall (SFOS) PROTECT > Active threat response area
-    via the XML API: the device-wide ATP (Sophos X-Ops threat feeds) singleton, including its
-    HostException and ThreatException lists, and ThirdPartyFeed objects.
+    PowerShell module for the Sophos Firewall (SFOS) PROTECT > Active threat response area:
+    the device-wide ATP (Sophos X-Ops threat feeds) singleton, including its HostException
+    and ThreatException lists, and ThirdPartyFeed objects, via the XML API; and the NDR
+    intrusion detection and MDR threat feed settings via the appliance's undocumented web
+    admin JSON REST interface, because the XML API has no operation for either screen.
 
-    Total Functions: 10 - see README.md for the full cmdlet table.
+    Total Functions: 15 - see README.md for the full cmdlet table.
 
     Requires SophosFirewall.Core (>= 1.3.0) for transport, session state and status
-    evaluation. All XML building and entity parsing happens here; all HTTP(S) happens
+    evaluation. All XML/JSON building and entity parsing happens here; all HTTP(S) happens
     in Core.
 
     API reference:
@@ -1663,6 +1664,712 @@ function Remove-SfosThirdPartyFeed {
         if ($stillThere.Count -gt 0) {
             throw "Failed to remove ThirdPartyFeed object '$Name': the firewall's delete response cannot be trusted for this entity and the object is still present."
         }
+    }
+}
+
+<#
+        .SYNOPSIS
+        Triggers an immediate synchronization of a third-party threat feed on the Sophos
+        Firewall.
+
+        .DESCRIPTION
+        Makes the firewall poll a ThirdPartyFeed's -ExternalURL right away instead of waiting
+        for the feed's own -PollingInterval. Use this after creating a feed or changing its
+        source or authentication, when waiting out the interval is not acceptable. The Sophos
+        Firewall XML API has no operation for this action; the cmdlet reaches it through the
+        appliance's undocumented web admin JSON REST interface, the same interface the web
+        console uses for the "Sync now" control on this screen. As an undocumented interface it
+        can change or break on a firmware update without notice.
+
+        Before sending anything, the cmdlet looks up the feed by name with
+        Get-SfosThirdPartyFeed and throws if no ThirdPartyFeed with that name exists: how the
+        interface behaves for a nonexistent feed name has not been established, and probing it
+        to find out would itself be a write against the appliance. It needs an open connection
+        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+        account with administrative permission.
+
+        .PARAMETER Name
+        Required. Name of one or more existing ThirdPartyFeed objects to synchronize. Accepts
+        pipeline input by value or by property name, for example from Get-SfosThirdPartyFeed.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. The account needs administrative
+        permission. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        System.String. Name can be supplied by value or by property name, for example from
+        Get-SfosThirdPartyFeed.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the feed name does not exist
+        or the firewall reports a failure for the synchronize request.
+
+        .EXAMPLE
+        Sync-SfosThirdPartyFeed -Name 'AbuseChIPFeed' -WhatIf
+
+        Shows what the call would trigger without sending it to the firewall.
+
+        .EXAMPLE
+        Sync-SfosThirdPartyFeed -Name 'AbuseChIPFeed'
+
+        Triggers an immediate poll of the feed's external URL.
+
+        .EXAMPLE
+        Get-SfosThirdPartyFeed -NameLike 'Feed' | Sync-SfosThirdPartyFeed
+
+        Synchronizes every feed whose name contains 'Feed'.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosThirdPartyFeed
+#>
+function Sync-SfosThirdPartyFeed {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string[]]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+        $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+            -Port $params.Port `
+            -Username $params.Username `
+            -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+    }
+
+    process {
+        foreach ($feedName in $Name) {
+            $existing = @(Get-SfosThirdPartyFeed -Firewall $params.Firewall `
+                    -Port $params.Port `
+                    -Username $params.Username `
+                    -Password $params.Password `
+                    -NameLike $feedName `
+                    -SkipCertificateCheck:$params.SkipCertificateCheck |
+                    Where-Object -FilterScript { $_.Name -eq $feedName })
+
+            if ($existing.Count -eq 0) {
+                throw "The ThirdPartyFeed object '$feedName' was not found."
+            }
+
+            if (-not $PSCmdlet.ShouldProcess("ThirdPartyFeed '$feedName' on $($params.Firewall)", 'Synchronize')) {
+                continue
+            }
+
+            $encodedName = [uri]::EscapeDataString($feedName)
+
+            try {
+                Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path "/active-threat-response/thirdparty-threat-feeds/$encodedName/synchronize" -Method Post -Body @{} -ErrorAction Stop | Out-Null
+            }
+            catch {
+                throw "Failed to synchronize ThirdPartyFeed object '$feedName': $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
+#endregion
+
+#region NDR intrusion detection settings
+
+<#
+        .SYNOPSIS
+        Retrieves the NDR intrusion detection settings from the Sophos Firewall.
+
+        .DESCRIPTION
+        Reads the device-wide Network Detection and Response (NDR) intrusion detection
+        settings (PROTECT > Active threat response > NDR - the alert severity threshold used
+        to raise intrusion detection alerts). This setting has no operation in the Sophos
+        Firewall XML API; it is read through the appliance's undocumented web admin JSON REST
+        interface, the same interface the web console itself uses for this screen. As an
+        undocumented interface it can change or break on a firmware update without notice.
+        The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+        account with administrative permission.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. The account needs administrative
+        permission. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        System.Management.Automation.PSCustomObject. One object with Enabled (whether NDR
+        intrusion detection is switched on), Severity (the configured alert severity
+        threshold) and UpdatedAt (when the setting was last changed on the appliance, in UTC).
+        UpdatedAt is $null when the setting has never been written on this appliance - the
+        firewall then reports the placeholder date 0001-01-01.
+
+        .EXAMPLE
+        Get-SfosNDRSettings
+
+        Reads the current NDR intrusion detection configuration from the connected firewall.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Set-SfosNDRSettings
+#>
+function Get-SfosNDRSettings {
+    # PSUseSingularNouns is suppressed on purpose: <NDRSettings> is one configuration object
+    # for the appliance, not a plural container - the same reasoning as the WebFilterSettings
+    # precedent.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '')]
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/active-threat-response/ndr-intrusion-detection/settings' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read NDR intrusion detection settings from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('enabled').Count -eq 0) {
+        throw "Failed to read NDR intrusion detection settings from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    # A firewall that has never had this setting written reports the placeholder date
+    # 0001-01-01, not a missing field. Report that as $null rather than a meaningless date.
+    # ConvertFrom-Json on PowerShell 7 parses an ISO-8601 string straight into [datetime]
+    # (Kind Utc), while PowerShell 5.1 leaves it as [string] - handle both shapes before
+    # comparing against the placeholder.
+    $updatedAt = $null
+    if ($response.PSObject.Properties.Match('updatedAt').Count -gt 0 -and $response.updatedAt) {
+        $parsedUpdatedAt = if ($response.updatedAt -is [datetime]) {
+            [datetime]$response.updatedAt
+        }
+        else {
+            [datetime]::Parse(
+                [string]$response.updatedAt,
+                [Globalization.CultureInfo]::InvariantCulture,
+                ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+        }
+        if ($parsedUpdatedAt -ne [datetime]::MinValue) {
+            $updatedAt = $parsedUpdatedAt
+        }
+    }
+
+    [PSCustomObject]@{
+        Enabled   = [bool]$response.enabled
+        Severity  = [string]$response.severity
+        UpdatedAt = $updatedAt
+    }
+}
+
+<#
+        .SYNOPSIS
+        Updates the NDR intrusion detection settings on the Sophos Firewall.
+
+        .DESCRIPTION
+        Updates the device-wide NDR intrusion detection settings (PROTECT > Active threat
+        response > NDR) through the appliance's undocumented web admin JSON REST interface, the
+        same interface the web console itself uses for this screen. Reads the current setting
+        first and resends both fields, overriding only what the caller explicitly passed. This
+        is a read-modify-write against a settings singleton, not a partial update. As an
+        undocumented interface it can change or break on a firmware update without notice. It
+        needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and an account with administrative permission.
+
+        NDR intrusion detection is a protective function of the firewall: it raises an alert
+        when network traffic matches an intrusion pattern, at or above the configured severity.
+        Setting -Enabled $false switches this detection off entirely, and every alert it would
+        otherwise have raised is lost while it stays off. Raising -Severity narrows detection to
+        more severe events only, which reduces alert volume but also means lower-severity
+        intrusion attempts are no longer reported.
+
+        .PARAMETER Enabled
+        Optional. $true switches NDR intrusion detection on, $false switches it off. If
+        omitted, the existing value is kept.
+
+        .PARAMETER Severity
+        Optional. Minimum alert severity threshold. One of 'critical', 'major', 'moderate',
+        'minor' or 'warning', from most to least severe - only events at or above this
+        severity raise an alert. If omitted, the existing value is kept.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. The account needs administrative
+        permission. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the update fails or the
+        appliance reports a result that does not match what was requested.
+
+        .EXAMPLE
+        Set-SfosNDRSettings -Severity critical -WhatIf
+
+        Shows what the call would change without sending it to the firewall.
+
+        .EXAMPLE
+        Set-SfosNDRSettings -Severity critical
+
+        Narrows the alert threshold to critical events only, leaving the enabled state
+        unchanged.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosNDRSettings
+#>
+function Set-SfosNDRSettings {
+    # PSUseSingularNouns is suppressed on purpose: see Get-SfosNDRSettings.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '')]
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [bool]$Enabled,
+
+        [ValidateSet('critical', 'major', 'moderate', 'minor', 'warning')]
+        [string]$Severity,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $bp = $PSBoundParameters
+    if (-not $bp.ContainsKey('Enabled') -and -not $bp.ContainsKey('Severity')) {
+        throw 'Set-SfosNDRSettings: nothing to change was specified. Pass -Enabled and/or -Severity.'
+    }
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $current = Get-SfosNDRSettings -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer
+
+    $targetEnabled = if ($bp.ContainsKey('Enabled')) { $Enabled } else { $current.Enabled }
+    $targetSeverity = if ($bp.ContainsKey('Severity')) { $Severity } else { $current.Severity }
+
+    if (-not $PSCmdlet.ShouldProcess("NDR intrusion detection settings on $($params.Firewall)", 'Update')) {
+        return
+    }
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $body = [ordered]@{
+        enabled  = $targetEnabled
+        severity = $targetSeverity
+    }
+
+    try {
+        $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/active-threat-response/ndr-intrusion-detection/settings' -Method Patch -Body $body -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to update NDR intrusion detection settings on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $result -or $result.PSObject.Properties.Match('enabled').Count -eq 0) {
+        throw "Update of NDR intrusion detection settings on $($params.Firewall) did not report the expected result: the web admin interface answered without the expected data."
+    }
+
+    if ([bool]$result.enabled -ne $targetEnabled -or [string]$result.severity -ne $targetSeverity) {
+        throw "Update of NDR intrusion detection settings on $($params.Firewall) did not take effect: the appliance reports enabled = $([bool]$result.enabled), severity = '$([string]$result.severity)' after the request."
+    }
+}
+
+#endregion
+
+#region MDR threat feed settings
+
+<#
+        .SYNOPSIS
+        Retrieves the MDR threat feed settings from the Sophos Firewall.
+
+        .DESCRIPTION
+        Reads the device-wide Managed Detection and Response (MDR) threat feed settings
+        (PROTECT > Active threat response > Xstream MDR response - how the firewall enforces
+        threat indicators that Sophos MDR pushes to it). This setting has no operation in the
+        Sophos Firewall XML API; it is read through the appliance's undocumented web admin
+        JSON REST interface, the same interface the web console itself uses for this screen. As
+        an undocumented interface it can change or break on a firmware update without notice.
+        The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+        account with administrative permission.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. The account needs administrative
+        permission. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        System.Management.Automation.PSCustomObject. One object with Enabled (whether MDR
+        threat feed enforcement is switched on), Action (what the firewall does with matching
+        traffic) and UpdatedAt (when the setting was last changed on the appliance, in UTC).
+
+        .EXAMPLE
+        Get-SfosMDRThreatFeed
+
+        Reads the current MDR threat feed configuration from the connected firewall.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Set-SfosMDRThreatFeed
+#>
+function Get-SfosMDRThreatFeed {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/active-threat-response/mdr-threat-feed/settings' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read MDR threat feed settings from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('enabled').Count -eq 0) {
+        throw "Failed to read MDR threat feed settings from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    # ConvertFrom-Json on PowerShell 7 parses an ISO-8601 string straight into [datetime]
+    # (Kind Utc), while PowerShell 5.1 leaves it as [string] - handle both shapes.
+    $updatedAt = $null
+    if ($response.PSObject.Properties.Match('updatedAt').Count -gt 0 -and $response.updatedAt) {
+        $updatedAt = if ($response.updatedAt -is [datetime]) {
+            [datetime]$response.updatedAt
+        }
+        else {
+            [datetime]::Parse(
+                [string]$response.updatedAt,
+                [Globalization.CultureInfo]::InvariantCulture,
+                ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+        }
+    }
+
+    [PSCustomObject]@{
+        Enabled   = [bool]$response.enabled
+        Action    = [string]$response.action
+        UpdatedAt = $updatedAt
+    }
+}
+
+<#
+        .SYNOPSIS
+        Updates the MDR threat feed settings on the Sophos Firewall.
+
+        .DESCRIPTION
+        Updates the device-wide MDR threat feed settings (PROTECT > Active threat response >
+        Xstream MDR response) through the appliance's undocumented web admin JSON REST
+        interface, the same interface the web console itself uses for this screen. Reads the
+        current setting first and resends both fields, overriding only what the caller
+        explicitly passed. This is a read-modify-write against a settings singleton, not a
+        partial update. As an undocumented interface it can change or break on a firmware
+        update without notice. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly, and an account with administrative permission.
+
+        The MDR threat feed is a protective function of the firewall: while it is on, traffic
+        that matches an indicator Sophos MDR has pushed is acted on according to -Action.
+        Setting -Enabled $false switches this enforcement off entirely, and matching traffic is
+        no longer acted on while it stays off.
+
+        .PARAMETER Enabled
+        Optional. $true switches MDR threat feed enforcement on, $false switches it off. If
+        omitted, the existing value is kept.
+
+        .PARAMETER Action
+        Optional. What the firewall does with traffic that matches an MDR threat indicator.
+        'logAndDrop' is the only value observed on this appliance; the full set of values the
+        appliance accepts here is not documented by the vendor and could not be established
+        from the web console's own client-side code, so this parameter does not restrict the
+        value. If omitted, the existing value is kept.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the web admin login. The account needs administrative
+        permission. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the web admin login, as a SecureString. If omitted, the value
+        from the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .PARAMETER AcceptLoginDisclaimer
+        Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+        account logging in. Without this switch, this cmdlet fails on an appliance that shows
+        a login disclaimer, with an error describing the disclaimer.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the update fails or the
+        appliance reports a result that does not match what was requested.
+
+        .EXAMPLE
+        Set-SfosMDRThreatFeed -Action logAndDrop -WhatIf
+
+        Shows what the call would change without sending it to the firewall.
+
+        .EXAMPLE
+        Set-SfosMDRThreatFeed -Action logAndDrop
+
+        Sets the MDR threat feed action, leaving the enabled state unchanged.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosMDRThreatFeed
+#>
+function Set-SfosMDRThreatFeed {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [bool]$Enabled,
+
+        [string]$Action,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $bp = $PSBoundParameters
+    if (-not $bp.ContainsKey('Enabled') -and -not $bp.ContainsKey('Action')) {
+        throw 'Set-SfosMDRThreatFeed: nothing to change was specified. Pass -Enabled and/or -Action.'
+    }
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $current = Get-SfosMDRThreatFeed -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer
+
+    $targetEnabled = if ($bp.ContainsKey('Enabled')) { $Enabled } else { $current.Enabled }
+    $targetAction = if ($bp.ContainsKey('Action')) { $Action } else { $current.Action }
+
+    if (-not $PSCmdlet.ShouldProcess("MDR threat feed settings on $($params.Firewall)", 'Update')) {
+        return
+    }
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $body = [ordered]@{
+        enabled = $targetEnabled
+        action  = $targetAction
+    }
+
+    try {
+        $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/active-threat-response/mdr-threat-feed/settings' -Method Patch -Body $body -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to update MDR threat feed settings on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $result -or $result.PSObject.Properties.Match('enabled').Count -eq 0) {
+        throw "Update of MDR threat feed settings on $($params.Firewall) did not report the expected result: the web admin interface answered without the expected data."
+    }
+
+    if ([bool]$result.enabled -ne $targetEnabled -or [string]$result.action -ne $targetAction) {
+        throw "Update of MDR threat feed settings on $($params.Firewall) did not take effect: the appliance reports enabled = $([bool]$result.enabled), action = '$([string]$result.action)' after the request."
     }
 }
 

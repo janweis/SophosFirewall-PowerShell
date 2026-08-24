@@ -1,5 +1,5 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 <#
         .SYNOPSIS
         Manages authentication servers, users, groups, one-time passwords, captive portal and SSO on Sophos Firewall.
@@ -15,9 +15,9 @@
         - One-time password settings and tokens
         - Firewall, admin, VPN, SSL VPN and web authentication
         - Captive portal appearance and the default captive portal
-        - Azure AD SSO, STAS and live user sessions
+        - Azure AD SSO, Chromebook SSO, STAS and live user sessions
 
-        Total Functions: 98 (97 exported, 1 internal helper) - see README.md for the full
+        Total Functions: 100 (99 exported, 1 internal helper) - see README.md for the full
         cmdlet table.
 
         All functions support pipeline input, filtering, and connection context management.
@@ -16609,6 +16609,355 @@ function Remove-SfosAzureADSSO {
 }
 
 #endregion AzureADSSO
+
+#region ChromebookSSO
+
+<#
+.SYNOPSIS
+    Retrieves the Chromebook single sign-on (SSO) settings of a Sophos Firewall.
+
+.DESCRIPTION
+    Returns the Chromebook SSO settings used to authenticate Chrome OS devices managed
+    through Google Workspace against this firewall: whether the service is on, the Google
+    Workspace domain it serves, the TCP port it listens on, the certificate it presents to
+    those devices, and its log level.
+
+    This setting is not part of the documented XML management API. It is read through the
+    web admin interface's own JSON REST endpoint (/authentication/services/chromebook-sso),
+    the same call the web admin console itself makes. This interface is undocumented by the
+    vendor and can change or break on a firmware update without notice. The cmdlet needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with administrative permission. It only reads; nothing on the
+    firewall is changed.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object with the properties Enabled
+    (bool), Domain (string), Port (int - also available under the property name ServerPort,
+    matching the parameter name on Set-SfosChromebookSSO), ServerCertificateName (string -
+    the name of the certificate object presented to Chromebook devices) and LogLevel (string
+    - warn, info or debug), plus UpdatedAt (datetime, UTC).
+
+.EXAMPLE
+    Get-SfosChromebookSSO
+
+    Returns the current Chromebook SSO settings of the firewall of the current connection.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosChromebookSSO
+#>
+function Get-SfosChromebookSSO {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/authentication/services/chromebook-sso' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read Chromebook SSO settings from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('enabled').Count -eq 0) {
+        throw "Failed to read Chromebook SSO settings from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $certificateName = ''
+    if ($response.PSObject.Properties.Match('serverCertificate').Count -gt 0 -and $response.serverCertificate) {
+        $certificateName = [string]$response.serverCertificate.name
+    }
+
+    # updatedAt arrives as ISO-8601 with a trailing Z (UTC). ConvertFrom-Json behaves
+    # differently between PowerShell versions here [measured]: PowerShell 7 parses it into a
+    # [datetime] (Kind=Utc) automatically, PowerShell 5.1 leaves it as a [string]. Casting an
+    # already-parsed [datetime] to [string] and re-parsing it is culture-dependent and unsafe -
+    # observed to render as "02/07/2026" under one culture and "07.02.2026" under another for
+    # the same value - so the type is checked first instead of assuming either shape.
+    $updatedAt = $null
+    if ($response.PSObject.Properties.Match('updatedAt').Count -gt 0 -and $response.updatedAt) {
+        if ($response.updatedAt -is [datetime]) {
+            $updatedAt = [datetime]::SpecifyKind($response.updatedAt, [DateTimeKind]::Utc)
+        }
+        else {
+            $updatedAt = [datetime]::Parse(
+                [string]$response.updatedAt,
+                [Globalization.CultureInfo]::InvariantCulture,
+                ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+        }
+    }
+
+    $obj = [PSCustomObject]@{
+        Enabled                = [bool]$response.enabled
+        Domain                 = [string]$response.domain
+        Port                   = [int]$response.port
+        ServerCertificateName  = $certificateName
+        LogLevel               = [string]$response.logLevel
+        UpdatedAt              = $updatedAt
+    }
+    # ServerPort is an AliasProperty on Port, not a second copy of the value: Set-SfosChromebookSSO's
+    # port parameter had to be renamed to -ServerPort to avoid colliding with the fixed connection -Port
+    # parameter - see the ActiveDirectory server functions in this module for the same pattern. The
+    # property name stays Port, per section 7.
+    $obj | Add-Member -MemberType AliasProperty -Name ServerPort -Value Port
+    return $obj
+}
+
+<#
+.SYNOPSIS
+    Updates the Chromebook single sign-on (SSO) settings of a Sophos Firewall.
+
+.DESCRIPTION
+    Changes the Chromebook SSO settings used to authenticate Chrome OS devices managed
+    through Google Workspace against this firewall. The cmdlet reads the current settings
+    first, to report an accurate result afterward, then sends only the field(s) you
+    explicitly pass - a field you do not pass keeps its current value and is not resent. At
+    least one functional parameter is required; the cmdlet throws without contacting the
+    firewall if none is supplied.
+
+    Unlike most settings updated through this module suite, this one does not tolerate a
+    full resend of every field: the firewall's own current Domain value is rejected by its
+    write-side validation when sent back unchanged on a firewall where Chromebook SSO has
+    never been configured. Sending only what changed avoids that.
+
+    Switching -Enabled to $true starts the service on the configured port and domain;
+    devices then authenticate against this firewall using the certificate named by
+    -ServerCertificateName. Switching it to $false stops the service; Chromebook devices
+    relying on it fall back to whatever other authentication the firewall offers them.
+
+    This setting is not part of the documented XML management API. It is written through the
+    web admin interface's own JSON REST endpoint (/authentication/services/chromebook-sso),
+    the same call the web admin console itself makes. This interface is undocumented by the
+    vendor and can change or break on a firmware update without notice. The cmdlet needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with administrative permission. After the write, the cmdlet
+    reads the settings back and throws if a requested value did not take effect.
+
+.PARAMETER Enabled
+    Optional. Whether the Chromebook SSO service is on. If omitted, the current value is
+    kept.
+
+.PARAMETER Domain
+    Optional. The Google Workspace domain the service authenticates users for. The web admin
+    console requires a non-empty value while the service is on. If omitted, the current
+    value is kept.
+
+.PARAMETER ServerPort
+    Optional. TCP port the Chromebook SSO service listens on. Named ServerPort, not Port, to
+    avoid colliding with the fixed connection parameter -Port. If omitted, the current value
+    is kept.
+
+.PARAMETER ServerCertificateName
+    Optional. Name of the certificate object the firewall presents to Chromebook devices. If
+    omitted, the current value is kept.
+
+.PARAMETER LogLevel
+    Optional. Logging verbosity for the service: warn, info or debug - the three values
+    offered by the web admin console. If omitted, the current value is kept.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output. It throws if the firewall rejects the update, and
+    also if the firewall reports success but a requested value was not applied.
+
+.EXAMPLE
+    Set-SfosChromebookSSO -Enabled $true -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Set-SfosChromebookSSO -LogLevel debug -Confirm:$false
+
+    Raises the log level to debug, leaving whether the service is on, the domain, the port
+    and the certificate untouched.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosChromebookSSO
+#>
+function Set-SfosChromebookSSO {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [bool]$Enabled,
+        [string]$Domain,
+
+        [ValidateRange(1, 65535)]
+        [int]$ServerPort,
+
+        [string]$ServerCertificateName,
+
+        [ValidateSet('warn', 'info', 'debug')]
+        [string]$LogLevel,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $bp = $PSBoundParameters
+    $functionalParams = @('Enabled', 'Domain', 'ServerPort', 'ServerCertificateName', 'LogLevel')
+    if (-not @($functionalParams | Where-Object { $bp.ContainsKey($_) })) {
+        throw 'Nothing to change was specified. Provide at least one of -Enabled, -Domain, -ServerPort, -ServerCertificateName or -LogLevel.'
+    }
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $existing = Get-SfosChromebookSSO -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer
+
+    $targetEnabled = if ($bp.ContainsKey('Enabled')) { $Enabled } else { $existing.Enabled }
+    $targetDomain = if ($bp.ContainsKey('Domain')) { $Domain } else { $existing.Domain }
+    $targetPort = if ($bp.ContainsKey('ServerPort')) { $ServerPort } else { [int]$existing.Port }
+    $targetCertificateName = if ($bp.ContainsKey('ServerCertificateName')) { $ServerCertificateName } else { $existing.ServerCertificateName }
+    $targetLogLevel = if ($bp.ContainsKey('LogLevel')) { $LogLevel } else { $existing.LogLevel }
+
+    if (-not $PSCmdlet.ShouldProcess("Chromebook SSO settings on $($params.Firewall)", 'Update')) {
+        return
+    }
+
+    # This entity does not tolerate a full-object resend the way Synchronized Security does:
+    # the firewall's own current Domain value ("" while the service has never been configured)
+    # is rejected by its own write-side validation (400 CHRMBKSSO:04:InvalidDomain) even when
+    # it is sent back unchanged - measured directly against the lab appliance. So only the
+    # fields the caller actually bound are sent; a field left unset is not resent at all rather
+    # than resending the value just read back, and stays whatever it currently is.
+    $body = [ordered]@{}
+    if ($bp.ContainsKey('Enabled')) { $body['enabled'] = $Enabled }
+    if ($bp.ContainsKey('Domain')) { $body['domain'] = $Domain }
+    if ($bp.ContainsKey('ServerPort')) { $body['port'] = $ServerPort }
+    if ($bp.ContainsKey('ServerCertificateName')) { $body['serverCertificate'] = @{ name = $ServerCertificateName } }
+    if ($bp.ContainsKey('LogLevel')) { $body['logLevel'] = $LogLevel }
+
+    try {
+        $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/authentication/services/chromebook-sso' -Method Patch -Body $body -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to update Chromebook SSO settings on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $result -or $result.PSObject.Properties.Match('enabled').Count -eq 0) {
+        throw "Update of Chromebook SSO settings on $($params.Firewall) did not report the expected result: the web admin interface answered without the expected data."
+    }
+
+    $resultCertificateName = ''
+    if ($result.PSObject.Properties.Match('serverCertificate').Count -gt 0 -and $result.serverCertificate) {
+        $resultCertificateName = [string]$result.serverCertificate.name
+    }
+
+    $mismatch = @()
+    if ([bool]$result.enabled -ne $targetEnabled) { $mismatch += 'Enabled' }
+    if ([string]$result.domain -ne $targetDomain) { $mismatch += 'Domain' }
+    if ([int]$result.port -ne $targetPort) { $mismatch += 'ServerPort' }
+    if ($resultCertificateName -ne $targetCertificateName) { $mismatch += 'ServerCertificateName' }
+    if ([string]$result.logLevel -ne $targetLogLevel) { $mismatch += 'LogLevel' }
+
+    if ($mismatch.Count -gt 0) {
+        throw "Chromebook SSO settings on $($params.Firewall) did not take effect for: $($mismatch -join ', ')."
+    }
+}
+
+#endregion ChromebookSSO
 
 #region STAS
 #

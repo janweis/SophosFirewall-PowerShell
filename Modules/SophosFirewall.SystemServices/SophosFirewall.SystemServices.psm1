@@ -1,6 +1,5 @@
 ﻿#requires -Version 5.1
-#requires -Modules SophosFirewall.Core
-
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
 <#
     SophosFirewall.SystemServices
 

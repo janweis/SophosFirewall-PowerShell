@@ -1,14 +1,16 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 
 <#
 .SYNOPSIS
     Manages Sophos Central cloud management and registration on a Sophos Firewall.
 
 .DESCRIPTION
-    Functions for the SYSTEM > Sophos Central area of the Sophos Firewall XML API (SFOS
-    22.0): the cloud central management switches - centralized reporting, management from
-    Sophos Central, and configuration backup - that sit under EnableCloudCentralManagement.
+    Functions for the SYSTEM > Sophos Central area of the Sophos Firewall: the cloud central
+    management switches - centralized reporting, management from Sophos Central, and
+    configuration backup - that sit under EnableCloudCentralManagement in the XML API, and the
+    Synchronized Security settings - Security Heartbeat and Synchronized Application Control -
+    read and written through the web admin interface's own JSON REST endpoint.
 
     Registering a firewall with a Sophos Central tenant is deliberately not part of this
     module. The API offers exactly one way to do it, and that way sends the account name and
@@ -17,7 +19,7 @@
     password the web admin console accepts instead has no API equivalent. Register the
     firewall through the web admin console, then use this module for the switches.
 
-    Total Functions: 2 - see README.md for the full cmdlet table.
+    Total Functions: 4 - see README.md for the full cmdlet table.
 
     Connect once with Connect-SfosFirewall, then call the cmdlets in this module without
     repeating the connection parameters.
@@ -395,6 +397,336 @@ function Set-SfosCentralManagement {
     if ($failed) {
         $detail = ($failed | ForEach-Object { "$($_.Field): requested '$($_.Wanted)', firewall reports '$($_.Actual)'" }) -join '; '
         throw "The firewall reported success for the CentralManagement update but did not apply it - $detail. Switching a Sophos Central service on cannot be completed through the API alone; confirm it in the Sophos Central console instead."
+    }
+}
+
+#endregion
+
+#region SynchronizedSecurity
+
+<#
+.SYNOPSIS
+    Retrieves the Synchronized Security settings of a Sophos Firewall.
+
+.DESCRIPTION
+    Returns the Security Heartbeat and Synchronized Application Control settings configured
+    under SYSTEM > Sophos Central > Synchronized Security: whether Security Heartbeat is on,
+    the zones excluded from the heartbeat check, whether Synchronized Application Control is
+    on, and how many months of application usage data the firewall keeps before purging it.
+
+    These settings are not part of the documented XML management API. They are read through
+    the web admin interface's own JSON REST endpoint (/synchronized-security/settings), the
+    same call the web admin console itself makes. This interface is undocumented by the
+    vendor and can change or break on a firmware update without notice. The cmdlet needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with administrative permission. It only reads; nothing on the
+    firewall is changed.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object with the properties
+    HeartbeatEnabled (bool), RestrictedZone (string array - the zones excluded from the
+    heartbeat check, empty when none are configured), SyncAppControlEnabled (bool),
+    AppsCleanupTimeframe (int - months of application usage data retained; 0 means the
+    automatic cleanup is off) and UpdatedAt (datetime, UTC).
+
+.EXAMPLE
+    Get-SfosSynchronizedSecurity
+
+    Returns the current Synchronized Security settings of the firewall of the current
+    connection.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosSynchronizedSecurity
+#>
+function Get-SfosSynchronizedSecurity {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/synchronized-security/settings' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read Synchronized Security settings from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('heartbeatEnabled').Count -eq 0) {
+        throw "Failed to read Synchronized Security settings from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $zoneNames = @()
+    if ($response.PSObject.Properties.Match('restrictedZones').Count -gt 0 -and $response.restrictedZones) {
+        $zoneNames = @($response.restrictedZones | ForEach-Object { [string]$_.name })
+    }
+
+    # updatedAt arrives as ISO-8601 with a trailing Z (UTC). ConvertFrom-Json behaves
+    # differently between PowerShell versions here [measured]: PowerShell 7 parses it into a
+    # [datetime] (Kind=Utc) automatically, PowerShell 5.1 leaves it as a [string]. Casting an
+    # already-parsed [datetime] to [string] and re-parsing it is culture-dependent and unsafe -
+    # observed to render as "02/07/2026" under one culture and "07.02.2026" under another for
+    # the same value - so the type is checked first instead of assuming either shape.
+    $updatedAt = $null
+    if ($response.PSObject.Properties.Match('updatedAt').Count -gt 0 -and $response.updatedAt) {
+        if ($response.updatedAt -is [datetime]) {
+            $updatedAt = [datetime]::SpecifyKind($response.updatedAt, [DateTimeKind]::Utc)
+        }
+        else {
+            $updatedAt = [datetime]::Parse(
+                [string]$response.updatedAt,
+                [Globalization.CultureInfo]::InvariantCulture,
+                ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+        }
+    }
+
+    [PSCustomObject]@{
+        HeartbeatEnabled      = [bool]$response.heartbeatEnabled
+        RestrictedZone        = $zoneNames
+        SyncAppControlEnabled = [bool]$response.syncAppControlEnabled
+        AppsCleanupTimeframe  = [int]$response.appsCleanupTimeframe
+        UpdatedAt             = $updatedAt
+    }
+}
+
+<#
+.SYNOPSIS
+    Updates the Synchronized Security settings of a Sophos Firewall.
+
+.DESCRIPTION
+    Changes the Security Heartbeat and Synchronized Application Control settings under
+    SYSTEM > Sophos Central > Synchronized Security. The cmdlet reads the current settings
+    first and resends the complete object, overriding only what you explicitly pass - a
+    field you do not pass keeps its current value. At least one functional parameter is
+    required; the cmdlet throws without contacting the firewall if none is supplied.
+
+    HeartbeatEnabled switches Security Heartbeat: while on, the firewall exchanges health
+    status with Sophos Central-managed endpoints and can use that status in firewall rules.
+    Switching it off removes that signal from every rule that depends on it.
+    RestrictedZone lists the zones excluded from the heartbeat requirement (for example a
+    zone with no managed endpoints). SyncAppControlEnabled switches Synchronized (Enhanced)
+    Application Control, which classifies traffic using application data reported by
+    managed endpoints; switching it off reverts affected traffic to standard application
+    detection. AppsCleanupTimeframe is the number of months of that application usage data
+    the firewall keeps before deleting it; 0 turns the automatic cleanup off.
+
+    This setting is not part of the documented XML management API. It is written through the
+    web admin interface's own JSON REST endpoint (/synchronized-security/settings), the same
+    call the web admin console itself makes. This interface is undocumented by the vendor and
+    can change or break on a firmware update without notice. The cmdlet needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with administrative permission. After the write, the cmdlet reads the settings
+    back and throws if a requested value did not take effect.
+
+.PARAMETER HeartbeatEnabled
+    Optional. Whether Security Heartbeat is on. If omitted, the current value is kept.
+
+.PARAMETER RestrictedZone
+    Optional. The zones excluded from the heartbeat check, replacing the whole list. Pass an
+    empty array to clear it. If omitted, the current list is kept.
+
+.PARAMETER SyncAppControlEnabled
+    Optional. Whether Synchronized Application Control is on. If omitted, the current value
+    is kept.
+
+.PARAMETER AppsCleanupTimeframe
+    Optional. Months of application usage data to retain before it is purged. The web admin
+    console offers 1, 3, 6, 9 or 12 months, and uses 0 to mean the cleanup is off; other
+    values were not observed and are refused. If omitted, the current value is kept.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output. It throws if the firewall rejects the update, and
+    also if the firewall reports success but a requested value was not applied.
+
+.EXAMPLE
+    Set-SfosSynchronizedSecurity -SyncAppControlEnabled $true -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Set-SfosSynchronizedSecurity -AppsCleanupTimeframe 6 -Confirm:$false
+
+    Sets the application data retention period to 6 months, leaving Security Heartbeat,
+    the restricted zone list and Synchronized Application Control untouched.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosSynchronizedSecurity
+#>
+function Set-SfosSynchronizedSecurity {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [bool]$HeartbeatEnabled,
+        [string[]]$RestrictedZone,
+        [bool]$SyncAppControlEnabled,
+
+        [ValidateSet(0, 1, 3, 6, 9, 12)]
+        [int]$AppsCleanupTimeframe,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $bp = $PSBoundParameters
+    $functionalParams = @('HeartbeatEnabled', 'RestrictedZone', 'SyncAppControlEnabled', 'AppsCleanupTimeframe')
+    if (-not @($functionalParams | Where-Object { $bp.ContainsKey($_) })) {
+        throw 'Nothing to change was specified. Provide at least one of -HeartbeatEnabled, -RestrictedZone, -SyncAppControlEnabled or -AppsCleanupTimeframe.'
+    }
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $existing = Get-SfosSynchronizedSecurity -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer
+
+    $targetHeartbeat = if ($bp.ContainsKey('HeartbeatEnabled')) { $HeartbeatEnabled } else { $existing.HeartbeatEnabled }
+    # Wrap the whole if/else, not just each branch: an if/else result with zero or one
+    # elements unwraps from an array to a scalar (or $null) on assignment - the same trap
+    # documented for other modules in the project rules.
+    $targetZones = @(if ($bp.ContainsKey('RestrictedZone')) { @($RestrictedZone) } else { @($existing.RestrictedZone) })
+    $targetSyncAppControl = if ($bp.ContainsKey('SyncAppControlEnabled')) { $SyncAppControlEnabled } else { $existing.SyncAppControlEnabled }
+    $targetCleanup = if ($bp.ContainsKey('AppsCleanupTimeframe')) { $AppsCleanupTimeframe } else { $existing.AppsCleanupTimeframe }
+
+    if (-not $PSCmdlet.ShouldProcess("Synchronized Security settings on $($params.Firewall)", 'Update')) {
+        return
+    }
+
+    $body = [ordered]@{
+        heartbeatEnabled      = $targetHeartbeat
+        restrictedZones       = @($targetZones | ForEach-Object { @{ name = $_ } })
+        syncAppControlEnabled = $targetSyncAppControl
+        appsCleanupTimeframe  = $targetCleanup
+    }
+
+    try {
+        $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/synchronized-security/settings' -Method Patch -Body $body -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to update Synchronized Security settings on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $result -or $result.PSObject.Properties.Match('heartbeatEnabled').Count -eq 0) {
+        throw "Update of Synchronized Security settings on $($params.Firewall) did not report the expected result: the web admin interface answered without the expected data."
+    }
+
+    $resultZones = @()
+    if ($result.PSObject.Properties.Match('restrictedZones').Count -gt 0 -and $result.restrictedZones) {
+        $resultZones = @($result.restrictedZones | ForEach-Object { [string]$_.name })
+    }
+
+    $mismatch = @()
+    if ([bool]$result.heartbeatEnabled -ne $targetHeartbeat) { $mismatch += 'HeartbeatEnabled' }
+    if ([bool]$result.syncAppControlEnabled -ne $targetSyncAppControl) { $mismatch += 'SyncAppControlEnabled' }
+    if ([int]$result.appsCleanupTimeframe -ne $targetCleanup) { $mismatch += 'AppsCleanupTimeframe' }
+
+    $expectedZoneSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$targetZones, [StringComparer]::OrdinalIgnoreCase)
+    $resultZoneSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$resultZones, [StringComparer]::OrdinalIgnoreCase)
+    if (-not $expectedZoneSet.SetEquals($resultZoneSet)) { $mismatch += 'RestrictedZone' }
+
+    if ($mismatch.Count -gt 0) {
+        throw "Synchronized Security settings on $($params.Firewall) did not take effect for: $($mismatch -join ', ')."
     }
 }
 

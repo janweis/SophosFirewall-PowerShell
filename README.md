@@ -48,7 +48,7 @@ Cmdlets called without `-Session` use the ambient default session set by
 | [SophosFirewall.Web](Modules/SophosFirewall.Web/README.md) | 54 | URL groups, web categories, file types, filter policies and exceptions, surfing quotas |
 | [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 21 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
 | [SophosFirewall.Network](Modules/SophosFirewall.Network/README.md) | 100 | Interfaces, VLANs, zones, gateways, DNS, DHCP, ARP, tunnels |
-| [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 97 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, Azure AD SSO, STAS, live users |
+| [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 99 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, Azure AD SSO, Chromebook SSO, STAS, live users |
 | [SophosFirewall.Routing](Modules/SophosFirewall.Routing/README.md) | 31 | Gateways and health checks, SD-WAN, static and multicast routes, PIM |
 | [SophosFirewall.VPN](Modules/SophosFirewall.VPN/README.md) | 51 | IPsec connections and profiles, SSL VPN, L2TP, PPTP, failover groups |
 | [SophosFirewall.IntrusionPrevention](Modules/SophosFirewall.IntrusionPrevention/README.md) | 30 | IPS policies and rules, custom signatures, DoS settings, spoof prevention, trusted MACs |
@@ -62,9 +62,9 @@ Cmdlets called without `-Session` use the ambient default session set by
 | [SophosFirewall.Email](Modules/SophosFirewall.Email/README.md) | 70 | SMTP and POP/IMAP scanning policies, MTA address groups and exceptions, data control, SPX, anti-spam, mail configuration |
 | [SophosFirewall.Diagnostics](Modules/SophosFirewall.Diagnostics/README.md) | 8 | Remote support access, web console log viewer access, log capture to file |
 | [SophosFirewall.ZeroDayProtection](Modules/SophosFirewall.ZeroDayProtection/README.md) | 2 | Sandbox analysis datacenter and excluded file types |
-| [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 2 | Sophos Central cloud management switches (reporting, management, configuration backup) |
+| [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 4 | Sophos Central cloud management switches (reporting, management, configuration backup), Synchronized Security (Security Heartbeat, Synchronized Application Control) |
 
-668 cmdlets in total. Every module follows the same connection model and shares the
+672 cmdlets in total. Every module follows the same connection model and shares the
 `SophosFirewall.Core` transport layer.
 
 Several cmdlets change settings that the current management session itself depends on -

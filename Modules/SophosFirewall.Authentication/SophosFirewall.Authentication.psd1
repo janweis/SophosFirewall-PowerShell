@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Authentication.psm1'
-    ModuleVersion        = '1.4.0'
+    ModuleVersion        = '1.4.1'
     GUID                 = '3c25abfe-0eba-4bc1-831a-d35445a2fd9f'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing authentication servers, users, groups, guest users, one-time passwords, captive portal and SSO on Sophos XGS / SFOS 22.0 firewalls via API.'
@@ -10,7 +10,7 @@
     RequiredModules      = @(
         @{
             ModuleName    = 'SophosFirewall.Core'
-            ModuleVersion = '1.4.0'
+            ModuleVersion = '1.4.1'
         }
     )
 
@@ -28,6 +28,7 @@
         'Get-SfosAdminAuthentication',
         'Get-SfosAzureADSSO',
         'Get-SfosCaptivePortalAppearance',
+        'Get-SfosChromebookSSO',
         'Get-SfosClientlessUser',
         'Get-SfosDefaultCaptivePortal',
         'Get-SfosDirectWebProxyAuthentication',
@@ -89,6 +90,7 @@
         'Set-SfosAdminAuthentication',
         'Set-SfosAzureADSSO',
         'Set-SfosCaptivePortalAppearance',
+        'Set-SfosChromebookSSO',
         'Set-SfosClientlessUser',
         'Set-SfosDefaultCaptivePortal',
         'Set-SfosDirectWebProxyAuthentication',

@@ -1,10 +1,11 @@
 # SophosFirewall.Diagnostics
 
 `SophosFirewall.Diagnostics` manages the MONITOR & ANALYZE > Diagnostics area of a Sophos
-Firewall: remote support access, and read-only access to the log records shown by the web
-admin console's log viewer. It is for administrators who need to open a temporary channel for
-Sophos support to reach the appliance, or who need to read log records without a syslog
-receiver in place.
+Firewall: remote support access, and read-only access to the log records and dashboard data
+shown by the web admin console. It is for administrators who need to open a temporary channel
+for Sophos support to reach the appliance, who need to read log records without a syslog
+receiver in place, or who want service status and system usage figures without opening the
+web admin console itself.
 
 ## Log viewer access is not the XML API
 
@@ -25,6 +26,27 @@ again as a separate step, even though the caller already authenticated to reach 
 console runs every command immediately, without a confirmation prompt of its own, and its main
 menu carries an entry that shuts down or restarts the appliance - review a command before
 sending it.
+
+## Firewall health check access is not the XML API either
+
+`Get-SfosHealthCheck`, `Get-SfosHealthCheckSummary` and `Set-SfosHealthCheckOverride` reach a
+fourth access path, alongside the XML API, the web admin console and the device console: an
+undocumented JSON REST interface the web admin console itself uses to build its own firewall
+health check screen (`SophosFirewall.Core`'s `Connect-SfosWebAdmin`/
+`Invoke-SfosWebAdminRestRequest`). Because the vendor does not document this interface, it can
+change or break with a firmware update without notice. Overriding a check marks it as compliant
+regardless of its real evaluated status, which hides a genuine deficiency from
+`Get-SfosHealthCheck` and `Get-SfosHealthCheckSummary` until the override is cleared again -
+review what is being overridden and why before setting one.
+
+## Dashboard access is not the XML API either
+
+`Get-SfosServiceStatus` and `Get-SfosSystemGraph` read the same two widgets the web admin
+console shows on its own dashboard - the running state of the appliance's internal services,
+and the CPU, memory, load average, policy connection, policy data transfer and zone data
+transfer graphs - through the same undocumented web admin console interface the log viewer
+above uses. There is no XML API equivalent for either. Both are read-only and can change or
+break with a firmware update without notice.
 
 ## Security note
 
@@ -70,6 +92,13 @@ Get-SfosLog -AnyIP '192.0.2.10' -DestinationPort '443' -MaxRecords 50
 
 Get-SfosLog -Category firewall -MaxRecords 10          # default table, this module's own column set
 Get-SfosLog -Category firewall -MaxRecords 10 -List    # same columns, one field per line
+
+Get-SfosHealthCheckSummary
+Get-SfosHealthCheck -Severity high -Status nonCompliant
+
+Get-SfosServiceStatus -Overall
+Get-SfosServiceStatus | Where-Object Status -ne 'RUNNING'
+Get-SfosSystemGraph -Type cpu -Period hourly
 ```
 
 ## Cmdlets
@@ -84,6 +113,11 @@ Get-SfosLog -Category firewall -MaxRecords 10 -List    # same columns, one field
 | `Import-SfosLog` | Reads a file written by `Export-SfosLog` back out, applying the same field filters `Get-SfosLog` offers, with no connection to any firewall. |
 | `Invoke-SfosCliCommand` | Runs one or more commands on the appliance's device console and returns the output of each. |
 | `Enter-SfosCliConsole` | Opens an interactive keyboard session on the appliance's device console. |
+| `Get-SfosHealthCheck` | Reads the results of the firewall health check, with client-side filters on policy key, module, severity, status, standard and override state. |
+| `Get-SfosHealthCheckSummary` | Reads the firewall health check's own compliance counts, in total and broken down by severity. |
+| `Set-SfosHealthCheckOverride` | Sets or clears the administrator override on one or more firewall health checks. |
+| `Get-SfosServiceStatus` | Reads the running state of the appliance's internal services, or, with `-Overall`, a single summarised health value for the whole appliance. |
+| `Get-SfosSystemGraph` | Reads one of the dashboard's system usage graphs (CPU, memory, load average, policy connections, policy data transfer, zone data transfer) for a chosen time range. |
 
 ## Log type or category - they are not the same thing
 

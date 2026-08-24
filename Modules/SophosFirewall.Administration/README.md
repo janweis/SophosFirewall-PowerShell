@@ -4,15 +4,17 @@
 Firewall: mail server notification, SNMP agent and communities, SNMPv3 users, system time,
 end-user messages, the appliance access matrix, the admin settings singleton (hostname, web
 admin ports, login security, password complexity, login disclaimer), the Local Service ACL,
-a factory reset, and restart/shutdown of the appliance. It is for administrators who script
-the device-level configuration that sits outside network, routing and policy objects.
+the XML API access allow list, a factory reset, and restart/shutdown of the appliance. It is
+for administrators who script the device-level configuration that sits outside network,
+routing and policy objects.
 
 Several cmdlets in this module change the settings that the current management session
 itself depends on. A wrong value on `Set-SfosApplianceAccess`, `Set-SfosWebAdminSettings`,
-`Set-SfosLoginSecurity` or `New-`/`Set-`/`Remove-SfosLocalServiceACL` can make the appliance
-unreachable over the network, with no way to undo the change through the same API session.
-Read the Limitations section before using them, and check the current configuration with
-the matching `Get-*` cmdlet first.
+`Set-SfosLoginSecurity`, `New-`/`Set-`/`Remove-SfosLocalServiceACL`, `Disable-SfosAPIAccess`
+or `Remove-SfosAPIAccessAllowedHost` can make the appliance unreachable over the network,
+with no way to undo the change through the same API session. Read the Limitations section
+before using them, and check the current configuration with the matching `Get-*` cmdlet
+first.
 
 ## Requirements
 
@@ -91,6 +93,11 @@ Set-SfosApplianceAccess -Ping 'LAN', 'WiFi', 'DMZ' -WhatIf
 | `Remove-SfosLocalServiceACL` | Removes a Local Service ACL rule. |
 | `Restart-SfosFirewall` | Restarts the appliance (web admin console, not the XML API). |
 | `Stop-SfosFirewall` | Shuts the appliance down (web admin console, not the XML API). |
+| `Get-SfosAPIAccess` | Reads whether the XML API is enabled and which IP host objects may reach it (web admin interface, not the XML API). |
+| `Enable-SfosAPIAccess` | Switches the XML API on, keeping the current allowed host list. |
+| `Disable-SfosAPIAccess` | Switches the XML API off. Ends this module suite's own access to the appliance. |
+| `Add-SfosAPIAccessAllowedHost` | Adds an existing IP host object to the API access allowed host list. |
+| `Remove-SfosAPIAccessAllowedHost` | Removes an IP host object from the API access allowed host list. |
 
 ## Limitations
 
@@ -143,6 +150,25 @@ same undocumented web admin console access used by the log viewer in
 notice. `Stop-SfosFirewall` has no counterpart to switch the appliance back on; that has to
 happen physically or through the hypervisor/virtualization console. How long a restart takes
 depends on the appliance's hardware and configuration; there is no fixed duration to rely on.
+
+`Get-SfosAPIAccess`, `Enable-SfosAPIAccess`, `Disable-SfosAPIAccess`,
+`Add-SfosAPIAccessAllowedHost` and `Remove-SfosAPIAccessAllowedHost` are also not part of the
+documented XML API - the SYSTEM > Administration > API access screen has no XML operation at
+all. They reach it through the web admin interface's own undocumented REST API instead, so
+they can change or break on a firmware update without notice. There is no `Set-` cmdlet: the
+allowed host list is maintained with `Add-`/`Remove-` instead of being replaced wholesale,
+because a `Set-` accepting the full list would make it too easy to send an empty or
+incomplete one by mistake.
+
+**Lock-out risk.** `Disable-SfosAPIAccess` switches off the XML management API for the whole
+appliance - not just for this session. The moment it succeeds, every cmdlet in this module
+suite loses access, including this module's own cmdlets, and the only ways back are the web
+admin console or the appliance's command-line console; there is no cmdlet here that can turn
+it on again once it is off. The appliance also refuses to have zero allowed hosts while API
+access is switched on, so `Remove-SfosAPIAccessAllowedHost` refuses to remove the last
+remaining host in that state rather than silently leaving the API unreachable from every
+host. Always run `Disable-SfosAPIAccess` with `-WhatIf` first, and confirm you have another
+way to reach the appliance before running it for real.
 
 ## License
 

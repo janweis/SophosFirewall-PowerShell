@@ -1,5 +1,5 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 
 <#
     SophosFirewall.Administration
@@ -9,15 +9,18 @@
     SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access
     (zones per management service), the admin settings singleton (hostname, web admin ports,
     login security, password complexity, login disclaimer, factory reset), the
-    Local Service ACL rule list (management access control by zone/source host), and
-    restart/shutdown of the appliance through the undocumented web admin console.
+    Local Service ACL rule list (management access control by zone/source host), the API
+    access allow list, and restart/shutdown of the appliance through the undocumented web
+    admin console.
 
-    Total Functions: 34 - see README.md for the full cmdlet table.
+    Total Functions: 41 (39 exported, 2 internal helpers) - see README.md for the full
+    cmdlet table.
 
     Requires SophosFirewall.Core (>= 1.4.0) for transport, session state, status
-    evaluation and the web admin console access used by Restart-SfosFirewall/
-    Stop-SfosFirewall. All XML building and entity parsing happens here; all HTTP(S)
-    happens in Core.
+    evaluation and the web admin access used by Get-SfosAPIAccess/Enable-SfosAPIAccess/
+    Disable-SfosAPIAccess/Add-SfosAPIAccessAllowedHost/Remove-SfosAPIAccessAllowedHost/
+    Restart-SfosFirewall/Stop-SfosFirewall. All XML building and entity parsing happens
+    here; all HTTP(S) happens in Core.
 
     API reference:
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -5971,6 +5974,750 @@ function Stop-SfosFirewall {
         }
         # Any other failure here is the connection dropping while the appliance shuts down -
         # the expected outcome, not an error. See the comment above this region.
+    }
+}
+
+#endregion
+
+#region APIAccess
+# API access (SYSTEM > Administration > API access) is not reachable through the documented
+# XML API - every candidate wire root answers 529, and the vendor's operation index has no
+# entry for it. It is reachable through two different undocumented web admin paths, and this
+# region uses the newer of the two:
+#
+# - The web admin controller (mode 300, operation 1659) reads the setting as host IDs, with a
+#   separate HostList catalog to translate an ID to a name.
+# - The web admin interface's own REST API, under /api/firewall-config/v1, reads and writes
+#   the same setting with one shared JSON shape and host *names* instead of IDs. This is the
+#   path used here - see this module's own findings file for the full measured contract - because
+#   it removes the ID/name translation entirely and because it is the only one of the two that
+#   documents a write.
+#
+# Every write below is a full read-modify-write: apiAccess and allowedHosts are always sent
+# together, since a PATCH replaces both fields regardless of which one changed. The console
+# itself enforces at least one allowed host while apiAccess is on, and at most 64 hosts; both
+# limits are checked here before a request is sent, because losing the caller's own address
+# from this list ends every cmdlet in this module suite's access to the appliance, and the way
+# back is the web admin console or the appliance CLI, not this module.
+
+# Internal helper, not exported. Reads the current API access state through the web admin
+# REST API and returns it normalised, so every cmdlet below builds its read-modify-write from
+# the same two values instead of re-parsing the raw response.
+function Resolve-SfosAPIAccessState {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$WebAdmin,
+
+        [Parameter(Mandatory)]
+        [string]$Firewall
+    )
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $WebAdmin -Path '/administration/xml-api/settings' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read API access settings from $Firewall : $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('apiAccess').Count -eq 0) {
+        throw "Failed to read API access settings from $Firewall : the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $names = @()
+    if ($response.PSObject.Properties.Match('allowedHosts').Count -gt 0 -and $response.allowedHosts) {
+        $names = @($response.allowedHosts | ForEach-Object { [string]$_.name })
+    }
+
+    [PSCustomObject]@{
+        ApiAccess       = [bool]$response.apiAccess
+        AllowedHostName = $names
+    }
+}
+
+# Internal helper, not exported. Sends a full apiAccess/allowedHosts replacement through the
+# web admin REST API and checks the resulting state the PATCH answers with - the API access
+# resource verifies itself this way, so no cmdlet here needs a second read to confirm a write.
+function Send-SfosAPIAccessPatch {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$WebAdmin,
+
+        [Parameter(Mandatory)]
+        [string]$Firewall,
+
+        [Parameter(Mandatory)]
+        [bool]$ApiAccess,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]]$AllowedHostName,
+
+        [Parameter(Mandatory)]
+        [string]$Action
+    )
+
+    $body = [ordered]@{
+        apiAccess    = $ApiAccess
+        allowedHosts = @($AllowedHostName | ForEach-Object { @{ name = $_ } })
+    }
+
+    try {
+        $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $WebAdmin -Path '/administration/xml-api/settings' -Method Patch -Body $body -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to $Action on ${Firewall}: $($_.Exception.Message)"
+    }
+
+    if (-not $result -or $result.PSObject.Properties.Match('apiAccess').Count -eq 0) {
+        throw "$Action on ${Firewall} did not report the expected result: the web admin interface answered without the expected data."
+    }
+
+    if ([bool]$result.apiAccess -ne $ApiAccess) {
+        throw "$Action on ${Firewall} did not take effect: the appliance reports apiAccess = $([bool]$result.apiAccess) after the request."
+    }
+
+    $resultNames = @()
+    if ($result.PSObject.Properties.Match('allowedHosts').Count -gt 0 -and $result.allowedHosts) {
+        $resultNames = @($result.allowedHosts | ForEach-Object { [string]$_.name })
+    }
+
+    $expectedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$AllowedHostName, [StringComparer]::OrdinalIgnoreCase)
+    $resultSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$resultNames, [StringComparer]::OrdinalIgnoreCase)
+    if (-not $expectedSet.SetEquals($resultSet)) {
+        throw "$Action on ${Firewall} did not take effect: the resulting allowed host list ($($resultNames -join ', ')) does not match what was requested ($($AllowedHostName -join ', '))."
+    }
+}
+
+<#
+.SYNOPSIS
+    Retrieves the API access settings from a Sophos Firewall.
+
+.DESCRIPTION
+    Returns whether the Sophos Firewall XML management API is switched on and which IP host
+    objects are allowed to reach it (SYSTEM > Administration > API access in the web admin
+    console). This setting is not part of the XML API itself - it is read through the
+    appliance's undocumented web admin REST interface, because the vendor's XML API has no
+    operation for this screen. As an undocumented interface it can change or break on a
+    firmware update without notice. The cmdlet only reads; nothing on the firewall is
+    changed. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object with Enabled (whether the XML
+    API is switched on), AllowedHost (the names of the IP host objects permitted to reach
+    it) and UpdatedAt (when the setting was last changed on the appliance, in UTC).
+
+.EXAMPLE
+    Get-SfosAPIAccess
+
+    Reads the current API access configuration from the connected firewall.
+
+.EXAMPLE
+    (Get-SfosAPIAccess).AllowedHost
+
+    Lists the names of the IP host objects allowed to reach the API. Use Get-SfosIPHost with
+    one of these names for the object's address and type.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Enable-SfosAPIAccess
+
+.LINK
+    Add-SfosAPIAccessAllowedHost
+#>
+function Get-SfosAPIAccess {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/administration/xml-api/settings' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read API access settings from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('apiAccess').Count -eq 0) {
+        throw "Failed to read API access settings from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $allowedHostNames = @()
+    if ($response.PSObject.Properties.Match('allowedHosts').Count -gt 0 -and $response.allowedHosts) {
+        $allowedHostNames = @($response.allowedHosts | ForEach-Object { [string]$_.name })
+    }
+
+    # updatedAt arrives as ISO-8601 with a trailing Z (UTC). AssumeUniversal/AdjustToUniversal
+    # keeps that meaning explicit instead of letting DateTime.Parse read it as local time.
+    $updatedAt = $null
+    if ($response.PSObject.Properties.Match('updatedAt').Count -gt 0 -and $response.updatedAt) {
+        $updatedAt = [datetime]::Parse(
+            [string]$response.updatedAt,
+            [Globalization.CultureInfo]::InvariantCulture,
+            ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+    }
+
+    [PSCustomObject]@{
+        Enabled     = [bool]$response.apiAccess
+        AllowedHost = $allowedHostNames
+        UpdatedAt   = $updatedAt
+    }
+}
+
+<#
+.SYNOPSIS
+    Switches on the Sophos Firewall XML management API.
+
+.DESCRIPTION
+    Sets apiAccess to true through the web admin REST interface, leaving the allowed host
+    list unchanged. This is a read-modify-write: the current allowed host list is read first
+    and sent back together with the new apiAccess value, because a write to this resource
+    replaces both fields. The web admin console requires at least one allowed host while API
+    access is on, so this cmdlet throws without writing anything if the list is currently
+    empty - add a host with Add-SfosAPIAccessAllowedHost first. This access path is
+    undocumented and can change or break on a firmware update without notice. It needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with administrative permission.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None.
+
+.EXAMPLE
+    Enable-SfosAPIAccess -WhatIf
+
+    Shows what the call would do without sending it to the firewall.
+
+.EXAMPLE
+    Enable-SfosAPIAccess
+
+    Switches the API on, keeping the currently configured allowed hosts.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Disable-SfosAPIAccess
+
+.LINK
+    Get-SfosAPIAccess
+#>
+function Enable-SfosAPIAccess {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess($params.Firewall, 'Enable API access')) {
+        return
+    }
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $state = Resolve-SfosAPIAccessState -WebAdmin $webAdmin -Firewall $params.Firewall
+
+    if ($state.AllowedHostName.Count -eq 0) {
+        throw "Cannot enable API access on $($params.Firewall): the allowed host list is empty, and the appliance requires at least one allowed host while API access is on. Add one with Add-SfosAPIAccessAllowedHost first."
+    }
+
+    Send-SfosAPIAccessPatch -WebAdmin $webAdmin -Firewall $params.Firewall `
+        -ApiAccess $true -AllowedHostName $state.AllowedHostName -Action 'enable API access'
+}
+
+<#
+.SYNOPSIS
+    Switches off the Sophos Firewall XML management API.
+
+.DESCRIPTION
+    Sets apiAccess to false through the web admin REST interface, leaving the allowed host
+    list unchanged. This is a read-modify-write: the current allowed host list is read first
+    and sent back together with the new apiAccess value, because a write to this resource
+    replaces both fields.
+
+    After this cmdlet completes, no cmdlet in this module suite can reach the appliance's
+    management API any longer - Connect-SfosFirewall and every domain cmdlet that depends on
+    it will fail, including the ones in this module. The only ways back are the web admin
+    console itself or the appliance's command-line console; there is no cmdlet in this suite
+    that can turn API access on again once it is off, because doing so also needs API access.
+    Confirm that out-of-band access is available before running this against anything other
+    than a lab appliance.
+
+    This access path is undocumented and can change or break on a firmware update without
+    notice. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission. The cmdlet
+    asks for confirmation before it runs, unless -Confirm:$false is passed.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None.
+
+.EXAMPLE
+    Disable-SfosAPIAccess -WhatIf
+
+    Shows what the call would do, without ending API access on the firewall.
+
+.EXAMPLE
+    Disable-SfosAPIAccess -Confirm:$false
+
+    Switches the API off without asking for confirmation. Every cmdlet in this module suite
+    loses access to the appliance immediately afterward.
+
+.NOTES
+    This cannot be undone from this module suite. Recovery needs the web admin console or the
+    appliance's command-line console.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Enable-SfosAPIAccess
+
+.LINK
+    Get-SfosAPIAccess
+#>
+function Disable-SfosAPIAccess {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess($params.Firewall, 'Disable API access - this ends this module suite''s own access to the appliance')) {
+        return
+    }
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $state = Resolve-SfosAPIAccessState -WebAdmin $webAdmin -Firewall $params.Firewall
+
+    Send-SfosAPIAccessPatch -WebAdmin $webAdmin -Firewall $params.Firewall `
+        -ApiAccess $false -AllowedHostName $state.AllowedHostName -Action 'disable API access'
+}
+
+<#
+.SYNOPSIS
+    Adds an IP host object to the API access allowed host list.
+
+.DESCRIPTION
+    Adds one or more existing IP host objects, by name, to the list of hosts allowed to
+    reach the Sophos Firewall XML management API, through the web admin REST interface. This
+    is a read-modify-write: the current allowed host list is read first and sent back
+    together with the new name, because a write to this resource replaces the whole list. A
+    name already present in the list is left as it is and reported with -Verbose, not
+    treated as an error. The list accepts at most 64 hosts; adding beyond that limit throws
+    without writing anything.
+
+    This cmdlet does not create the IP host object itself - it must already exist. Use
+    Get-SfosIPHost to find or confirm the name of an existing object. This access path is
+    undocumented and can change or break on a firmware update without notice. It needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with administrative permission.
+
+.PARAMETER Name
+    Required. The name of one or more existing IP host objects to add to the allowed host
+    list. Accepts pipeline input, including by property name (for example from
+    Get-SfosIPHost).
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    System.String. IP host names can be piped in, including by property name.
+
+.OUTPUTS
+    None.
+
+.EXAMPLE
+    Add-SfosAPIAccessAllowedHost -Name 'MonitoringHost' -WhatIf
+
+    Shows what the call would do without sending it to the firewall.
+
+.EXAMPLE
+    Add-SfosAPIAccessAllowedHost -Name 'MonitoringHost'
+
+    Adds the IP host object 'MonitoringHost' to the API access allowed host list.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Remove-SfosAPIAccessAllowedHost
+
+.LINK
+    Get-SfosAPIAccess
+#>
+function Add-SfosAPIAccessAllowedHost {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+        # A login is not a configuration change on the appliance (the same reasoning
+        # Connect-SfosWebAdmin documents for its own ShouldProcess suppression), so it is
+        # safe to establish once here and reuse it for every name this call receives,
+        # rather than logging in again for each pipeline item.
+        $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+            -Port $params.Port `
+            -Username $params.Username `
+            -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+    }
+
+    process {
+        foreach ($hostName in $Name) {
+            if (-not $PSCmdlet.ShouldProcess("API access allowed host list on $($params.Firewall)", "Add host '$hostName'")) {
+                continue
+            }
+
+            $state = Resolve-SfosAPIAccessState -WebAdmin $webAdmin -Firewall $params.Firewall
+
+            if ($state.AllowedHostName -contains $hostName) {
+                Write-Verbose "Host '$hostName' is already in the API access allowed host list on $($params.Firewall); skipping."
+                continue
+            }
+
+            $newList = @($state.AllowedHostName) + $hostName
+            if ($newList.Count -gt 64) {
+                throw "Cannot add host '$hostName' to the API access allowed host list on $($params.Firewall): it already holds $($state.AllowedHostName.Count) of the maximum 64 allowed hosts."
+            }
+
+            Send-SfosAPIAccessPatch -WebAdmin $webAdmin -Firewall $params.Firewall `
+                -ApiAccess $state.ApiAccess -AllowedHostName $newList -Action "add host '$hostName' to the API access allowed host list"
+        }
+    }
+}
+
+<#
+.SYNOPSIS
+    Removes an IP host object from the API access allowed host list.
+
+.DESCRIPTION
+    Removes one or more IP host objects, by name, from the list of hosts allowed to reach
+    the Sophos Firewall XML management API, through the web admin REST interface. This is a
+    read-modify-write: the current allowed host list is read first and the reduced list is
+    sent back, because a write to this resource replaces the whole list. A name that is not
+    currently in the list throws, naming the host, rather than silently doing nothing.
+
+    While API access is switched on, the appliance requires at least one allowed host. If
+    removing a name would leave the list empty and API access is still on, this cmdlet
+    throws without writing anything - removing the last host would end API access for every
+    cmdlet in this module suite, with no way back except the web admin console or the
+    appliance's command-line console. Disable API access first, or add a replacement host
+    before removing the last one.
+
+    This access path is undocumented and can change or break on a firmware update without
+    notice. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission. The cmdlet
+    asks for confirmation before it runs, unless -Confirm:$false is passed.
+
+.PARAMETER Name
+    Required. The name of one or more IP host objects to remove from the allowed host list.
+    Accepts pipeline input, including by property name (for example from Get-SfosAPIAccess).
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    System.String. IP host names can be piped in, including by property name.
+
+.OUTPUTS
+    None.
+
+.EXAMPLE
+    Remove-SfosAPIAccessAllowedHost -Name 'MonitoringHost' -WhatIf
+
+    Shows what the call would do without sending it to the firewall.
+
+.EXAMPLE
+    Remove-SfosAPIAccessAllowedHost -Name 'MonitoringHost' -Confirm:$false
+
+    Removes the IP host object 'MonitoringHost' from the API access allowed host list
+    without asking for confirmation.
+
+.NOTES
+    Refuses to remove the last remaining allowed host while API access is switched on,
+    because doing so would end this module suite's own access to the appliance.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Add-SfosAPIAccessAllowedHost
+
+.LINK
+    Get-SfosAPIAccess
+#>
+function Remove-SfosAPIAccessAllowedHost {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+        # See Add-SfosAPIAccessAllowedHost: logging in once here and reusing the session is
+        # safe because the login itself changes nothing on the appliance.
+        $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+            -Port $params.Port `
+            -Username $params.Username `
+            -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+    }
+
+    process {
+        foreach ($hostName in $Name) {
+            if (-not $PSCmdlet.ShouldProcess("API access allowed host list on $($params.Firewall)", "Remove host '$hostName'")) {
+                continue
+            }
+
+            $state = Resolve-SfosAPIAccessState -WebAdmin $webAdmin -Firewall $params.Firewall
+
+            if ($state.AllowedHostName -notcontains $hostName) {
+                throw "The host '$hostName' is not in the API access allowed host list on $($params.Firewall)."
+            }
+
+            $newList = @($state.AllowedHostName | Where-Object { $_ -ne $hostName })
+
+            if ($newList.Count -eq 0 -and $state.ApiAccess) {
+                throw "Cannot remove host '$hostName' from the API access allowed host list on $($params.Firewall): it is the last allowed host and API access is switched on. Removing it would end this module suite's own access to the appliance. Disable API access first with Disable-SfosAPIAccess, or add a replacement host before removing this one."
+            }
+
+            Send-SfosAPIAccessPatch -WebAdmin $webAdmin -Firewall $params.Firewall `
+                -ApiAccess $state.ApiAccess -AllowedHostName $newList -Action "remove host '$hostName' from the API access allowed host list"
+        }
     }
 }
 

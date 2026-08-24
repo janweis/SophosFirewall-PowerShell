@@ -195,6 +195,8 @@ Get-SfosGuestUser -NameLike 'visitor1' | Remove-SfosGuestUser
 | `New-SfosAzureADSSO` | Creates a Microsoft Entra ID (Azure AD) SSO server. |
 | `Set-SfosAzureADSSO` | Updates a Microsoft Entra ID (Azure AD) SSO server. |
 | `Remove-SfosAzureADSSO` | Removes a Microsoft Entra ID (Azure AD) SSO server. |
+| `Get-SfosChromebookSSO` | Reads the Chromebook single sign-on (SSO) settings. |
+| `Set-SfosChromebookSSO` | Updates the Chromebook single sign-on (SSO) settings. |
 | `Get-SfosSTAS` | Reads the STAS configuration. |
 | `Set-SfosSTAS` | Enables or disables STAS. |
 | `Get-SfosLiveUser` | Retrieves currently logged-in live users. |

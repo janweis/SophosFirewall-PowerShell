@@ -8,14 +8,15 @@
     of firewall entities such as hosts, services or rules; that lives in the domain modules
     that depend on this one.
 
-    Also carries Connect-SfosWebAdmin and Invoke-SfosWebAdminRequest, an undocumented,
-    firmware-bound path into the web admin interface (Web Admin Console) for the handful of
-    screens that have no equivalent in the XML API, and Connect-SfosCliConsole,
-    Send-SfosCliInput, Receive-SfosCliOutput and Disconnect-SfosCliConsole, a second
-    undocumented, firmware-bound path into the appliance's own CLI console reached through
-    that same web admin interface - see their own help before using any of them.
+    Also carries Connect-SfosWebAdmin, Invoke-SfosWebAdminRequest and
+    Invoke-SfosWebAdminRestRequest, two undocumented, firmware-bound paths into the web admin
+    interface (Web Admin Console) for the handful of screens that have no equivalent in the
+    XML API, and Connect-SfosCliConsole, Send-SfosCliInput, Receive-SfosCliOutput and
+    Disconnect-SfosCliConsole, a third undocumented, firmware-bound path into the appliance's
+    own CLI console reached through that same web admin interface - see their own help before
+    using any of them.
 
-    Total Functions: 21 (15 exported, 6 internal helpers) - see README.md for the full
+    Total Functions: 22 (16 exported, 6 internal helpers) - see README.md for the full
     cmdlet table.
 
     API reference:
@@ -39,6 +40,30 @@ $script:SfosSessions = [System.Collections.Hashtable]::new([StringComparer]::Ord
 # so two calls in parallel runspaces could each save the other's temporary "accept all"
 # callback as the original and leave validation permanently disabled.
 $script:CertCallbackLock = [object]::new()
+
+# Certificate bypass for PS 5.1, compiled instead of a script block. .NET can invoke
+# ServerCertificateValidationCallback on a threadpool thread that has no runspace - measured
+# during a GET's TLS handshake, not a POST's - and a script block there throws "There is no
+# Runspace available to run scripts in this thread", which surfaces to the caller as a
+# misleading "the underlying connection was closed" WebException instead of the real cause.
+# Only built under PS 5.1, where it is actually used; PS 7+ passes -SkipCertificateCheck
+# instead. Guarded so re-importing the module does not try to redefine the type.
+if (($PSVersionTable.PSVersion.Major -le 5) -and (-not ([System.Management.Automation.PSTypeName]'SfosCertBypass').Type)) {
+    Add-Type -TypeDefinition @'
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+public static class SfosCertBypass {
+    public static RemoteCertificateValidationCallback Callback =
+        delegate(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) { return true; };
+}
+'@
+}
+
+# Base path for the web admin interface's own REST API, a third transport next to the
+# documented XML API and the web admin controller. Domain modules never build this URL
+# themselves; they pass a -Path relative to it to Invoke-SfosWebAdminRestRequest.
+[string]$script:SfosWebAdminRestBaseUrl = '/api/firewall-config/v1'
 
 #endregion
 
@@ -492,7 +517,7 @@ function Invoke-SfosApi {
                 $certLockTaken = $true
                 $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
                 $certCallbackChanged = $true
-                [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
             }
             elseif ($PSVersionTable.PSVersion.Major -gt 5) {
                 # PS 7+: Use parameter instead of global callback
@@ -1371,8 +1396,9 @@ function Get-SfosSession {
 
 .OUTPUTS
     System.Management.Automation.PSCustomObject. The web admin session, with the properties
-    BaseUri, WebSession, Csrf and SkipCertificateCheck. Pass it to
-    Invoke-SfosWebAdminRequest.
+    BaseUri, WebSession, Csrf, SkipCertificateCheck and RestApiToken (the access token cookie
+    the JSON REST interface requires; empty if the login answer did not carry one). Pass it to
+    Invoke-SfosWebAdminRequest or Invoke-SfosWebAdminRestRequest.
 
 .EXAMPLE
     $webAdmin = Connect-SfosWebAdmin -Firewall '192.0.2.10' -Port 4444 -Username 'admin' -Password $securePw -SkipCertificateCheck
@@ -1433,7 +1459,7 @@ function Connect-SfosWebAdmin {
             $certLockTaken = $true
             $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
             $certCallbackChanged = $true
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
         }
         else {
             $invokeCommon['SkipCertificateCheck'] = $true
@@ -1467,6 +1493,22 @@ function Connect-SfosWebAdmin {
         }
         catch {
             throw "Sophos Firewall web console login failed for '$($params.Username)' on $baseUri : $($_.Exception.Message)"
+        }
+
+        # The login answer carries a second cookie next to JSESSIONID: __Secure-ACCESS-TOKEN, a
+        # JWT scoped to Path=/api/firewall-config - the actual credential the JSON REST interface
+        # (Invoke-SfosWebAdminRestRequest) checks; JSESSIONID alone answers 401 there regardless
+        # of path. Under Windows PowerShell 5.1 the classic CookieContainer drops this cookie
+        # outright, because both Set-Cookie values arrive joined by a comma into one header and
+        # its parser only reads the first of the two - not a path-scoping effect, the cookie
+        # never reaches the container at all. PowerShell 7 keeps both values separate and is not
+        # affected. Reading the raw header directly, on both versions, sidesteps that parser
+        # rather than depending on it. Matched without splitting on the comma, since the token
+        # itself never contains one.
+        $restApiToken = $null
+        $tokenMatch = [regex]::Match([string]$loginResponse.RawContent, '__Secure-ACCESS-TOKEN=([^;,]+)')
+        if ($tokenMatch.Success) {
+            $restApiToken = $tokenMatch.Groups[1].Value
         }
 
         $loginResult = $null
@@ -1599,6 +1641,7 @@ function Connect-SfosWebAdmin {
             WebSession           = $webSession
             Csrf                 = $csrfMatch.Groups[1].Value
             SkipCertificateCheck = [bool]$params.SkipCertificateCheck
+            RestApiToken         = $restApiToken
         }
     }
     finally {
@@ -1631,12 +1674,25 @@ function Connect-SfosWebAdmin {
     against the web admin interface, not necessarily a read, and can change settings or
     reboot/shut down the appliance instead of just reading data.
 
-    POSTs to Controller?csrf=<token> with the given mode and JSON body, using the session
-    cookie and CSRF token from Connect-SfosWebAdmin, and returns the parsed JSON response. The
-    headers X-Requested-With and Referer are always sent - a request missing them can be
-    answered with the web admin login page (HTML containing 'loginstylesheet') instead of the
-    requested data. That case is detected here and turned into a clear error, rather than an
-    opaque parsing failure.
+    POSTs to Controller?csrf=<token> with the given mode and JSON body by default, using the
+    session cookie and CSRF token from Connect-SfosWebAdmin, and returns the parsed JSON
+    response. Some web admin screens are read through a GET with query parameters instead -
+    pass -Method Get and -QueryParameter for those. The headers X-Requested-With and Referer
+    are always sent - a request missing them can be answered with the web admin login page
+    (HTML containing 'loginstylesheet') instead of the requested data. That case, and the
+    unrelated '{"status":"Session Expired"}' answer some GET-based screens give when the
+    request is otherwise well-formed but the session or CSRF token is not accepted, are both
+    detected here and turned into clear errors, rather than an opaque parsing failure or a
+    silently empty result.
+
+    A handful of screens - measured on the service status and system graph widgets - only
+    answer when the POST body also carries '__RequestType=ajax' and a millisecond timestamp;
+    without it the appliance answers HTTP 200 with an empty body, silently. Pass -AjaxRequest
+    for those. The response can be JSON (as from every mode this cmdlet already served) or XML
+    (the system graph widgets); which one comes back is read from the response's own
+    Content-Type rather than assumed from the mode, and an XML response is returned as the raw
+    string instead of being run through the JSON parser, so the caller casts it with [xml]
+    itself.
 
 .PARAMETER WebAdminSession
     Required. The session context returned by Connect-SfosWebAdmin.
@@ -1646,19 +1702,50 @@ function Connect-SfosWebAdmin {
     action on the web admin controller.
 
 .PARAMETER Json
-    Optional. The JSON body for this mode, as a compact string. Default '{}'.
+    Optional. The JSON body for this mode, as a compact string. Only used with -Method Post
+    (the default). Default '{}'.
+
+.PARAMETER Method
+    Optional. The HTTP method to use against the controller: 'Post' (default) sends mode and
+    Json as a form-urlencoded body; 'Get' sends mode and QueryParameter as query string
+    parameters and no body.
+
+.PARAMETER QueryParameter
+    Optional. Additional query string parameters to send with -Method Get, as a hashtable of
+    name to value. Values are URL-encoded. Not used with -Method Post.
+
+.PARAMETER AjaxRequest
+    Optional. Adds '__RequestType=ajax' and a millisecond timestamp to the POST body. Only
+    used with -Method Post (the default). Required by some web admin screens - without it the
+    appliance answers HTTP 200 with an empty body instead of an error. If omitted, the body is
+    sent exactly as before this parameter existed.
 
 .INPUTS
     None. This cmdlet does not accept pipeline input.
 
 .OUTPUTS
-    System.Management.Automation.PSCustomObject. The parsed JSON response.
+    System.Management.Automation.PSCustomObject for a JSON response (every mode this cmdlet
+    served before -AjaxRequest existed). System.String, the raw response body, for a response
+    whose Content-Type is XML - cast it with [xml] to parse it.
 
 .EXAMPLE
     $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
     Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 5002 -Json '{}'
 
     Reads the web admin interface's filter catalog against a registered session.
+
+.EXAMPLE
+    $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
+    Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Method Get -Mode 300 -QueryParameter @{ operation = 1659 }
+
+    Reads a web admin screen that is served as a GET with query parameters instead of a POST.
+
+.EXAMPLE
+    $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
+    Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1329 -Json '{"reqmode":"svr_status"}' -AjaxRequest
+
+    Reads the appliance's overall service status widget, which only answers when the request
+    is marked as an AJAX call.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1669,6 +1756,7 @@ function Connect-SfosWebAdmin {
 function Invoke-SfosWebAdminRequest {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
+    [OutputType([string])]
     param(
         [Parameter(Mandatory)]
         [PSCustomObject]$WebAdminSession,
@@ -1676,25 +1764,58 @@ function Invoke-SfosWebAdminRequest {
         [Parameter(Mandatory)]
         [int]$Mode,
 
-        [string]$Json = '{}'
+        [string]$Json = '{}',
+
+        [ValidateSet('Post', 'Get')]
+        [string]$Method = 'Post',
+
+        [hashtable]$QueryParameter,
+
+        [switch]$AjaxRequest
     )
 
     $headers = @{
         'X-Requested-With' = 'XMLHttpRequest'
         'Referer'           = "$($WebAdminSession.BaseUri)/webconsole/webpages/index.jsp"
     }
-    $body = "mode=$Mode&json=" + [uri]::EscapeDataString($Json)
 
-    $invokeParams = @{
-        Uri             = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
-        Method          = 'Post'
-        Body            = $body
-        ContentType     = 'application/x-www-form-urlencoded'
-        WebSession      = $WebAdminSession.WebSession
-        Headers         = $headers
-        UseBasicParsing = $true
-        TimeoutSec      = 30
-        ErrorAction     = 'Stop'
+    if ($Method -eq 'Get') {
+        $uri = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
+        if ($QueryParameter) {
+            foreach ($key in $QueryParameter.Keys) {
+                $uri += "&$key=" + [uri]::EscapeDataString([string]$QueryParameter[$key])
+            }
+        }
+        $uri += "&mode=$Mode"
+
+        $invokeParams = @{
+            Uri             = $uri
+            Method          = 'Get'
+            WebSession      = $WebAdminSession.WebSession
+            Headers         = $headers
+            UseBasicParsing = $true
+            TimeoutSec      = 30
+            ErrorAction     = 'Stop'
+        }
+    }
+    else {
+        $body = "mode=$Mode&json=" + [uri]::EscapeDataString($Json)
+        if ($AjaxRequest) {
+            $unixMillis = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $body += "&__RequestType=ajax&t=$unixMillis"
+        }
+
+        $invokeParams = @{
+            Uri             = "$($WebAdminSession.BaseUri)/webconsole/Controller?csrf=$($WebAdminSession.Csrf)"
+            Method          = 'Post'
+            Body            = $body
+            ContentType     = 'application/x-www-form-urlencoded'
+            WebSession      = $WebAdminSession.WebSession
+            Headers         = $headers
+            UseBasicParsing = $true
+            TimeoutSec      = 30
+            ErrorAction     = 'Stop'
+        }
     }
 
     # The certificate callback Connect-SfosWebAdmin installs for PS 5.1 is restored before
@@ -1710,7 +1831,7 @@ function Invoke-SfosWebAdminRequest {
             $certLockTaken = $true
             $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
             $certCallbackChanged = $true
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
         }
         else {
             $invokeParams['SkipCertificateCheck'] = $true
@@ -1738,11 +1859,252 @@ function Invoke-SfosWebAdminRequest {
         throw "Sophos Firewall web console request (mode $Mode) received the login page instead of data. This happens when the session is no longer valid, or when the required headers 'X-Requested-With: XMLHttpRequest' and 'Referer' are missing from the request."
     }
 
+    # Some GET-based screens answer this instead of the login page when the session or CSRF
+    # token is not accepted. It is neither the login page nor a recognised error status, so a
+    # caller that does not check for it explicitly reads an empty result and reports success.
+    if ($response.Content -match '^\s*\{\s*"status"\s*:\s*"Session Expired"\s*\}\s*$') {
+        throw "Sophos Firewall web console request (mode $Mode) reported 'Session Expired'. This happens when the session is no longer valid or the CSRF token was not accepted."
+    }
+
+    # Most modes answer JSON, but the system graph widgets (reached with -AjaxRequest) answer
+    # XML instead - the appliance's own Content-Type says which, so that is what decides the
+    # parse path here rather than the mode number. An XML response is handed back as the raw
+    # string; the caller casts it with [xml] itself.
+    $contentType = [string]$response.Headers['Content-Type']
+    if ($contentType -match 'xml') {
+        return [string]$response.Content
+    }
+
     try {
         return $response.Content | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
         throw "Sophos Firewall web console request (mode $Mode) did not answer with the expected JSON. The console interface may have changed."
+    }
+}
+
+<#
+.SYNOPSIS
+    Sends one request to the Sophos Firewall web admin interface's own REST API.
+
+.DESCRIPTION
+    The web admin interface (Web Admin Console) has a third, separate transport besides the
+    documented XML API and the mode-based Controller endpoint that Invoke-SfosWebAdminRequest
+    speaks: a REST API under /api/firewall-config/v1, used by some web admin screens for both
+    reading and writing the same resource with the same JSON shape. It is UNDOCUMENTED and can
+    change or break on any firmware update without notice. Use it only where a domain module
+    needs a web admin screen that has no equivalent in the XML API and that has been verified
+    to use this REST shape rather than the Controller shape - an unfamiliar path is a write
+    against the web admin interface, not necessarily a read.
+
+    Sends the given HTTP method to <base URI>/api/firewall-config/v1<Path>, using the session
+    cookie and CSRF token from Connect-SfosWebAdmin, and returns the parsed JSON response. The
+    headers X-Requested-With, Referer and X-Csrf-Token are always sent; a request missing them
+    can be answered with the web admin login page (HTML containing 'loginstylesheet') instead
+    of the requested data, or with an unrelated '{"status":"Session Expired"}' body. Both cases
+    are detected here and turned into clear errors, rather than an opaque parsing failure or a
+    silently empty result.
+
+.PARAMETER WebAdminSession
+    Required. The session context returned by Connect-SfosWebAdmin.
+
+.PARAMETER Path
+    Required. The resource path, relative to the fixed base /api/firewall-config/v1, for
+    example '/administration/xml-api/settings'.
+
+.PARAMETER Method
+    Optional. The HTTP method to send: 'Get' (default), 'Patch', 'Post', 'Put' or 'Delete'.
+
+.PARAMETER Body
+    Optional. An object serialised to JSON and sent as the request body with
+    Content-Type: application/json. Omit for a plain 'Get'.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. The parsed JSON response.
+
+.EXAMPLE
+    $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
+    Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/administration/xml-api/settings'
+
+    Reads the current state of a web admin REST resource.
+
+.EXAMPLE
+    $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
+    Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Method Patch `
+        -Path '/administration/xml-api/settings' `
+        -Body @{ apiAccess = $true; allowedHosts = @(@{ name = 'ExampleHost' }) }
+
+    Writes a full replacement state to the same resource.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Connect-SfosWebAdmin
+#>
+function Invoke-SfosWebAdminRestRequest {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$WebAdminSession,
+
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [ValidateSet('Get', 'Patch', 'Post', 'Put', 'Delete')]
+        [string]$Method = 'Get',
+
+        [object]$Body
+    )
+
+    $isPS5 = $PSVersionTable.PSVersion.Major -le 5
+
+    $headers = @{
+        'X-Requested-With' = 'XMLHttpRequest'
+        'Referer'          = "$($WebAdminSession.BaseUri)/webconsole/webpages/index.jsp"
+        'Accept'           = 'application/json'
+        'X-Csrf-Token'     = $WebAdminSession.Csrf
+    }
+
+    # Windows PowerShell 5.1's classic CookieContainer drops the __Secure-ACCESS-TOKEN cookie the
+    # login answer sends alongside JSESSIONID (see Connect-SfosWebAdmin): both cookies arrive in
+    # one comma-joined Set-Cookie header and its parser only keeps the first one, so the token
+    # never reaches WebSession.Cookies and this endpoint answers 401 "Token missing or invalid" -
+    # JSESSIONID alone is never enough here, regardless of cookie path handling. Connect-SfosWebAdmin
+    # reads the token from the raw login response instead and carries it on the session object;
+    # sending it as an explicit header is the only way left to use it. PowerShell 7 keeps both
+    # cookies in its CookieContainer correctly, so -WebSession already sends this one and adding
+    # the header again would duplicate it.
+    if ($isPS5) {
+        if ([string]::IsNullOrEmpty($WebAdminSession.RestApiToken)) {
+            throw "Sophos Firewall web admin REST request ($Method $Path) has no access token on this session. Under Windows PowerShell 5.1 the JSON REST interface requires the __Secure-ACCESS-TOKEN cookie the login answer carries, which this session does not have. Reconnect with Connect-SfosWebAdmin and retry."
+        }
+        $headers['Cookie'] = "__Secure-ACCESS-TOKEN=$($WebAdminSession.RestApiToken)"
+    }
+
+    $uri = "$($WebAdminSession.BaseUri)$script:SfosWebAdminRestBaseUrl$Path"
+
+    $bodyJson = $null
+    if ($PSBoundParameters.ContainsKey('Body')) {
+        $bodyJson = $Body | ConvertTo-Json -Compress -Depth 10
+    }
+
+    $invokeParams = @{
+        Uri             = $uri
+        Method          = $Method
+        Headers         = $headers
+        UseBasicParsing = $true
+        TimeoutSec      = 30
+        ErrorAction     = 'Stop'
+    }
+    if (-not $isPS5) {
+        $invokeParams['WebSession'] = $WebAdminSession.WebSession
+    }
+    if ($null -ne $bodyJson) {
+        $invokeParams['Body'] = $bodyJson
+        $invokeParams['ContentType'] = 'application/json'
+    }
+
+    # Same PS 5.1 static-callback handling as Connect-SfosWebAdmin and
+    # Invoke-SfosWebAdminRequest: the callback Connect-SfosWebAdmin installs is restored
+    # before that cmdlet returns, so every later request in the same web admin session has
+    # to re-apply -SkipCertificateCheck itself.
+    $savedCertCallback = $null
+    $certCallbackChanged = $false
+    $certLockTaken = $false
+    if ($WebAdminSession.SkipCertificateCheck) {
+        if ($isPS5) {
+            [System.Threading.Monitor]::Enter($script:CertCallbackLock)
+            $certLockTaken = $true
+            $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+            $certCallbackChanged = $true
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
+        }
+        else {
+            $invokeParams['SkipCertificateCheck'] = $true
+        }
+    }
+
+    try {
+        try {
+            if ($isPS5) {
+                # Invoke-WebRequest always attaches its own CookieContainer under Windows
+                # PowerShell 5.1 - the one from -WebSession, or an internal one when -WebSession
+                # is omitted - and .NET then rebuilds the wire-level Cookie header from that
+                # container at send time, silently discarding whatever 'Cookie' value was set
+                # through -Headers. Measured both ways: with -WebSession and without, both still
+                # answer 401 even though the header carries the right token. A plain
+                # System.Net.HttpWebRequest with no CookieContainer sends a manually added Cookie
+                # header unchanged, so the request is built on it directly instead of on
+                # Invoke-WebRequest, solely so the header survives; everything else (headers,
+                # body, timeout, error surfacing) mirrors the PowerShell 7 path below.
+                $webRequest = [Net.HttpWebRequest]::Create($uri)
+                $webRequest.Method = $Method.ToUpperInvariant()
+                $webRequest.Timeout = 30000
+                $webRequest.Accept = $headers['Accept']
+                $webRequest.Referer = $headers['Referer']
+                foreach ($headerName in $headers.Keys) {
+                    if ($headerName -in @('Accept', 'Referer')) {
+                        continue
+                    }
+                    $webRequest.Headers.Add($headerName, $headers[$headerName])
+                }
+                if ($null -ne $bodyJson) {
+                    $webRequest.ContentType = 'application/json'
+                    $bodyBytes = [Text.Encoding]::UTF8.GetBytes($bodyJson)
+                    $webRequest.ContentLength = $bodyBytes.Length
+                    $requestStream = $webRequest.GetRequestStream()
+                    try {
+                        $requestStream.Write($bodyBytes, 0, $bodyBytes.Length)
+                    }
+                    finally {
+                        $requestStream.Close()
+                    }
+                }
+                $webResponse = $webRequest.GetResponse()
+                try {
+                    $responseReader = New-Object IO.StreamReader($webResponse.GetResponseStream())
+                    $responseContent = $responseReader.ReadToEnd()
+                }
+                finally {
+                    $webResponse.Close()
+                }
+                $response = [PSCustomObject]@{ Content = $responseContent }
+            }
+            else {
+                $response = Invoke-WebRequest @invokeParams
+            }
+        }
+        finally {
+            if ($certCallbackChanged) {
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = $savedCertCallback
+            }
+            if ($certLockTaken) {
+                [System.Threading.Monitor]::Exit($script:CertCallbackLock)
+            }
+        }
+    }
+    catch {
+        throw "Sophos Firewall web admin REST request ($Method $Path) failed: $($_.Exception.Message)"
+    }
+
+    if ($response.Content -match 'loginstylesheet') {
+        throw "Sophos Firewall web admin REST request ($Method $Path) received the login page instead of data. This happens when the session is no longer valid, or when the required headers 'X-Requested-With: XMLHttpRequest', 'Referer' and 'X-Csrf-Token' are missing from the request."
+    }
+
+    if ($response.Content -match '^\s*\{\s*"status"\s*:\s*"Session Expired"\s*\}\s*$') {
+        throw "Sophos Firewall web admin REST request ($Method $Path) reported 'Session Expired'. This happens when the session is no longer valid or the CSRF token was not accepted."
+    }
+
+    try {
+        return $response.Content | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        throw "Sophos Firewall web admin REST request ($Method $Path) did not answer with the expected JSON. The interface may have changed."
     }
 }
 
@@ -2177,7 +2539,7 @@ function Invoke-SfosCliWebRequest {
             $certLockTaken = $true
             $savedCertCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
             $certCallbackChanged = $true
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = [SfosCertBypass]::Callback
         }
         else {
             $InvokeParams['SkipCertificateCheck'] = $true
@@ -2658,6 +3020,7 @@ Export-ModuleMember -Function @(
     'ConvertFrom-SfosArchive',
     'Connect-SfosWebAdmin',
     'Invoke-SfosWebAdminRequest',
+    'Invoke-SfosWebAdminRestRequest',
     'Connect-SfosCliConsole',
     'Send-SfosCliInput',
     'Receive-SfosCliOutput',

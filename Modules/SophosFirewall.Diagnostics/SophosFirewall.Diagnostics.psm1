@@ -1,5 +1,5 @@
 #requires -Version 5.1
-#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.0' }
+#requires -Modules @{ ModuleName = 'SophosFirewall.Core'; ModuleVersion = '1.4.1' }
 
 <#
 .SYNOPSIS
@@ -17,16 +17,23 @@
 
     Also included: Export-SfosLog captures a log viewer read to a file, and Import-SfosLog reads
     it back with the same field filters, any number of times, without contacting the appliance
-    again.
+    again. Get-SfosHealthCheck, Get-SfosHealthCheckSummary and Set-SfosHealthCheckOverride read
+    and, for the last one, override the firewall health check - the compliance scorecard shown
+    in the web admin console. Get-SfosServiceStatus and Get-SfosSystemGraph read the web admin
+    console's own dashboard widgets: the running state of the appliance's internal services, and
+    its CPU, memory, load average, policy connection, policy data transfer and zone data transfer
+    graphs.
 
-    Total Functions: 20 (8 exported, 12 internal helpers) - see README.md for the full cmdlet
+    Total Functions: 26 (13 exported, 13 internal helpers) - see README.md for the full cmdlet
     table. The web admin console access path itself - login, CSRF, the console POST - is
     implemented in SophosFirewall.Core as Connect-SfosWebAdmin and Invoke-SfosWebAdminRequest.
-    This module adds only the log-viewer-specific request and response handling on top of it.
-    The device console access path - login, keystroke send/receive - is implemented in
-    SophosFirewall.Core as Connect-SfosCliConsole, Send-SfosCliInput, Receive-SfosCliOutput and
-    Disconnect-SfosCliConsole. This module adds only the command-and-response handling on top
-    of it.
+    This module adds only the log-viewer-specific and dashboard-specific request and response
+    handling on top of it. The device console access path - login, keystroke send/receive - is
+    implemented in SophosFirewall.Core as Connect-SfosCliConsole, Send-SfosCliInput,
+    Receive-SfosCliOutput and Disconnect-SfosCliConsole. This module adds only the
+    command-and-response handling on top of it. The firewall health check functions read and
+    write through SophosFirewall.Core's Connect-SfosWebAdmin and Invoke-SfosWebAdminRestRequest,
+    the same undocumented JSON REST interface the web admin console itself uses.
 
     Connect once with Connect-SfosFirewall, then call the cmdlets in this module without
     repeating the connection parameters.
@@ -54,6 +61,19 @@
 
     Captures 5000 firewall log records once, then filters the capture by source address without
     contacting the firewall again.
+
+.EXAMPLE
+    Get-SfosHealthCheckSummary
+    Get-SfosHealthCheck -Status nonCompliant
+
+    Shows the overall firewall health check compliance counts, then lists the individual checks
+    that currently fail.
+
+.EXAMPLE
+    Get-SfosServiceStatus -Overall
+    Get-SfosSystemGraph -Type cpu -Period hourly
+
+    Shows the appliance's overall service health, then reads the last hour of CPU usage.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3346,6 +3366,928 @@ function Enter-SfosCliConsole {
         [Console]::TreatControlCAsInput = $originalTreatControlCAsInput
         if ($ownSession -and $cliSession) {
             Disconnect-SfosCliConsole -CliSession $cliSession
+        }
+    }
+}
+
+#endregion
+
+#region HealthCheck
+
+# The firewall health check is not part of the XML API - it is read and written through the
+# undocumented JSON REST interface the web admin console itself uses
+# (/api/firewall-config/v1/firewall-health-check/policies). Connect-SfosWebAdmin and
+# Invoke-SfosWebAdminRestRequest (SophosFirewall.Core) carry that transport; the functions
+# below only add the entity-specific parsing and filtering. See this module's own findings
+# file for the measured request/response shapes.
+
+<#
+.SYNOPSIS
+    Reads and parses the firewall health check policy list through an already-connected web
+    admin session. Internal helper, not exported.
+
+.DESCRIPTION
+    Shared by Get-SfosHealthCheck and Set-SfosHealthCheckOverride so the one shape returned by
+    GET /firewall-health-check/policies is parsed in exactly one place. Returns every policy
+    the appliance reports, unfiltered; callers apply their own filtering or lookup afterward.
+
+.PARAMETER WebAdmin
+    Required. The session context returned by Connect-SfosWebAdmin (SophosFirewall.Core).
+
+.PARAMETER Firewall
+    Required. Host name or IP address of the firewall, used only to name the appliance in an
+    error message.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object per health check policy, with the
+    properties PolicyKey, Policy, Module, Standard, Severity, Status, Overridden, Id, CreatedAt
+    and UpdatedAt.
+#>
+function Get-SfosHealthCheckPolicyItem {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$WebAdmin,
+
+        [Parameter(Mandatory)]
+        [string]$Firewall
+    )
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $WebAdmin -Path '/firewall-health-check/policies' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the health check policy list from ${Firewall}: $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('items').Count -eq 0) {
+        throw "Failed to read the health check policy list from ${Firewall}: the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    foreach ($item in @($response.items)) {
+        # createdAt/updatedAt arrive as ISO-8601 with a trailing Z (UTC).
+        # AssumeUniversal/AdjustToUniversal keeps that meaning explicit instead of letting
+        # DateTime.Parse read it as local time.
+        $createdAt = [datetime]::Parse(
+            [string]$item.createdAt,
+            [Globalization.CultureInfo]::InvariantCulture,
+            ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+
+        $updatedAt = $null
+        if ($item.PSObject.Properties.Match('updatedAt').Count -gt 0 -and $item.updatedAt) {
+            $updatedAt = [datetime]::Parse(
+                [string]$item.updatedAt,
+                [Globalization.CultureInfo]::InvariantCulture,
+                ([Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal))
+        }
+
+        [PSCustomObject]@{
+            PolicyKey  = [string]$item.policyKey
+            Policy     = [string]$item.policy
+            Module     = [string]$item.module
+            Standard   = @($item.standards)
+            Severity   = [string]$item.severity
+            Status     = [string]$item.status
+            Overridden = ($null -ne $item.overriddenStatus)
+            Id         = [string]$item.id
+            CreatedAt  = $createdAt
+            UpdatedAt  = $updatedAt
+        }
+    }
+}
+
+<#
+.SYNOPSIS
+    Retrieves the results of the Sophos Firewall's firewall health check.
+
+.DESCRIPTION
+    Returns every compliance check the firewall health check evaluates, each reporting whether
+    the appliance currently meets it, which security standards it belongs to, and whether an
+    administrator has overridden its status. This data does not come from the Sophos Firewall
+    XML API: it is read through the appliance's undocumented JSON REST interface, the same one
+    the web admin console itself uses to build the health check screen. Because the vendor does
+    not document this interface, it can change or break on a firmware update without notice.
+    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
+
+    All filtering happens after the read completes, on this cmdlet's own results: the interface
+    offers no server-side filtering for this data. Several values on one filter parameter are
+    combined with OR; different filter parameters are combined with AND.
+
+.PARAMETER PolicyKey
+    Optional. Returns only the checks whose PolicyKey exactly matches one of the given values
+    (for example NdrEssentials). Several values are combined with OR. If omitted, checks are
+    not filtered by key.
+
+.PARAMETER ModuleLike
+    Optional. Returns only the checks whose Module contains the given text as a substring
+    (matched the way -Like filters elsewhere in this module suite work, case-insensitively). If
+    omitted, checks are not filtered by module.
+
+.PARAMETER Severity
+    Optional. Returns only the checks with one of the given severities: high, medium, low or
+    veryLow. Several values are combined with OR. If omitted, checks are not filtered by
+    severity.
+
+.PARAMETER Status
+    Optional. Returns only the checks with one of the given statuses: compliant or
+    nonCompliant. Several values are combined with OR. If omitted, checks are not filtered by
+    status.
+
+.PARAMETER Standard
+    Optional. Returns only the checks that belong to one of the given security standards: CIS
+    or Recommended. A check can belong to more than one standard; it matches if any of the
+    given values is among its own standards. Several values are combined with OR. If omitted,
+    checks are not filtered by standard.
+
+.PARAMETER OverriddenOnly
+    Optional. Returns only the checks that currently carry an administrator override. Without
+    this switch, both overridden and non-overridden checks are returned.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object per health check, with the
+    properties PolicyKey, Policy, Module, Standard (a string array), Severity, Status,
+    Overridden (a boolean), Id, CreatedAt and UpdatedAt (UpdatedAt is $null when the appliance
+    has never updated the check since it was first evaluated). Returns an empty array, never
+    $null, when no check matches the given filters.
+
+.EXAMPLE
+    Get-SfosHealthCheck
+
+    Lists every firewall health check and its current status.
+
+.EXAMPLE
+    Get-SfosHealthCheck -Severity high -Status nonCompliant
+
+    Lists the high-severity checks the appliance currently fails.
+
+.EXAMPLE
+    Get-SfosHealthCheck -OverriddenOnly
+
+    Lists only the checks whose non-compliant status is currently masked by an override.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosHealthCheckSummary
+
+.LINK
+    Set-SfosHealthCheckOverride
+#>
+function Get-SfosHealthCheck {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string[]]$PolicyKey,
+        [string]$ModuleLike,
+
+        [ValidateSet('high', 'medium', 'low', 'veryLow')]
+        [string[]]$Severity,
+
+        [ValidateSet('compliant', 'nonCompliant')]
+        [string[]]$Status,
+
+        [ValidateSet('CIS', 'Recommended')]
+        [string[]]$Standard,
+
+        [switch]$OverriddenOnly,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $items = @(Get-SfosHealthCheckPolicyItem -WebAdmin $webAdmin -Firewall $params.Firewall)
+
+    if ($PolicyKey) {
+        $items = @($items | Where-Object { $PolicyKey -contains $_.PolicyKey })
+    }
+    if ($ModuleLike) {
+        $items = @($items | Where-Object { $_.Module -like "*$ModuleLike*" })
+    }
+    if ($Severity) {
+        $items = @($items | Where-Object { $Severity -contains $_.Severity })
+    }
+    if ($Status) {
+        $items = @($items | Where-Object { $Status -contains $_.Status })
+    }
+    if ($Standard) {
+        $items = @($items | Where-Object {
+                $current = $_.Standard
+                $matched = $false
+                foreach ($value in $Standard) {
+                    if ($current -contains $value) {
+                        $matched = $true
+                        break
+                    }
+                }
+                $matched
+            })
+    }
+    if ($OverriddenOnly) {
+        $items = @($items | Where-Object { $_.Overridden })
+    }
+
+    return $items
+}
+
+<#
+.SYNOPSIS
+    Retrieves the summary counts of the Sophos Firewall's firewall health check.
+
+.DESCRIPTION
+    Returns how many firewall health checks are compliant, non-compliant and overridden, in
+    total and broken down by severity. Use it to see the overall compliance picture at a glance
+    instead of counting the results of Get-SfosHealthCheck yourself. This data does not come
+    from the Sophos Firewall XML API: it is read through the appliance's undocumented JSON REST
+    interface, the same one the web admin console itself uses to build the health check screen.
+    Because the vendor does not document this interface, it can change or break on a firmware
+    update without notice. The cmdlet only reads; nothing on the firewall is changed. It needs
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly.
+
+    An overridden check is counted as compliant in Compliant/NonCompliant and separately
+    reported in Overridden: overriding a check hides a real deficiency from this summary, which
+    is the entire purpose of an override, so a rising Overridden count deserves the same
+    attention as a rising NonCompliant count.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object with Total, Compliant,
+    NonCompliant and Overridden (the totals across every check), and BySeverity - an array of
+    four objects, one per severity (high, medium, low, veryLow), each with Severity, Compliant,
+    NonCompliant and Overridden for that severity alone.
+
+.EXAMPLE
+    Get-SfosHealthCheckSummary
+
+    Shows the overall compliance counts for the connected firewall.
+
+.EXAMPLE
+    (Get-SfosHealthCheckSummary).BySeverity | Where-Object Severity -eq 'high'
+
+    Shows the compliance counts for high-severity checks only.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosHealthCheck
+#>
+function Get-SfosHealthCheckSummary {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path '/firewall-health-check/policies/summary' -Method Get -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the health check summary from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('totalPolicyCount').Count -eq 0) {
+        throw "Failed to read the health check summary from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $bySeverityRaw = $response.countBySeverity
+
+    [PSCustomObject]@{
+        Total        = [int]$response.totalPolicyCount
+        Compliant    = [int]$response.compliantPolicyCount
+        NonCompliant = [int]$response.nonCompliantPolicyCount
+        Overridden   = [int]$response.overriddenPolicyCount
+        BySeverity   = @(
+            [PSCustomObject]@{
+                Severity     = 'high'
+                Compliant    = [int]$bySeverityRaw.compliantHighRisk
+                NonCompliant = [int]$bySeverityRaw.nonCompliantHighRisk
+                Overridden   = [int]$bySeverityRaw.overriddenHighRisk
+            }
+            [PSCustomObject]@{
+                Severity     = 'medium'
+                Compliant    = [int]$bySeverityRaw.compliantMediumRisk
+                NonCompliant = [int]$bySeverityRaw.nonCompliantMediumRisk
+                Overridden   = [int]$bySeverityRaw.overriddenMediumRisk
+            }
+            [PSCustomObject]@{
+                Severity     = 'low'
+                Compliant    = [int]$bySeverityRaw.compliantLowRisk
+                NonCompliant = [int]$bySeverityRaw.nonCompliantLowRisk
+                Overridden   = [int]$bySeverityRaw.overriddenLowRisk
+            }
+            [PSCustomObject]@{
+                Severity     = 'veryLow'
+                Compliant    = [int]$bySeverityRaw.compliantVeryLowRisk
+                NonCompliant = [int]$bySeverityRaw.nonCompliantVeryLowRisk
+                Overridden   = [int]$bySeverityRaw.overriddenVeryLowRisk
+            }
+        )
+    }
+}
+
+<#
+.SYNOPSIS
+    Sets or clears the administrator override on a Sophos Firewall health check.
+
+.DESCRIPTION
+    Marks one or more firewall health checks as compliant regardless of their actual evaluated
+    status (-Overridden $true), or removes a previously set override so the check reports its
+    real evaluated status again (-Overridden $false). An overridden check counts as compliant
+    everywhere Get-SfosHealthCheck and Get-SfosHealthCheckSummary report compliance, which means
+    a real, unresolved deficiency stops being visible in those results until the override is
+    cleared. This data does not come from the Sophos Firewall XML API: it is written through the
+    appliance's undocumented JSON REST interface, the same one the web admin console itself uses
+    to build the health check screen. Because the vendor does not document this interface, it
+    can change or break on a firmware update without notice. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    administrative permission.
+
+    The cmdlet reads the current policy list once, resolves each given PolicyKey to the check's
+    internal identifier, and writes only the checks whose current override state does not
+    already match -Overridden - a check already in the requested state is left untouched and
+    reported with Write-Verbose. Each write is checked against the appliance's own response and
+    this cmdlet throws if the resulting state does not match what was requested.
+
+.PARAMETER PolicyKey
+    Required. One or more health check keys to update (for example NdrEssentials), as reported
+    by the PolicyKey property of Get-SfosHealthCheck. Accepts pipeline input by value or by
+    property name, so the output of Get-SfosHealthCheck can be piped in directly. An unknown key
+    causes this cmdlet to throw, without writing anything for that key.
+
+.PARAMETER Overridden
+    Required. $true sets the override, so the check counts as compliant regardless of its real
+    status. $false clears a previously set override, so the check reports its real evaluated
+    status again. This is a boolean rather than a switch so the value can come from a variable.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative permission.
+    If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    System.String. PolicyKey values can be piped in by value or by property name, for example
+    from Get-SfosHealthCheck.
+
+.OUTPUTS
+    None.
+
+.EXAMPLE
+    Set-SfosHealthCheckOverride -PolicyKey NdrEssentials -Overridden $true -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Set-SfosHealthCheckOverride -PolicyKey NdrEssentials -Overridden $true -Confirm:$false
+
+    Marks the NdrEssentials check as compliant regardless of its real evaluated status.
+
+.EXAMPLE
+    Get-SfosHealthCheck -Status nonCompliant | Set-SfosHealthCheckOverride -Overridden $true -WhatIf
+
+    Shows, without writing anything, which currently non-compliant checks would be overridden.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosHealthCheck
+#>
+function Set-SfosHealthCheckOverride {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string[]]$PolicyKey,
+
+        [Parameter(Mandatory)]
+        [bool]$Overridden,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+        $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+        $policyItems = @(Get-SfosHealthCheckPolicyItem -WebAdmin $webAdmin -Firewall $params.Firewall)
+        $desiredOverriddenStatus = if ($Overridden) { 'compliant' } else { $null }
+        $actionText = if ($Overridden) { 'Set health check override' } else { 'Clear health check override' }
+    }
+
+    process {
+        foreach ($key in $PolicyKey) {
+            $item = $policyItems | Where-Object { $_.PolicyKey -eq $key } | Select-Object -First 1
+            if (-not $item) {
+                throw "Set-SfosHealthCheckOverride: no health check with PolicyKey '$key' was found on $($params.Firewall)."
+            }
+
+            if ($item.Overridden -eq $Overridden) {
+                Write-Verbose "Set-SfosHealthCheckOverride: health check '$key' already has Overridden = $Overridden on $($params.Firewall); nothing to do."
+                continue
+            }
+
+            if (-not $PSCmdlet.ShouldProcess("Health check '$key' on $($params.Firewall)", $actionText)) {
+                continue
+            }
+
+            $body = @{ overriddenStatus = $desiredOverriddenStatus }
+
+            try {
+                $result = Invoke-SfosWebAdminRestRequest -WebAdminSession $webAdmin -Path "/firewall-health-check/policies/$($item.Id)" -Method Patch -Body $body -ErrorAction Stop
+            }
+            catch {
+                throw "Failed to update the override for health check '$key' on $($params.Firewall): $($_.Exception.Message)"
+            }
+
+            $resultOverriddenStatus = $null
+            if ($result.PSObject.Properties.Match('overriddenStatus').Count -gt 0) {
+                $resultOverriddenStatus = $result.overriddenStatus
+            }
+            if ([string]$resultOverriddenStatus -ne [string]$desiredOverriddenStatus) {
+                throw "Updating the override for health check '$key' on $($params.Firewall) did not take effect: the appliance reports overriddenStatus = '$resultOverriddenStatus' after the request."
+            }
+        }
+    }
+}
+
+#endregion
+
+#region ServiceStatus
+
+<#
+.SYNOPSIS
+    Retrieves the running status of the Sophos Firewall's internal services.
+
+.DESCRIPTION
+    Returns the current state of every internal service the appliance runs (for example
+    IPSEngine, Antivirus, WebServer), or, with -Overall, a single summarised health value for
+    the whole appliance. This is the same status the web admin console shows on its dashboard
+    service status widget. The data does not come from the Sophos Firewall XML API: it is read
+    through the appliance's undocumented web admin console interface, the same one the console
+    itself uses to build that widget. Because the vendor does not document this interface, it
+    can change or break on a firmware update without notice. The cmdlet only reads; nothing on
+    the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly.
+
+.PARAMETER Overall
+    Optional. Returns a single object with the appliance's overall service health instead of
+    the per-service list.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. Without -Overall: one object per service, with
+    the properties Name, Status (for example RUNNING, DEAD, FROZEN or STOPPED, exactly as
+    reported by the appliance) and Managed (whether the service is one an administrator can
+    start or stop, as opposed to one the appliance manages internally), sorted by Name. Returns
+    an empty array, never $null, if the appliance reports no services. With -Overall: a single
+    object with Status (ok, warning or alert) and RawValue (the appliance's own numeric code, as
+    a string, before it was mapped to Status).
+
+.EXAMPLE
+    Get-SfosServiceStatus | Where-Object Status -ne 'RUNNING'
+
+    Lists every service that is not currently running.
+
+.EXAMPLE
+    Get-SfosServiceStatus -Overall
+
+    Shows the appliance's overall service health as a single ok/warning/alert value.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosSystemGraph
+#>
+function Get-SfosServiceStatus {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [switch]$Overall,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    # svr_status is the appliance's own overall health rollup; svr_status_list is the per-service
+    # detail behind it. Both are reqmode values of the same widget and neither answers at all
+    # without the request being marked as an AJAX call - see Invoke-SfosWebAdminRequest.
+    $reqMode = if ($Overall) { 'svr_status' } else { 'svr_status_list' }
+    $json = "{`"reqmode`":`"$reqMode`"}"
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1329 -Json $json -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the service status from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('opcodeMessage').Count -eq 0) {
+        throw "Failed to read the service status from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    if ($Overall) {
+        $rawValue = [string]$response.opcodeMessage
+        $statusMap = @{ '1' = 'ok'; '2' = 'warning'; '3' = 'alert' }
+        if (-not $statusMap.ContainsKey($rawValue)) {
+            throw "Failed to read the overall service status from $($params.Firewall): unrecognised value '$rawValue'. The interface may have changed."
+        }
+
+        return [PSCustomObject]@{
+            Status   = $statusMap[$rawValue]
+            RawValue = $rawValue
+        }
+    }
+
+    # opcodeMessage is itself a JSON string here, one object per service keyed by service name -
+    # it has to be parsed a second time.
+    $serviceMap = $null
+    try {
+        $serviceMap = [string]$response.opcodeMessage | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the service status list from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    $services = @(
+        foreach ($property in $serviceMap.PSObject.Properties) {
+            $entry = $property.Value
+            [PSCustomObject]@{
+                Name    = [string]$entry.name
+                Status  = [string]$entry.status
+                Managed = [bool]$entry.managed
+            }
+        }
+    )
+
+    return @($services | Sort-Object -Property Name)
+}
+
+#endregion
+
+#region SystemGraph
+
+<#
+.SYNOPSIS
+    Retrieves one of the Sophos Firewall dashboard's system usage graphs.
+
+.DESCRIPTION
+    Returns the data points behind one of the appliance's own dashboard graphs - CPU usage,
+    memory usage, load average, policy-wise connections, policy-wise data transfer, or total WAN
+    data transfer by zone - for a chosen time range, exactly as the web admin console itself
+    renders them. Each graph can carry more than one data series (for example CPU usage reports
+    both a "User" and a "SystemConfiguration" series); this cmdlet returns one object per series.
+    The data does not come from the Sophos Firewall XML API: it is read through the appliance's
+    undocumented web admin console interface, the same one the console itself uses to build its
+    dashboard graphs. Because the vendor does not document this interface, it can change or break
+    on a firmware update without notice. The cmdlet only reads; nothing on the firewall is
+    changed. It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly.
+
+.PARAMETER Type
+    Required. The graph to retrieve: cpu, memory, loadavg, policyconn, policydata or zone_total.
+
+.PARAMETER Period
+    Optional. The time range the graph covers: hourly, weekly, monthly or yearly. Default
+    hourly.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    logging in. Without this switch, this cmdlet fails on an appliance that shows a login
+    disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. One object per data series, with the properties
+    Type, Period, Series (the series label, for example User or Free, with the appliance's own
+    "Language." prefix removed), Unit (for example byte, or an empty string when the appliance
+    reports none), Min, Max, Average and Current (all [double]), LastReadTime (a [datetime] with
+    Kind Unspecified - this is the appliance's own clock, not the calling machine's), Interval
+    (the [timespan] between two data points), Values (the series' own data points, oldest first,
+    as [double[]]), and TotalMemory (the appliance's total physical memory in bytes as a [long];
+    populated only for -Type memory, $null for every other graph).
+
+.EXAMPLE
+    Get-SfosSystemGraph -Type cpu -Period hourly
+
+    Reads the last hour of CPU usage, one object per CPU usage series.
+
+.EXAMPLE
+    (Get-SfosSystemGraph -Type memory -Period weekly | Where-Object Series -eq 'Free').Values
+
+    Reads the last week of free memory values as a plain array of bytes.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosServiceStatus
+#>
+function Get-SfosSystemGraph {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('cpu', 'memory', 'loadavg', 'policyconn', 'policydata', 'zone_total')]
+        [string]$Type,
+
+        [ValidateSet('hourly', 'weekly', 'monthly', 'yearly')]
+        [string]$Period = 'hourly',
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $json = "{`"graph`":[`"$Type`"],`"time`":[`"$Period`"],`"filter`":[`"NA`"]}"
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 557 -Json $json -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the '$Type' system graph from $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    $xmlDoc = $null
+    try {
+        $xmlDoc = [xml]$response
+    }
+    catch {
+        throw "Failed to read the '$Type' system graph from $($params.Firewall): the web admin interface did not answer with the expected XML. The interface may have changed."
+    }
+
+    $chart = $xmlDoc.SelectSingleNode('/root/chart')
+    $xaxis = $null
+    if ($chart) { $xaxis = $chart.SelectSingleNode('xaxis') }
+    $sets = @()
+    if ($xaxis) { $sets = @($chart.SelectNodes('yaxis/set')) }
+    if (-not $chart -or -not $xaxis -or $sets.Count -eq 0) {
+        throw "Failed to read the '$Type' system graph from $($params.Firewall): the web admin interface answered without the expected data. The interface may have changed."
+    }
+
+    # lastreadtime carries no time zone: it is the appliance's own clock, not the calling
+    # machine's, so it is kept as Kind Unspecified rather than assumed local or UTC.
+    $lastReadTime = [datetime]::MinValue
+    $parsedTime = [datetime]::TryParseExact([string]$xaxis.lastreadtime, 'yyyy-MM-dd HH:mm:ss',
+        [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$lastReadTime)
+    if (-not $parsedTime) {
+        throw "Failed to read the '$Type' system graph from $($params.Firewall): could not parse the appliance's lastreadtime value '$($xaxis.lastreadtime)'. The interface may have changed."
+    }
+    $lastReadTime = [datetime]::SpecifyKind($lastReadTime, [DateTimeKind]::Unspecified)
+
+    $interval = [timespan]::Zero
+    [void][timespan]::TryParse([string]$xaxis.duration, [Globalization.CultureInfo]::InvariantCulture, [ref]$interval)
+
+    $totalMemory = $null
+    if ($chart.Attributes['total_mem']) {
+        $totalMemory = [long]$chart.Attributes['total_mem'].Value
+    }
+
+    foreach ($set in $sets) {
+        # A set's data points can be split across several <x> blocks; they are concatenated in
+        # document order, which is the order SelectNodes returns them in.
+        [double[]]$values = @(
+            foreach ($xNode in @($set.SelectNodes('x'))) {
+                $text = ([string]$xNode.InnerText).Trim().Trim('[', ']')
+                if ($text) {
+                    $text -split ',' | ForEach-Object { [double]$_ }
+                }
+            }
+        )
+
+        [PSCustomObject]@{
+            Type         = $Type
+            Period       = $Period
+            Series       = [string]$set.label -replace '^Language\.', ''
+            Unit         = [string]$set.format
+            Min          = [double]$set.min
+            Max          = [double]$set.max
+            Average      = [double]$set.average
+            Current      = [double]$set.current
+            LastReadTime = $lastReadTime
+            Interval     = $interval
+            Values       = $values
+            TotalMemory  = $totalMemory
         }
     }
 }

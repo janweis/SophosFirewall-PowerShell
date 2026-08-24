@@ -146,6 +146,7 @@ independently of the tar structure.
 | `ConvertFrom-SfosArchive` | Reads the tar archive returned by Certificate, CertificateAuthority, CRL and FormTemplate instead of XML. |
 | `Connect-SfosWebAdmin` | Logs into the web admin interface (Web Admin Console - not the XML API, not the appliance's CLI console) and returns a session context. Undocumented and firmware-bound - see its own help before using it. |
 | `Invoke-SfosWebAdminRequest` | Sends one request to the web admin interface's controller. Undocumented and firmware-bound - see its own help before using it. |
+| `Invoke-SfosWebAdminRestRequest` | Sends one request to the web admin interface's own REST API, a separate transport used by a handful of screens for reading and writing the same resource. Undocumented and firmware-bound - see its own help before using it. |
 | `Connect-SfosCliConsole` | Opens a session on the appliance's own CLI console (reached through the web admin interface's "Console" entry) and returns its context. Undocumented and firmware-bound - see its own help before using it. |
 | `Send-SfosCliInput` | Sends one piece of input - text or a named key - to an open CLI console session. |
 | `Receive-SfosCliOutput` | Collects pending output from an open CLI console session. |
