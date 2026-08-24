@@ -16,7 +16,7 @@
     own CLI console reached through that same web admin interface - see their own help before
     using any of them.
 
-    Total Functions: 26 (16 exported, 10 internal helpers) - see README.md for the full
+    Total Functions: 27 (16 exported, 11 internal helpers) - see README.md for the full
     cmdlet table.
 
     API reference:
