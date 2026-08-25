@@ -1152,6 +1152,16 @@ function Connect-SfosFirewall {
     currently the default one. -Session accepts the session object itself, so
     Get-SfosSession | Disconnect-SfosFirewall works directly.
 
+    This cmdlet never contacts the firewall. The XML management API keeps no server-side
+    session for a request: every call carries the user name and password inline in its own
+    <Login> element, there is no session cookie or token in any response, and repeated calls
+    with the same credentials succeed without limit [measured against a live appliance,
+    SFOS 22.0]. There is consequently nothing on the appliance to close. The only "Logout"
+    operation in the API reference, LiveUserLogout under CONFIGURE > Authentication, does not
+    end the API connection itself - it uses an administrator's credentials to force-end a
+    different, unrelated session: that of a live network user authenticated through captive
+    portal or hotspot. Calling it here would misrepresent what this cmdlet does.
+
 .EXAMPLE
     Disconnect-SfosFirewall
 
@@ -1184,7 +1194,10 @@ function Connect-SfosFirewall {
 function Disconnect-SfosFirewall {
     # PSUseShouldProcessForStateChangingFunctions is suppressed on purpose. Disconnecting drops
     # session data held in this process; the firewall is never contacted, so there is nothing
-    # for ShouldProcess to confirm.
+    # for ShouldProcess to confirm. Measured, not assumed - see .NOTES above: the XML API
+    # authenticates every request inline and keeps no server-side session, and the API
+    # reference's only logout operation (LiveUserLogout) ends a captive-portal user's session,
+    # not the API connection. There is nothing this cmdlet could send.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
     # PSReviewUnusedParameter: -All only selects the 'All' parameter set; $PSCmdlet.ParameterSetName
     # drives the body, so the switch's value itself is never read once it has done that job.
