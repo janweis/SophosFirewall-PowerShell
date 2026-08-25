@@ -17,12 +17,12 @@
         connection parameters.
 
         The API element for a firewall rule is FirewallRule, even though the web admin and the
-        documentation call the same object a security policy. Only PolicyType Network is
-        supported; PolicyType User and HTTPBased are documented but not implemented. A rule
-        placed at Position Bottom is stored as After the last existing rule, so a later read
-        shows After, not Bottom.
+        documentation call the same object a security policy. All three policy types are
+        supported - Network, User and HTTPBased - each with its own builder cmdlet for the
+        policy subtree. A rule placed at Position Bottom is stored as After the last existing
+        rule, so a later read shows After, not Bottom.
 
-        Total Functions: 27 (21 exported, 6 internal helpers) - see README.md for the full
+        Total Functions: 41 (23 exported, 18 internal helpers) - see README.md for the full
         cmdlet table.
 
         .EXAMPLE
@@ -81,10 +81,176 @@
 # node is recognised by a code attribute, or by its parent having no <Name>; the six
 # <FirewallRule><Status>Enable</Status> siblings have neither, so they are read as data.
 #
-# PolicyType has three documented values: User, Network, HTTPBased, each with its own subtree
-# (UserPolicy, NetworkPolicy, HTTPBasedPolicy). Only the NetworkPolicy subtree is implemented.
-# Get-SfosFirewallRule returns the common top-level fields for any PolicyType; New- and
-# Set-SfosFirewallRule accept only PolicyType Network and reject the other two.
+# PolicyType has three values: Network, User and HTTPBased, each with its own subtree
+# (NetworkPolicy, UserPolicy, HTTPBasedPolicy). All three are implemented; Get-SfosFirewallRule
+# fills the property matching the rule's type and leaves the other two $null.
+#
+# A UserPolicy carries every NetworkPolicy field plus MatchIdentity, ShowCaptivePortal,
+# Identity, DataAccounting, WebFilterInternetScheme and ApplicationControlInternetScheme, so
+# both subtrees share one field builder.
+#
+# HostedAddress of an HTTPBasedPolicy takes the interface host the firewall itself keeps for
+# the listening interface, written with a leading hash (#Port2). An interface name without it,
+# an IP host or a plain address is refused with 501 and an empty InvalidParams list, and so is
+# an HTTPBasedPolicy without AccessPaths - the two conditions have to be met together.
+
+<#
+.SYNOPSIS
+    Builds an XML list wrapper for a policy subtree. Internal helper, not exported.
+
+.DESCRIPTION
+    Wraps the given values in one repeated child element inside a list element, escaping every
+    value. Returns an empty string when no value remains, so the caller can leave the wrapper
+    out entirely instead of sending it empty.
+
+.PARAMETER ListElement
+    Name of the surrounding list element, for example SourceZones. Pass an empty string to get
+    the repeated child elements without a wrapper.
+
+.PARAMETER ItemElement
+    Name of the repeated child element, for example Zone.
+
+.PARAMETER Value
+    The values to place in the list. Empty entries are skipped.
+#>
+function ConvertTo-SfosFirewallRuleListXml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$ListElement,
+
+        [Parameter(Mandatory)]
+        [string]$ItemElement,
+
+        [AllowNull()]
+        [object]$Value
+    )
+
+    $items = ''
+    foreach ($entry in @($Value)) {
+        if (-not $entry) {
+            continue
+        }
+        $items += "<$ItemElement>$(ConvertTo-SfosXmlEscaped -Text ([string]$entry))</$ItemElement>"
+    }
+
+    if (-not $items -or -not $ListElement) {
+        return $items
+    }
+
+    return "<$ListElement>$items</$ListElement>"
+}
+
+<#
+.SYNOPSIS
+    Builds the <Exclusions> XML of a NetworkPolicy or UserPolicy. Internal helper, not exported.
+
+.DESCRIPTION
+    Converts the five exclusion lists of a policy object into the Exclusions fragment. Returns
+    an empty string when every list is empty, so a rule without exclusions omits the element
+    instead of sending it empty.
+
+.PARAMETER Policy
+    Policy object with the ExclusionSourceZoneList, ExclusionDestinationZoneList,
+    ExclusionSourceNetworkList, ExclusionDestinationNetworkList and ExclusionServiceList
+    properties.
+#>
+function ConvertTo-SfosFirewallRuleExclusionsXml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$Policy
+    )
+
+    $inner = (ConvertTo-SfosFirewallRuleListXml -ListElement 'SourceZones' -ItemElement 'Zone' -Value $Policy.ExclusionSourceZoneList) +
+    (ConvertTo-SfosFirewallRuleListXml -ListElement 'DestinationZones' -ItemElement 'Zone' -Value $Policy.ExclusionDestinationZoneList) +
+    (ConvertTo-SfosFirewallRuleListXml -ListElement 'SourceNetworks' -ItemElement 'Network' -Value $Policy.ExclusionSourceNetworkList) +
+    (ConvertTo-SfosFirewallRuleListXml -ListElement 'DestinationNetworks' -ItemElement 'Network' -Value $Policy.ExclusionDestinationNetworkList) +
+    (ConvertTo-SfosFirewallRuleListXml -ListElement 'Services' -ItemElement 'Service' -Value $Policy.ExclusionServiceList)
+
+    if (-not $inner) {
+        return ''
+    }
+
+    return "<Exclusions>$inner</Exclusions>"
+}
+
+<#
+.SYNOPSIS
+    Builds the fields a NetworkPolicy and a UserPolicy share. Internal helper, not exported.
+
+.DESCRIPTION
+    Converts the traffic-matching and security fields both policy subtrees carry into the XML
+    fragment the firewall expects inside NetworkPolicy or UserPolicy. Every value is escaped
+    here. The list wrappers (SourceZones, SourceNetworks, DestinationZones,
+    DestinationNetworks, Services, Exclusions) are only emitted when the list is non-empty; a
+    rule with no source or destination zones omits the wrapper entirely rather than sending it
+    empty.
+
+.PARAMETER Policy
+    Policy object with Action, LogTraffic, SkipLocalDestined, SourceZoneList,
+    SourceNetworkList, DestinationZoneList, Schedule, ServiceList, DestinationNetworkList, the
+    five Exclusion lists, DSCPMarking, WebFilter, WebCategoryBaseQoSPolicy, BlockQuickQuic,
+    ScanVirus, ZeroDayProtection, ProxyMode, DecryptHTTPS, ApplicationControl,
+    ApplicationBaseQoSPolicy, IntrusionPrevention, NDRActiveThreatIntelligence,
+    TrafficShappingPolicy, ScanSMTP, ScanSMTPS, ScanIMAP, ScanIMAPS, ScanPOP3, ScanPOP3S,
+    ScanFTP, SourceSecurityHeartbeat, MinimumSourceHBPermitted, DestSecurityHeartbeat and
+    MinimumDestinationHBPermitted properties.
+#>
+function ConvertTo-SfosFirewallRuleTrafficPolicyFieldXml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$Policy
+    )
+
+    $actionEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.Action)
+    $logTrafficEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.LogTraffic)
+    $skipLocalEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.SkipLocalDestined)
+    $scheduleEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.Schedule)
+    $dscpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.DSCPMarking)
+    $webFilterEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.WebFilter)
+    $webQosEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.WebCategoryBaseQoSPolicy)
+    $blockQuicEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.BlockQuickQuic)
+    $scanVirusEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanVirus)
+    $zeroDayEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ZeroDayProtection)
+    $proxyModeEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ProxyMode)
+    $decryptHttpsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.DecryptHTTPS)
+    $appControlEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ApplicationControl)
+    $appQosEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ApplicationBaseQoSPolicy)
+    $ipsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.IntrusionPrevention)
+    $ndrEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.NDRActiveThreatIntelligence)
+    # Wire element is misspelled "TrafficShappingPolicy" (extra 'p') on a live firewall,
+    # unlike the correctly spelled "TrafficShapingPolicy" in the vendor doc's attribute
+    # table; sending the documented name would land on an unknown element and the field
+    # would not be set. The wire spelling wins. HTTPBasedPolicy is the exception - that
+    # subtree really does carry TrafficShapingPolicy.
+    $trafficShapingEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.TrafficShappingPolicy)
+    $scanSmtpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanSMTP)
+    $scanSmtpsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanSMTPS)
+    $scanImapEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanIMAP)
+    $scanImapsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanIMAPS)
+    $scanPop3Esc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanPOP3)
+    $scanPop3sEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanPOP3S)
+    $scanFtpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.ScanFTP)
+    $srcHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.SourceSecurityHeartbeat)
+    $minSrcHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.MinimumSourceHBPermitted)
+    $dstHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.DestSecurityHeartbeat)
+    $minDstHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Policy.MinimumDestinationHBPermitted)
+
+    $sourceZonesXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'SourceZones' -ItemElement 'Zone' -Value $Policy.SourceZoneList
+    $sourceNetworksXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'SourceNetworks' -ItemElement 'Network' -Value $Policy.SourceNetworkList
+    $destZonesXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'DestinationZones' -ItemElement 'Zone' -Value $Policy.DestinationZoneList
+    $servicesXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'Services' -ItemElement 'Service' -Value $Policy.ServiceList
+    $destNetworksXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'DestinationNetworks' -ItemElement 'Network' -Value $Policy.DestinationNetworkList
+    $exclusionsXml = ConvertTo-SfosFirewallRuleExclusionsXml -Policy $Policy
+
+    return "<Action>$actionEsc</Action><LogTraffic>$logTrafficEsc</LogTraffic><SkipLocalDestined>$skipLocalEsc</SkipLocalDestined>$sourceZonesXml$sourceNetworksXml$destZonesXml<Schedule>$scheduleEsc</Schedule>$servicesXml$destNetworksXml$exclusionsXml<DSCPMarking>$dscpEsc</DSCPMarking><WebFilter>$webFilterEsc</WebFilter><WebCategoryBaseQoSPolicy>$webQosEsc</WebCategoryBaseQoSPolicy><BlockQuickQuic>$blockQuicEsc</BlockQuickQuic><ScanVirus>$scanVirusEsc</ScanVirus><ZeroDayProtection>$zeroDayEsc</ZeroDayProtection><ProxyMode>$proxyModeEsc</ProxyMode><DecryptHTTPS>$decryptHttpsEsc</DecryptHTTPS><ApplicationControl>$appControlEsc</ApplicationControl><ApplicationBaseQoSPolicy>$appQosEsc</ApplicationBaseQoSPolicy><IntrusionPrevention>$ipsEsc</IntrusionPrevention><NDRActiveThreatIntelligence>$ndrEsc</NDRActiveThreatIntelligence><TrafficShappingPolicy>$trafficShapingEsc</TrafficShappingPolicy><ScanSMTP>$scanSmtpEsc</ScanSMTP><ScanSMTPS>$scanSmtpsEsc</ScanSMTPS><ScanIMAP>$scanImapEsc</ScanIMAP><ScanIMAPS>$scanImapsEsc</ScanIMAPS><ScanPOP3>$scanPop3Esc</ScanPOP3><ScanPOP3S>$scanPop3sEsc</ScanPOP3S><ScanFTP>$scanFtpEsc</ScanFTP><SourceSecurityHeartbeat>$srcHbEsc</SourceSecurityHeartbeat><MinimumSourceHBPermitted>$minSrcHbEsc</MinimumSourceHBPermitted><DestSecurityHeartbeat>$dstHbEsc</DestSecurityHeartbeat><MinimumDestinationHBPermitted>$minDstHbEsc</MinimumDestinationHBPermitted>"
+}
 
 <#
 .SYNOPSIS
@@ -93,20 +259,10 @@
 .DESCRIPTION
     Converts a NetworkPolicy object (as produced by New-SfosFirewallRuleNetworkPolicy or
     returned by Get-SfosFirewallRule) into the NetworkPolicy fragment the firewall expects
-    inside a FirewallRule entity. Every value is escaped here. The list wrappers (SourceZones,
-    SourceNetworks, DestinationZones, DestinationNetworks, Services) are only emitted when the
-    list is non-empty; a rule with no source or destination zones omits the wrapper entirely
-    rather than sending it empty.
+    inside a FirewallRule entity. Every value is escaped here.
 
 .PARAMETER NetworkPolicy
-    NetworkPolicy object with Action, LogTraffic, SkipLocalDestined, SourceZoneList,
-    SourceNetworkList, DestinationZoneList, Schedule, ServiceList, DestinationNetworkList,
-    DSCPMarking, WebFilter, WebCategoryBaseQoSPolicy, BlockQuickQuic, ScanVirus,
-    ZeroDayProtection, ProxyMode, DecryptHTTPS, ApplicationControl, ApplicationBaseQoSPolicy,
-    IntrusionPrevention, NDRActiveThreatIntelligence, TrafficShappingPolicy, ScanSMTP,
-    ScanSMTPS, ScanIMAP, ScanIMAPS, ScanPOP3, ScanPOP3S, ScanFTP, SourceSecurityHeartbeat,
-    MinimumSourceHBPermitted, DestSecurityHeartbeat and MinimumDestinationHBPermitted
-    properties.
+    NetworkPolicy object with the property shape Get-SfosFirewallRule returns.
 #>
 function ConvertTo-SfosFirewallRuleNetworkPolicyXml {
     [CmdletBinding()]
@@ -116,100 +272,353 @@ function ConvertTo-SfosFirewallRuleNetworkPolicyXml {
         [PSCustomObject]$NetworkPolicy
     )
 
-    $actionEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.Action)
-    $logTrafficEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.LogTraffic)
-    $skipLocalEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.SkipLocalDestined)
-    $scheduleEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.Schedule)
-    $dscpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.DSCPMarking)
-    $webFilterEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.WebFilter)
-    $webQosEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.WebCategoryBaseQoSPolicy)
-    $blockQuicEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.BlockQuickQuic)
-    $scanVirusEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanVirus)
-    $zeroDayEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ZeroDayProtection)
-    $proxyModeEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ProxyMode)
-    $decryptHttpsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.DecryptHTTPS)
-    $appControlEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ApplicationControl)
-    $appQosEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ApplicationBaseQoSPolicy)
-    $ipsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.IntrusionPrevention)
-    $ndrEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.NDRActiveThreatIntelligence)
-    # Wire element is misspelled "TrafficShappingPolicy" (extra 'p') on a live firewall,
-    # unlike the correctly spelled "TrafficShapingPolicy" in the vendor doc's attribute
-    # table; sending the documented name would land on an unknown element and the field
-    # would not be set. The wire spelling wins.
-    $trafficShapingEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.TrafficShappingPolicy)
-    $scanSmtpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanSMTP)
-    $scanSmtpsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanSMTPS)
-    $scanImapEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanIMAP)
-    $scanImapsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanIMAPS)
-    $scanPop3Esc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanPOP3)
-    $scanPop3sEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanPOP3S)
-    $scanFtpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.ScanFTP)
-    $srcHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.SourceSecurityHeartbeat)
-    $minSrcHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.MinimumSourceHBPermitted)
-    $dstHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.DestSecurityHeartbeat)
-    $minDstHbEsc = ConvertTo-SfosXmlEscaped -Text ([string]$NetworkPolicy.MinimumDestinationHBPermitted)
+    return "<NetworkPolicy>$(ConvertTo-SfosFirewallRuleTrafficPolicyFieldXml -Policy $NetworkPolicy)</NetworkPolicy>"
+}
 
-    $sourceZonesXml = ''
-    $zoneItems = ''
-    foreach ($zone in @($NetworkPolicy.SourceZoneList)) {
-        if (-not $zone) {
+<#
+.SYNOPSIS
+    Builds the <UserPolicy> XML for a FirewallRule. Internal helper, not exported.
+
+.DESCRIPTION
+    Converts a UserPolicy object (as produced by New-SfosFirewallRuleUserPolicy or returned by
+    Get-SfosFirewallRule) into the UserPolicy fragment the firewall expects inside a
+    FirewallRule entity. A UserPolicy carries every NetworkPolicy field plus the identity
+    fields; the Identity wrapper is only emitted when at least one member is present.
+
+.PARAMETER UserPolicy
+    UserPolicy object with the property shape Get-SfosFirewallRule returns.
+#>
+function ConvertTo-SfosFirewallRuleUserPolicyXml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$UserPolicy
+    )
+
+    $sharedXml = ConvertTo-SfosFirewallRuleTrafficPolicyFieldXml -Policy $UserPolicy
+
+    $matchIdentityEsc = ConvertTo-SfosXmlEscaped -Text ([string]$UserPolicy.MatchIdentity)
+    $captivePortalEsc = ConvertTo-SfosXmlEscaped -Text ([string]$UserPolicy.ShowCaptivePortal)
+    $dataAccountingEsc = ConvertTo-SfosXmlEscaped -Text ([string]$UserPolicy.DataAccounting)
+    $webSchemeEsc = ConvertTo-SfosXmlEscaped -Text ([string]$UserPolicy.WebFilterInternetScheme)
+    $appSchemeEsc = ConvertTo-SfosXmlEscaped -Text ([string]$UserPolicy.ApplicationControlInternetScheme)
+    $identityXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'Identity' -ItemElement 'Member' -Value $UserPolicy.IdentityList
+
+    return "<UserPolicy>$sharedXml<MatchIdentity>$matchIdentityEsc</MatchIdentity><ShowCaptivePortal>$captivePortalEsc</ShowCaptivePortal><DataAccounting>$dataAccountingEsc</DataAccounting><WebFilterInternetScheme>$webSchemeEsc</WebFilterInternetScheme><ApplicationControlInternetScheme>$appSchemeEsc</ApplicationControlInternetScheme>$identityXml</UserPolicy>"
+}
+
+<#
+.SYNOPSIS
+    Builds the <HTTPBasedPolicy> XML for a FirewallRule. Internal helper, not exported.
+
+.DESCRIPTION
+    Converts an HTTPBasedPolicy object (as produced by New-SfosFirewallRuleHTTPBasedPolicy or
+    returned by Get-SfosFirewallRule) into the HTTPBasedPolicy fragment the firewall expects
+    inside a FirewallRule entity. Every value is escaped here. Site path routes and exceptions
+    are written back complete, so an update preserves the paths and exceptions that were read
+    from the rule.
+
+.PARAMETER HTTPBasedPolicy
+    HTTPBasedPolicy object with the property shape Get-SfosFirewallRule returns.
+#>
+function ConvertTo-SfosFirewallRuleHTTPBasedPolicyXml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$HTTPBasedPolicy
+    )
+
+    $hostedAddressEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.HostedAddress)
+    $httpsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.HTTPS)
+    $certificateEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.Certificate)
+    $listenPortEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.ListenPort)
+    $redirectHttpEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.RedirectHTTP)
+    $protocolSecurityEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.ProtocolSecurity)
+    $compressionEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.CompressionSupport)
+    $rewriteHtmlEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.RewriteHTML)
+    $rewriteCookiesEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.RewriteCookies)
+    $passHostHeaderEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.PassHostHeader)
+    $ipsEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.IntrusionPrevention)
+    $ndrEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.NDRActiveThreatIntelligence)
+    # Spelled correctly here, unlike the TrafficShappingPolicy element of NetworkPolicy and
+    # UserPolicy. Each spelling is the wire form of its own subtree.
+    $trafficShapingEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.TrafficShapingPolicy)
+    $responseFieldSizeEsc = ConvertTo-SfosXmlEscaped -Text ([string]$HTTPBasedPolicy.ResponseFieldSize)
+
+    $domainsXml = ConvertTo-SfosFirewallRuleListXml -ListElement 'Domains' -ItemElement 'Domain' -Value $HTTPBasedPolicy.DomainList
+
+    $accessPathItems = ''
+    foreach ($accessPath in @($HTTPBasedPolicy.AccessPathList)) {
+        if (-not $accessPath) {
             continue
         }
-        $zoneItems += "<Zone>$(ConvertTo-SfosXmlEscaped -Text $zone)</Zone>"
-    }
-    if ($zoneItems) {
-        $sourceZonesXml = "<SourceZones>$zoneItems</SourceZones>"
+
+        $pathXml = ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'path' -Value $accessPath.Path
+        if (-not $pathXml) {
+            throw "The HTTPBasedPolicy access path list contains an entry without a Path value. Every site path route needs a Path, for example '/'."
+        }
+
+        $accessPathInner = $pathXml
+        $accessPathInner += ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'backend' -Value $accessPath.Backend
+        $accessPathInner += "<be_path>$(ConvertTo-SfosXmlEscaped -Text ([string]$accessPath.BackendPath))</be_path>"
+        $accessPathInner += "<auth_profile>$(ConvertTo-SfosXmlEscaped -Text ([string]$accessPath.AuthenticationProfile))</auth_profile>"
+        $accessPathInner += ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'allowed_networks' -Value $accessPath.AllowedNetworkList
+        $accessPathInner += ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'denied_networks' -Value $accessPath.DeniedNetworkList
+        $accessPathInner += ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'blocked_countries' -Value $accessPath.BlockedCountryList
+        $accessPathInner += "<block_unknown_country>$(ConvertTo-SfosXmlEscaped -Text ([string]$accessPath.BlockUnknownCountry))</block_unknown_country>"
+        $accessPathInner += "<stickysession_status>$(ConvertTo-SfosXmlEscaped -Text ([string]$accessPath.StickySessionStatus))</stickysession_status>"
+        $accessPathInner += "<hot_standby>$(ConvertTo-SfosXmlEscaped -Text ([string]$accessPath.HotStandby))</hot_standby>"
+        $accessPathInner += "<websocket_passthrough>$(ConvertTo-SfosXmlEscaped -Text ([string]$accessPath.WebsocketPassthrough))</websocket_passthrough>"
+
+        $accessPathItems += "<AccessPath>$accessPathInner</AccessPath>"
     }
 
-    $sourceNetworksXml = ''
-    $netItems = ''
-    foreach ($net in @($NetworkPolicy.SourceNetworkList)) {
-        if (-not $net) {
+    $accessPathsXml = ''
+    if ($accessPathItems) {
+        $accessPathsXml = "<AccessPaths>$accessPathItems</AccessPaths>"
+    }
+
+    $exceptionItems = ''
+    foreach ($exception in @($HTTPBasedPolicy.ExceptionList)) {
+        if (-not $exception) {
             continue
         }
-        $netItems += "<Network>$(ConvertTo-SfosXmlEscaped -Text $net)</Network>"
-    }
-    if ($netItems) {
-        $sourceNetworksXml = "<SourceNetworks>$netItems</SourceNetworks>"
+
+        $exceptionInner = ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'path' -Value $exception.PathList
+        $exceptionInner += ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'source' -Value $exception.SourceList
+        $exceptionInner += "<op>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.Operator))</op>"
+        $exceptionInner += ConvertTo-SfosFirewallRuleListXml -ListElement '' -ItemElement 'skip_threats_filter_categories' -Value $exception.SkipThreatFilterCategoryList
+        $exceptionInner += "<skipav>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipAntiVirus))</skipav>"
+        $exceptionInner += "<skipbadclients>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipBadClients))</skipbadclients>"
+        $exceptionInner += "<skipcookie>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipCookieSigning))</skipcookie>"
+        $exceptionInner += "<skipform>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipFormHardening))</skipform>"
+        $exceptionInner += "<skipurl>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipUrlHardening))</skipurl>"
+        $exceptionInner += "<skiphtmlrewrite>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipHtmlRewrite))</skiphtmlrewrite>"
+        $exceptionInner += "<skipform_missingtoken>$(ConvertTo-SfosXmlEscaped -Text ([string]$exception.SkipFormMissingToken))</skipform_missingtoken>"
+
+        $exceptionItems += "<Exception>$exceptionInner</Exception>"
     }
 
-    $destZonesXml = ''
-    $dstZoneItems = ''
-    foreach ($zone in @($NetworkPolicy.DestinationZoneList)) {
-        if (-not $zone) {
-            continue
+    $exceptionsXml = ''
+    if ($exceptionItems) {
+        $exceptionsXml = "<Exceptions>$exceptionItems</Exceptions>"
+    }
+
+    return "<HTTPBasedPolicy><HostedAddress>$hostedAddressEsc</HostedAddress><HTTPS>$httpsEsc</HTTPS><Certificate>$certificateEsc</Certificate><ListenPort>$listenPortEsc</ListenPort><RedirectHTTP>$redirectHttpEsc</RedirectHTTP>$domainsXml$accessPathsXml$exceptionsXml<ProtocolSecurity>$protocolSecurityEsc</ProtocolSecurity><CompressionSupport>$compressionEsc</CompressionSupport><RewriteHTML>$rewriteHtmlEsc</RewriteHTML><RewriteCookies>$rewriteCookiesEsc</RewriteCookies><PassHostHeader>$passHostHeaderEsc</PassHostHeader><IntrusionPrevention>$ipsEsc</IntrusionPrevention><NDRActiveThreatIntelligence>$ndrEsc</NDRActiveThreatIntelligence><TrafficShapingPolicy>$trafficShapingEsc</TrafficShapingPolicy><ResponseFieldSize>$responseFieldSizeEsc</ResponseFieldSize></HTTPBasedPolicy>"
+}
+
+<#
+.SYNOPSIS
+    Reads a list of element values out of a policy node. Internal helper, not exported.
+
+.DESCRIPTION
+    Returns the text of every element the relative XPath selects, as a string array. Returns an
+    empty array when the node or the elements are absent, so a missing list never becomes $null.
+
+.PARAMETER Node
+    The XML element to read from.
+
+.PARAMETER XPath
+    Relative XPath of the elements to read, for example SourceZones/Zone.
+#>
+function Get-SfosFirewallRuleNodeValueList {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [AllowNull()]
+        [System.Xml.XmlElement]$Node,
+
+        [Parameter(Mandatory)]
+        [string]$XPath
+    )
+
+    $values = @()
+    if ($null -ne $Node) {
+        foreach ($valueNode in @($Node.SelectNodes($XPath))) {
+            if ($valueNode.InnerText) {
+                $values += [string]$valueNode.InnerText
+            }
         }
-        $dstZoneItems += "<Zone>$(ConvertTo-SfosXmlEscaped -Text $zone)</Zone>"
-    }
-    if ($dstZoneItems) {
-        $destZonesXml = "<DestinationZones>$dstZoneItems</DestinationZones>"
     }
 
-    $servicesXml = ''
-    $svcItems = ''
-    foreach ($svc in @($NetworkPolicy.ServiceList)) {
-        if (-not $svc) {
-            continue
+    return [string[]]$values
+}
+
+<#
+.SYNOPSIS
+    Converts a NetworkPolicy or UserPolicy node into an object. Internal helper, not exported.
+
+.DESCRIPTION
+    Reads the fields a NetworkPolicy and a UserPolicy have in common out of the XML the
+    firewall returns and produces the object shape the builder cmdlets and the XML writers
+    expect. Missing lists become empty arrays, never $null.
+
+.PARAMETER PolicyNode
+    The NetworkPolicy or UserPolicy element of a FirewallRule.
+#>
+function ConvertFrom-SfosFirewallRuleTrafficPolicyNode {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Xml.XmlElement]$PolicyNode
+    )
+
+    return [PSCustomObject]@{
+        Action                          = [string]$PolicyNode.Action
+        LogTraffic                      = [string]$PolicyNode.LogTraffic
+        SkipLocalDestined               = [string]$PolicyNode.SkipLocalDestined
+        SourceZoneList                  = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'SourceZones/Zone'
+        SourceNetworkList               = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'SourceNetworks/Network'
+        DestinationZoneList             = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'DestinationZones/Zone'
+        Schedule                        = [string]$PolicyNode.Schedule
+        ServiceList                     = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Services/Service'
+        DestinationNetworkList          = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'DestinationNetworks/Network'
+        ExclusionSourceZoneList         = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Exclusions/SourceZones/Zone'
+        ExclusionSourceNetworkList      = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Exclusions/SourceNetworks/Network'
+        ExclusionDestinationZoneList    = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Exclusions/DestinationZones/Zone'
+        ExclusionDestinationNetworkList = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Exclusions/DestinationNetworks/Network'
+        ExclusionServiceList            = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Exclusions/Services/Service'
+        DSCPMarking                     = [string]$PolicyNode.DSCPMarking
+        WebFilter                       = [string]$PolicyNode.WebFilter
+        WebCategoryBaseQoSPolicy        = [string]$PolicyNode.WebCategoryBaseQoSPolicy
+        BlockQuickQuic                  = [string]$PolicyNode.BlockQuickQuic
+        ScanVirus                       = [string]$PolicyNode.ScanVirus
+        ZeroDayProtection               = [string]$PolicyNode.ZeroDayProtection
+        ProxyMode                       = [string]$PolicyNode.ProxyMode
+        DecryptHTTPS                    = [string]$PolicyNode.DecryptHTTPS
+        ApplicationControl              = [string]$PolicyNode.ApplicationControl
+        ApplicationBaseQoSPolicy        = [string]$PolicyNode.ApplicationBaseQoSPolicy
+        IntrusionPrevention             = [string]$PolicyNode.IntrusionPrevention
+        NDRActiveThreatIntelligence     = [string]$PolicyNode.NDRActiveThreatIntelligence
+        # See ConvertTo-SfosFirewallRuleTrafficPolicyFieldXml: the wire element is
+        # genuinely misspelled "TrafficShappingPolicy" on this firewall.
+        TrafficShappingPolicy           = [string]$PolicyNode.TrafficShappingPolicy
+        ScanSMTP                        = [string]$PolicyNode.ScanSMTP
+        ScanSMTPS                       = [string]$PolicyNode.ScanSMTPS
+        ScanIMAP                        = [string]$PolicyNode.ScanIMAP
+        ScanIMAPS                       = [string]$PolicyNode.ScanIMAPS
+        ScanPOP3                        = [string]$PolicyNode.ScanPOP3
+        ScanPOP3S                       = [string]$PolicyNode.ScanPOP3S
+        ScanFTP                         = [string]$PolicyNode.ScanFTP
+        SourceSecurityHeartbeat         = [string]$PolicyNode.SourceSecurityHeartbeat
+        MinimumSourceHBPermitted        = [string]$PolicyNode.MinimumSourceHBPermitted
+        DestSecurityHeartbeat           = [string]$PolicyNode.DestSecurityHeartbeat
+        MinimumDestinationHBPermitted   = [string]$PolicyNode.MinimumDestinationHBPermitted
+    }
+}
+
+<#
+.SYNOPSIS
+    Converts a UserPolicy node into an object. Internal helper, not exported.
+
+.DESCRIPTION
+    Reads a UserPolicy element into the object shape New-SfosFirewallRuleUserPolicy produces:
+    every NetworkPolicy field plus the identity fields.
+
+.PARAMETER PolicyNode
+    The UserPolicy element of a FirewallRule.
+#>
+function ConvertFrom-SfosFirewallRuleUserPolicyNode {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Xml.XmlElement]$PolicyNode
+    )
+
+    $policy = ConvertFrom-SfosFirewallRuleTrafficPolicyNode -PolicyNode $PolicyNode
+
+    Add-Member -InputObject $policy -MemberType NoteProperty -Name 'MatchIdentity' -Value ([string]$PolicyNode.MatchIdentity)
+    Add-Member -InputObject $policy -MemberType NoteProperty -Name 'ShowCaptivePortal' -Value ([string]$PolicyNode.ShowCaptivePortal)
+    Add-Member -InputObject $policy -MemberType NoteProperty -Name 'DataAccounting' -Value ([string]$PolicyNode.DataAccounting)
+    Add-Member -InputObject $policy -MemberType NoteProperty -Name 'WebFilterInternetScheme' -Value ([string]$PolicyNode.WebFilterInternetScheme)
+    Add-Member -InputObject $policy -MemberType NoteProperty -Name 'ApplicationControlInternetScheme' -Value ([string]$PolicyNode.ApplicationControlInternetScheme)
+    Add-Member -InputObject $policy -MemberType NoteProperty -Name 'IdentityList' -Value (Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Identity/Member')
+
+    return $policy
+}
+
+<#
+.SYNOPSIS
+    Converts an HTTPBasedPolicy node into an object. Internal helper, not exported.
+
+.DESCRIPTION
+    Reads an HTTPBasedPolicy element into the object shape New-SfosFirewallRuleHTTPBasedPolicy
+    produces, including the site path routes and the exception list, so a Set-SfosFirewallRule
+    can write them back unchanged.
+
+.PARAMETER PolicyNode
+    The HTTPBasedPolicy element of a FirewallRule.
+#>
+function ConvertFrom-SfosFirewallRuleHTTPBasedPolicyNode {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Xml.XmlElement]$PolicyNode
+    )
+
+    $accessPaths = @()
+    foreach ($pathNode in @($PolicyNode.SelectNodes('AccessPaths/AccessPath'))) {
+        $accessPaths += [PSCustomObject]@{
+            Path                  = Get-SfosFirewallRuleNodeValueList -Node $pathNode -XPath 'path'
+            Backend               = Get-SfosFirewallRuleNodeValueList -Node $pathNode -XPath 'backend'
+            BackendPath           = [string]$pathNode.be_path
+            AuthenticationProfile = [string]$pathNode.auth_profile
+            AllowedNetworkList    = Get-SfosFirewallRuleNodeValueList -Node $pathNode -XPath 'allowed_networks'
+            DeniedNetworkList     = Get-SfosFirewallRuleNodeValueList -Node $pathNode -XPath 'denied_networks'
+            BlockedCountryList    = Get-SfosFirewallRuleNodeValueList -Node $pathNode -XPath 'blocked_countries'
+            BlockUnknownCountry   = [string]$pathNode.block_unknown_country
+            StickySessionStatus   = [string]$pathNode.stickysession_status
+            HotStandby            = [string]$pathNode.hot_standby
+            WebsocketPassthrough  = [string]$pathNode.websocket_passthrough
         }
-        $svcItems += "<Service>$(ConvertTo-SfosXmlEscaped -Text $svc)</Service>"
-    }
-    if ($svcItems) {
-        $servicesXml = "<Services>$svcItems</Services>"
     }
 
-    $destNetworksXml = ''
-    $dstNetItems = ''
-    foreach ($net in @($NetworkPolicy.DestinationNetworkList)) {
-        if (-not $net) {
-            continue
+    $exceptions = @()
+    foreach ($exceptionNode in @($PolicyNode.SelectNodes('Exceptions/Exception'))) {
+        $exceptions += [PSCustomObject]@{
+            PathList                    = Get-SfosFirewallRuleNodeValueList -Node $exceptionNode -XPath 'path'
+            SourceList                  = Get-SfosFirewallRuleNodeValueList -Node $exceptionNode -XPath 'source'
+            Operator                    = [string]$exceptionNode.op
+            SkipThreatFilterCategoryList = Get-SfosFirewallRuleNodeValueList -Node $exceptionNode -XPath 'skip_threats_filter_categories'
+            SkipAntiVirus               = [string]$exceptionNode.skipav
+            SkipBadClients              = [string]$exceptionNode.skipbadclients
+            SkipCookieSigning           = [string]$exceptionNode.skipcookie
+            SkipFormHardening           = [string]$exceptionNode.skipform
+            SkipUrlHardening            = [string]$exceptionNode.skipurl
+            SkipHtmlRewrite             = [string]$exceptionNode.skiphtmlrewrite
+            SkipFormMissingToken        = [string]$exceptionNode.skipform_missingtoken
         }
-        $dstNetItems += "<Network>$(ConvertTo-SfosXmlEscaped -Text $net)</Network>"
-    }
-    if ($dstNetItems) {
-        $destNetworksXml = "<DestinationNetworks>$dstNetItems</DestinationNetworks>"
     }
 
-    return "<NetworkPolicy><Action>$actionEsc</Action><LogTraffic>$logTrafficEsc</LogTraffic><SkipLocalDestined>$skipLocalEsc</SkipLocalDestined>$sourceZonesXml$sourceNetworksXml$destZonesXml<Schedule>$scheduleEsc</Schedule>$servicesXml$destNetworksXml<DSCPMarking>$dscpEsc</DSCPMarking><WebFilter>$webFilterEsc</WebFilter><WebCategoryBaseQoSPolicy>$webQosEsc</WebCategoryBaseQoSPolicy><BlockQuickQuic>$blockQuicEsc</BlockQuickQuic><ScanVirus>$scanVirusEsc</ScanVirus><ZeroDayProtection>$zeroDayEsc</ZeroDayProtection><ProxyMode>$proxyModeEsc</ProxyMode><DecryptHTTPS>$decryptHttpsEsc</DecryptHTTPS><ApplicationControl>$appControlEsc</ApplicationControl><ApplicationBaseQoSPolicy>$appQosEsc</ApplicationBaseQoSPolicy><IntrusionPrevention>$ipsEsc</IntrusionPrevention><NDRActiveThreatIntelligence>$ndrEsc</NDRActiveThreatIntelligence><TrafficShappingPolicy>$trafficShapingEsc</TrafficShappingPolicy><ScanSMTP>$scanSmtpEsc</ScanSMTP><ScanSMTPS>$scanSmtpsEsc</ScanSMTPS><ScanIMAP>$scanImapEsc</ScanIMAP><ScanIMAPS>$scanImapsEsc</ScanIMAPS><ScanPOP3>$scanPop3Esc</ScanPOP3><ScanPOP3S>$scanPop3sEsc</ScanPOP3S><ScanFTP>$scanFtpEsc</ScanFTP><SourceSecurityHeartbeat>$srcHbEsc</SourceSecurityHeartbeat><MinimumSourceHBPermitted>$minSrcHbEsc</MinimumSourceHBPermitted><DestSecurityHeartbeat>$dstHbEsc</DestSecurityHeartbeat><MinimumDestinationHBPermitted>$minDstHbEsc</MinimumDestinationHBPermitted></NetworkPolicy>"
+    return [PSCustomObject]@{
+        HostedAddress               = [string]$PolicyNode.HostedAddress
+        HTTPS                       = [string]$PolicyNode.HTTPS
+        Certificate                 = [string]$PolicyNode.Certificate
+        ListenPort                  = [string]$PolicyNode.ListenPort
+        RedirectHTTP                = [string]$PolicyNode.RedirectHTTP
+        DomainList                  = Get-SfosFirewallRuleNodeValueList -Node $PolicyNode -XPath 'Domains/Domain'
+        AccessPathList              = [array]$accessPaths
+        ExceptionList               = [array]$exceptions
+        ProtocolSecurity            = [string]$PolicyNode.ProtocolSecurity
+        CompressionSupport          = [string]$PolicyNode.CompressionSupport
+        RewriteHTML                 = [string]$PolicyNode.RewriteHTML
+        RewriteCookies              = [string]$PolicyNode.RewriteCookies
+        PassHostHeader              = [string]$PolicyNode.PassHostHeader
+        IntrusionPrevention         = [string]$PolicyNode.IntrusionPrevention
+        NDRActiveThreatIntelligence = [string]$PolicyNode.NDRActiveThreatIntelligence
+        TrafficShapingPolicy        = [string]$PolicyNode.TrafficShapingPolicy
+        ResponseFieldSize           = [string]$PolicyNode.ResponseFieldSize
+        # Reported by the appliance, not configurable: whether the listening interface and the
+        # web servers behind the rule are currently reachable. Read here so the caller sees
+        # them; never sent back, because an update would only echo a stale state.
+        InterfaceUnavailable        = [string]$PolicyNode.InterfaceUnavailable
+        BackendsUnavailable         = [string]$PolicyNode.BackendsUnavailable
+    }
 }
 
 <#
@@ -227,15 +636,16 @@ function ConvertTo-SfosFirewallRuleNetworkPolicyXml {
     wants preserved, in particular Position, After and Before, before calling this function;
     nothing is read back here.
 
-    Only PolicyType Network is supported. Any other PolicyType throws rather than sending an
-    incomplete or empty subtree.
+    The subtree matching PolicyType is emitted: NetworkPolicy, UserPolicy or HTTPBasedPolicy.
+    A rule whose matching subtree is missing throws rather than sending an empty one, because
+    the firewall would answer 200 and store a rule that matches nothing.
 
 .PARAMETER Operation
     add or update, passed straight to the Set operation attribute.
 
 .PARAMETER Rule
     Fully resolved rule object with Name, Description, IPFamily, Status, Position, Section,
-    After, Before, PolicyType and NetworkPolicy properties.
+    After, Before, PolicyType and the policy subtree property matching PolicyType.
 #>
 function ConvertTo-SfosFirewallRuleXml {
     [CmdletBinding()]
@@ -248,10 +658,6 @@ function ConvertTo-SfosFirewallRuleXml {
         [Parameter(Mandatory)]
         [PSCustomObject]$Rule
     )
-
-    if ($Rule.PolicyType -ne 'Network') {
-        throw "PolicyType '$($Rule.PolicyType)' is not supported by this module - only 'Network' rules can be written. UserPolicy and HTTPBasedPolicy are documented by Sophos but not implemented here."
-    }
 
     $nameEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Rule.Name)
     $descEsc = ConvertTo-SfosXmlEscaped -Text ([string]$Rule.Description)
@@ -273,7 +679,29 @@ function ConvertTo-SfosFirewallRuleXml {
         $afterBeforeXml = "<Before><Name>$(ConvertTo-SfosXmlEscaped -Text ([string]$Rule.Before))</Name></Before>"
     }
 
-    $policyXml = ConvertTo-SfosFirewallRuleNetworkPolicyXml -NetworkPolicy $Rule.NetworkPolicy
+    switch ($Rule.PolicyType) {
+        'Network' {
+            if (-not $Rule.NetworkPolicy) {
+                throw "The FirewallRule object '$($Rule.Name)' has PolicyType Network but no NetworkPolicy. Build one with New-SfosFirewallRuleNetworkPolicy."
+            }
+            $policyXml = ConvertTo-SfosFirewallRuleNetworkPolicyXml -NetworkPolicy $Rule.NetworkPolicy
+        }
+        'User' {
+            if (-not $Rule.UserPolicy) {
+                throw "The FirewallRule object '$($Rule.Name)' has PolicyType User but no UserPolicy. Build one with New-SfosFirewallRuleUserPolicy."
+            }
+            $policyXml = ConvertTo-SfosFirewallRuleUserPolicyXml -UserPolicy $Rule.UserPolicy
+        }
+        'HTTPBased' {
+            if (-not $Rule.HTTPBasedPolicy) {
+                throw "The FirewallRule object '$($Rule.Name)' has PolicyType HTTPBased but no HTTPBasedPolicy. Build one with New-SfosFirewallRuleHTTPBasedPolicy."
+            }
+            $policyXml = ConvertTo-SfosFirewallRuleHTTPBasedPolicyXml -HTTPBasedPolicy $Rule.HTTPBasedPolicy
+        }
+        default {
+            throw "The FirewallRule object '$($Rule.Name)' has PolicyType '$($Rule.PolicyType)'. Only Network, User and HTTPBased exist."
+        }
+    }
 
     return @"
 <Set operation="$Operation">
@@ -342,8 +770,7 @@ function ConvertTo-SfosFirewallRuleXml {
 
 .PARAMETER AsXml
     Optional. Returns the raw XML elements sent by the firewall instead of PowerShell
-    objects. Useful to inspect the fields of a User or HTTPBased rule, which are not exposed
-    on the standard output.
+    objects, for troubleshooting.
 
 .INPUTS
     None. This cmdlet does not accept pipeline input.
@@ -351,14 +778,14 @@ function ConvertTo-SfosFirewallRuleXml {
 .OUTPUTS
     System.Management.Automation.PSCustomObject. One object per firewall rule, with the
     properties Name, Description, IPFamily, Status, Position, Section, After, Before,
-    PolicyType and NetworkPolicy. NetworkPolicy is $null unless PolicyType is Network.
-    Returns System.Xml.XmlElement when -AsXml is used, and an empty array when no rule
-    matches.
+    PolicyType, NetworkPolicy, UserPolicy and HTTPBasedPolicy. Returns
+    System.Xml.XmlElement when -AsXml is used, and an empty array when no rule matches.
 
 .NOTES
-    NetworkPolicy, which carries the actual match and action fields, is populated only for
-    PolicyType Network. For PolicyType User or HTTPBased it is $null and the rule's own
-    fields are visible only with -AsXml.
+    Only the policy property matching the rule's PolicyType is populated; the other two are
+    $null. A NetworkPolicy and a UserPolicy carry the match and action fields, a UserPolicy
+    additionally the identity fields; an HTTPBasedPolicy carries the web server publishing
+    fields, including its site path routes and exceptions.
 
     Status is the rule's own Enable/Disable flag, not an indicator of API success or failure.
 
@@ -454,65 +881,32 @@ function Get-SfosFirewallRule {
         $policyType = [string]$node.PolicyType
 
         $networkPolicy = $null
+        $userPolicy = $null
+        $httpBasedPolicy = $null
+
         if ($policyType -eq 'Network' -and $node.NetworkPolicy) {
-            $netNode = $node.NetworkPolicy
-
-            $sourceZones = [string[]]@($netNode.SourceZones | Select-Object -ExpandProperty Zone | Where-Object -FilterScript { $_ })
-            $sourceNetworks = [string[]]@($netNode.SourceNetworks | Select-Object -ExpandProperty Network | Where-Object -FilterScript { $_ })
-            $destZones = [string[]]@($netNode.DestinationZones | Select-Object -ExpandProperty Zone | Where-Object -FilterScript { $_ })
-            $services = [string[]]@($netNode.Services | Select-Object -ExpandProperty Service | Where-Object -FilterScript { $_ })
-            $destNetworks = [string[]]@($netNode.DestinationNetworks | Select-Object -ExpandProperty Network | Where-Object -FilterScript { $_ })
-
-            $networkPolicy = [PSCustomObject]@{
-                Action                         = [string]$netNode.Action
-                LogTraffic                     = [string]$netNode.LogTraffic
-                SkipLocalDestined              = [string]$netNode.SkipLocalDestined
-                SourceZoneList                 = $sourceZones
-                SourceNetworkList              = $sourceNetworks
-                DestinationZoneList            = $destZones
-                Schedule                       = [string]$netNode.Schedule
-                ServiceList                    = $services
-                DestinationNetworkList         = $destNetworks
-                DSCPMarking                    = [string]$netNode.DSCPMarking
-                WebFilter                      = [string]$netNode.WebFilter
-                WebCategoryBaseQoSPolicy       = [string]$netNode.WebCategoryBaseQoSPolicy
-                BlockQuickQuic                 = [string]$netNode.BlockQuickQuic
-                ScanVirus                      = [string]$netNode.ScanVirus
-                ZeroDayProtection              = [string]$netNode.ZeroDayProtection
-                ProxyMode                      = [string]$netNode.ProxyMode
-                DecryptHTTPS                   = [string]$netNode.DecryptHTTPS
-                ApplicationControl             = [string]$netNode.ApplicationControl
-                ApplicationBaseQoSPolicy       = [string]$netNode.ApplicationBaseQoSPolicy
-                IntrusionPrevention            = [string]$netNode.IntrusionPrevention
-                NDRActiveThreatIntelligence    = [string]$netNode.NDRActiveThreatIntelligence
-                # See ConvertTo-SfosFirewallRuleNetworkPolicyXml: the wire element is
-                # genuinely misspelled "TrafficShappingPolicy" on this firewall.
-                TrafficShappingPolicy          = [string]$netNode.TrafficShappingPolicy
-                ScanSMTP                       = [string]$netNode.ScanSMTP
-                ScanSMTPS                      = [string]$netNode.ScanSMTPS
-                ScanIMAP                       = [string]$netNode.ScanIMAP
-                ScanIMAPS                      = [string]$netNode.ScanIMAPS
-                ScanPOP3                       = [string]$netNode.ScanPOP3
-                ScanPOP3S                      = [string]$netNode.ScanPOP3S
-                ScanFTP                        = [string]$netNode.ScanFTP
-                SourceSecurityHeartbeat        = [string]$netNode.SourceSecurityHeartbeat
-                MinimumSourceHBPermitted       = [string]$netNode.MinimumSourceHBPermitted
-                DestSecurityHeartbeat          = [string]$netNode.DestSecurityHeartbeat
-                MinimumDestinationHBPermitted  = [string]$netNode.MinimumDestinationHBPermitted
-            }
+            $networkPolicy = ConvertFrom-SfosFirewallRuleTrafficPolicyNode -PolicyNode $node.NetworkPolicy
+        }
+        elseif ($policyType -eq 'User' -and $node.UserPolicy) {
+            $userPolicy = ConvertFrom-SfosFirewallRuleUserPolicyNode -PolicyNode $node.UserPolicy
+        }
+        elseif ($policyType -eq 'HTTPBased' -and $node.HTTPBasedPolicy) {
+            $httpBasedPolicy = ConvertFrom-SfosFirewallRuleHTTPBasedPolicyNode -PolicyNode $node.HTTPBasedPolicy
         }
 
         [PSCustomObject]@{
-            Name        = [string]$node.Name
-            Description = [string]$node.Description
-            IPFamily    = [string]$node.IPFamily
-            Status      = [string]$node.Status
-            Position    = [string]$node.Position
-            Section     = [string]$node.Section
-            After       = [string]$node.After.Name
-            Before      = [string]$node.Before.Name
-            PolicyType  = $policyType
-            NetworkPolicy = $networkPolicy
+            Name            = [string]$node.Name
+            Description     = [string]$node.Description
+            IPFamily        = [string]$node.IPFamily
+            Status          = [string]$node.Status
+            Position        = [string]$node.Position
+            Section         = [string]$node.Section
+            After           = [string]$node.After.Name
+            Before          = [string]$node.Before.Name
+            PolicyType      = $policyType
+            NetworkPolicy   = $networkPolicy
+            UserPolicy      = $userPolicy
+            HTTPBasedPolicy = $httpBasedPolicy
         }
     }
 
@@ -619,6 +1013,22 @@ function Resolve-SfosNetworkPolicyFieldValue {
 
 .PARAMETER DestinationNetwork
     Optional. Destination network or host object names.
+
+.PARAMETER ExclusionSourceZone
+    Optional. Source zone names the rule does not apply to. Traffic matching an exclusion is
+    left to the rules below. If omitted, no source zone is excluded.
+
+.PARAMETER ExclusionSourceNetwork
+    Optional. Source network or host object names the rule does not apply to.
+
+.PARAMETER ExclusionDestinationZone
+    Optional. Destination zone names the rule does not apply to.
+
+.PARAMETER ExclusionDestinationNetwork
+    Optional. Destination network or host object names the rule does not apply to.
+
+.PARAMETER ExclusionService
+    Optional. Service object names the rule does not apply to.
 
 .PARAMETER DSCPMarking
     Optional. QoS packet classification, -1 to 63. -1 means no DSCP marking. Default: -1.
@@ -770,6 +1180,16 @@ function New-SfosFirewallRuleNetworkPolicy {
 
         [string[]]$DestinationNetwork,
 
+        [string[]]$ExclusionSourceZone,
+
+        [string[]]$ExclusionSourceNetwork,
+
+        [string[]]$ExclusionDestinationZone,
+
+        [string[]]$ExclusionDestinationNetwork,
+
+        [string[]]$ExclusionService,
+
         [ValidateRange(-1, 63)]
         [int]$DSCPMarking = -1,
 
@@ -851,6 +1271,11 @@ function New-SfosFirewallRuleNetworkPolicy {
         $resolvedSchedule = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('Schedule') -Value $Schedule -BaseValue $InputObject.Schedule -HasBase $hasBase
         $resolvedServiceList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('Service') -Value @($Service) -BaseValue @($InputObject.ServiceList) -HasBase $hasBase
         $resolvedDestinationNetworkList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('DestinationNetwork') -Value @($DestinationNetwork) -BaseValue @($InputObject.DestinationNetworkList) -HasBase $hasBase
+        $resolvedExclusionSourceZoneList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ExclusionSourceZone') -Value @($ExclusionSourceZone) -BaseValue @($InputObject.ExclusionSourceZoneList) -HasBase $hasBase
+        $resolvedExclusionSourceNetworkList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ExclusionSourceNetwork') -Value @($ExclusionSourceNetwork) -BaseValue @($InputObject.ExclusionSourceNetworkList) -HasBase $hasBase
+        $resolvedExclusionDestinationZoneList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ExclusionDestinationZone') -Value @($ExclusionDestinationZone) -BaseValue @($InputObject.ExclusionDestinationZoneList) -HasBase $hasBase
+        $resolvedExclusionDestinationNetworkList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ExclusionDestinationNetwork') -Value @($ExclusionDestinationNetwork) -BaseValue @($InputObject.ExclusionDestinationNetworkList) -HasBase $hasBase
+        $resolvedExclusionServiceList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ExclusionService') -Value @($ExclusionService) -BaseValue @($InputObject.ExclusionServiceList) -HasBase $hasBase
         $resolvedDSCPMarking = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('DSCPMarking') -Value ([string]$DSCPMarking) -BaseValue $InputObject.DSCPMarking -HasBase $hasBase
         $resolvedWebFilter = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('WebFilter') -Value $WebFilter -BaseValue $InputObject.WebFilter -HasBase $hasBase
         $resolvedWebCategoryBaseQoSPolicy = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('WebCategoryBaseQoSPolicy') -Value $WebCategoryBaseQoSPolicy -BaseValue $InputObject.WebCategoryBaseQoSPolicy -HasBase $hasBase
@@ -886,6 +1311,11 @@ function New-SfosFirewallRuleNetworkPolicy {
             Schedule                      = $resolvedSchedule
             ServiceList                   = $resolvedServiceList
             DestinationNetworkList        = $resolvedDestinationNetworkList
+            ExclusionSourceZoneList         = $resolvedExclusionSourceZoneList
+            ExclusionSourceNetworkList      = $resolvedExclusionSourceNetworkList
+            ExclusionDestinationZoneList    = $resolvedExclusionDestinationZoneList
+            ExclusionDestinationNetworkList = $resolvedExclusionDestinationNetworkList
+            ExclusionServiceList            = $resolvedExclusionServiceList
             DSCPMarking                   = [string]$resolvedDSCPMarking
             WebFilter                     = $resolvedWebFilter
             WebCategoryBaseQoSPolicy      = $resolvedWebCategoryBaseQoSPolicy
@@ -916,12 +1346,738 @@ function New-SfosFirewallRuleNetworkPolicy {
 
 <#
 .SYNOPSIS
+    Builds a UserPolicy object for use with New-SfosFirewallRule or Set-SfosFirewallRule.
+
+.DESCRIPTION
+    Creates the object that New-SfosFirewallRule -UserPolicy and Set-SfosFirewallRule
+    -UserPolicy expect. A user rule matches traffic on the identity of the signed-in user or
+    group in addition to the network criteria, so this object carries every NetworkPolicy field
+    plus the identity fields. The cmdlet performs no API call; it only builds an in-memory
+    object from named parameters. Pass an existing UserPolicy through -InputObject, for example
+    the UserPolicy property returned by Get-SfosFirewallRule, to use it as a base and override
+    only the fields you pass explicitly.
+
+.PARAMETER InputObject
+    Optional. An existing UserPolicy object to use as a base, for example the UserPolicy
+    property returned by Get-SfosFirewallRule. Only parameters explicitly passed alongside
+    -InputObject override the corresponding field; every other field is copied from
+    -InputObject unchanged. Accepts pipeline input.
+
+.PARAMETER MatchIdentity
+    Optional. Whether the rule matches on user identity: Enable or Disable. Default: Enable.
+    A user rule sent with Disable is stored by the firewall as a Network rule, and the API
+    still answers with success, so leave this at Enable for a rule that is meant to stay a
+    user rule.
+
+.PARAMETER ShowCaptivePortal
+    Optional. Whether traffic from unknown users is accepted and redirected to the captive
+    portal: Enable or Disable. Default: Disable.
+
+.PARAMETER Identity
+    Optional. Names of the users or user groups the rule applies to. If omitted, the rule
+    applies to every identity.
+
+.PARAMETER DataAccounting
+    Optional. Whether the traffic of this rule counts towards the user's data accounting:
+    Enable or Disable. Default: Enable.
+
+.PARAMETER WebFilterInternetScheme
+    Optional. Whether the user-based web filter policy is applied: Enable or Disable.
+    Default: Disable.
+
+.PARAMETER ApplicationControlInternetScheme
+    Optional. Whether the user-based application filter policy is applied: Enable or Disable.
+    Default: Disable.
+
+.PARAMETER Action
+    Optional. Traffic handling action: Accept, Reject or Drop. Default: Accept.
+
+.PARAMETER LogTraffic
+    Optional. Whether to log traffic matching this rule: Enable or Disable. Default: Disable.
+
+.PARAMETER SkipLocalDestined
+    Optional. Skip this rule when the firewall itself is the destination: Enable or Disable.
+    Default: Disable.
+
+.PARAMETER SourceZone
+    Optional. Source zone names, for example LAN, WAN, DMZ, VPN, Any.
+
+.PARAMETER SourceNetwork
+    Optional. Source network or host object names.
+
+.PARAMETER DestinationZone
+    Optional. Destination zone names, for example LAN, WAN, LOCAL, VPN, Any.
+
+.PARAMETER Schedule
+    Optional. Name of the schedule object this rule is active during. Default: All The Time.
+
+.PARAMETER Service
+    Optional. Service object names this rule matches. If omitted, the rule matches all
+    services.
+
+.PARAMETER DestinationNetwork
+    Optional. Destination network or host object names.
+
+.PARAMETER ExclusionSourceZone
+    Optional. Source zone names the rule does not apply to.
+
+.PARAMETER ExclusionSourceNetwork
+    Optional. Source network or host object names the rule does not apply to.
+
+.PARAMETER ExclusionDestinationZone
+    Optional. Destination zone names the rule does not apply to.
+
+.PARAMETER ExclusionDestinationNetwork
+    Optional. Destination network or host object names the rule does not apply to.
+
+.PARAMETER ExclusionService
+    Optional. Service object names the rule does not apply to.
+
+.PARAMETER DSCPMarking
+    Optional. QoS packet classification, -1 to 63. -1 means no DSCP marking. Default: -1.
+
+.PARAMETER WebFilter
+    Optional. Name of the web filter policy applied by this rule, or None. Default: None.
+
+.PARAMETER WebCategoryBaseQoSPolicy
+    Optional. Bandwidth limit toggle for web categories. Default: '' (empty).
+
+.PARAMETER BlockQuickQuic
+    Optional. Block the QUIC protocol: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanVirus
+    Optional. Scan matching traffic for viruses: Enable or Disable. Default: Disable.
+
+.PARAMETER ZeroDayProtection
+    Optional. Enable zero-day threat protection: Enable or Disable. Default: Disable.
+
+.PARAMETER ProxyMode
+    Optional. Use the transparent web proxy: Enable or Disable. Default: Disable.
+
+.PARAMETER DecryptHTTPS
+    Optional. Decrypt HTTPS traffic for inspection: Enable or Disable. Default: Disable.
+
+.PARAMETER ApplicationControl
+    Optional. Name of the application control policy applied by this rule, or None.
+    Default: None.
+
+.PARAMETER ApplicationBaseQoSPolicy
+    Optional. Bandwidth limit toggle for application categories. Default: '' (empty).
+
+.PARAMETER IntrusionPrevention
+    Optional. Name of the IPS policy applied by this rule, or None. Default: None.
+
+.PARAMETER NDRActiveThreatIntelligence
+    Optional. Enable active threat intelligence: Enable or Disable. Default: Disable.
+
+.PARAMETER TrafficShappingPolicy
+    Optional. Name of the traffic shaping policy applied by this rule, or None. The parameter
+    name matches the wire element spelling used by the firewall. Default: None.
+
+.PARAMETER ScanSMTP
+    Optional. Scan SMTP traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanSMTPS
+    Optional. Scan SMTPS traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanIMAP
+    Optional. Scan IMAP traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanIMAPS
+    Optional. Scan IMAPS traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanPOP3
+    Optional. Scan POP3 traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanPOP3S
+    Optional. Scan POP3S traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER ScanFTP
+    Optional. Scan FTP traffic: Enable or Disable. Default: Disable.
+
+.PARAMETER SourceSecurityHeartbeat
+    Optional. Require a source Security Heartbeat: Enable or Disable. Default: Disable.
+
+.PARAMETER MinimumSourceHBPermitted
+    Optional. Minimum source health status permitted: No Restriction, GREEN or YELLOW.
+    Default: No Restriction.
+
+.PARAMETER DestSecurityHeartbeat
+    Optional. Require a destination Security Heartbeat: Enable or Disable. Default: Disable.
+
+.PARAMETER MinimumDestinationHBPermitted
+    Optional. Minimum destination health status permitted: No Restriction, GREEN or YELLOW.
+    Default: No Restriction.
+
+.INPUTS
+    System.Management.Automation.PSCustomObject. A UserPolicy object, for example the
+    UserPolicy property returned by Get-SfosFirewallRule, can be piped in as -InputObject.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. A UserPolicy object with the same property
+    shape Get-SfosFirewallRule returns.
+
+.NOTES
+    Every field you do not pass, and that -InputObject does not supply, takes its own
+    documented default rather than staying unset. Building the object without -InputObject and
+    feeding it to Set-SfosFirewallRule therefore resets every field you did not name to that
+    default on the existing rule; base the object on -InputObject with the UserPolicy property
+    from Get-SfosFirewallRule when you only mean to change one field.
+
+.EXAMPLE
+    New-SfosFirewallRuleUserPolicy -SourceZone "LAN" -DestinationZone "WAN" -Identity "Guest Group"
+
+    Builds an Accept policy for the members of the group 'Guest Group' from LAN to WAN.
+
+.EXAMPLE
+    (Get-SfosFirewallRule -NameLike "Staff-Internet").UserPolicy | New-SfosFirewallRuleUserPolicy -LogTraffic Enable
+
+    Reads the policy of an existing user rule and changes only LogTraffic, leaving every other
+    field as read from the firewall.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    New-SfosFirewallRule
+
+.LINK
+    Set-SfosFirewallRule
+#>
+function New-SfosFirewallRuleUserPolicy {
+    # PSUseShouldProcessForStateChangingFunctions is suppressed on purpose. This function
+    # builds an in-memory object and never calls the API, so there is no state change for
+    # ShouldProcess to confirm.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
+    [CmdletBinding()]
+    param(
+        [Parameter(ValueFromPipeline)]
+        [PSCustomObject]$InputObject,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$MatchIdentity = 'Enable',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ShowCaptivePortal = 'Disable',
+
+        [string[]]$Identity,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$DataAccounting = 'Enable',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$WebFilterInternetScheme = 'Disable',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ApplicationControlInternetScheme = 'Disable',
+
+        # The fields below are the ones a UserPolicy shares with a NetworkPolicy. They carry no
+        # defaults here: only the ones the caller actually bound are forwarded to
+        # New-SfosFirewallRuleNetworkPolicy, which owns the default of every shared field. A
+        # second set of defaults here would silently drift from that one.
+        [ValidateSet('Accept', 'Reject', 'Drop')]
+        [string]$Action,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$LogTraffic,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$SkipLocalDestined,
+
+        [string[]]$SourceZone,
+
+        [string[]]$SourceNetwork,
+
+        [string[]]$DestinationZone,
+
+        [string]$Schedule,
+
+        [string[]]$Service,
+
+        [string[]]$DestinationNetwork,
+
+        [string[]]$ExclusionSourceZone,
+
+        [string[]]$ExclusionSourceNetwork,
+
+        [string[]]$ExclusionDestinationZone,
+
+        [string[]]$ExclusionDestinationNetwork,
+
+        [string[]]$ExclusionService,
+
+        [ValidateRange(-1, 63)]
+        [int]$DSCPMarking,
+
+        [string]$WebFilter,
+
+        [string]$WebCategoryBaseQoSPolicy,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$BlockQuickQuic,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanVirus,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ZeroDayProtection,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ProxyMode,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$DecryptHTTPS,
+
+        [string]$ApplicationControl,
+
+        [string]$ApplicationBaseQoSPolicy,
+
+        [string]$IntrusionPrevention,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$NDRActiveThreatIntelligence,
+
+        [string]$TrafficShappingPolicy,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanSMTP,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanSMTPS,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanIMAP,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanIMAPS,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanPOP3,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanPOP3S,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ScanFTP,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$SourceSecurityHeartbeat,
+
+        [ValidateSet('No Restriction', 'GREEN', 'YELLOW')]
+        [string]$MinimumSourceHBPermitted,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$DestSecurityHeartbeat,
+
+        [ValidateSet('No Restriction', 'GREEN', 'YELLOW')]
+        [string]$MinimumDestinationHBPermitted
+    )
+
+    begin {
+        $sharedFieldNames = @(
+            'Action', 'LogTraffic', 'SkipLocalDestined', 'SourceZone', 'SourceNetwork',
+            'DestinationZone', 'Schedule', 'Service', 'DestinationNetwork',
+            'ExclusionSourceZone', 'ExclusionSourceNetwork', 'ExclusionDestinationZone',
+            'ExclusionDestinationNetwork', 'ExclusionService', 'DSCPMarking', 'WebFilter',
+            'WebCategoryBaseQoSPolicy', 'BlockQuickQuic', 'ScanVirus', 'ZeroDayProtection',
+            'ProxyMode', 'DecryptHTTPS', 'ApplicationControl', 'ApplicationBaseQoSPolicy',
+            'IntrusionPrevention', 'NDRActiveThreatIntelligence', 'TrafficShappingPolicy',
+            'ScanSMTP', 'ScanSMTPS', 'ScanIMAP', 'ScanIMAPS', 'ScanPOP3', 'ScanPOP3S',
+            'ScanFTP', 'SourceSecurityHeartbeat', 'MinimumSourceHBPermitted',
+            'DestSecurityHeartbeat', 'MinimumDestinationHBPermitted'
+        )
+    }
+
+    process {
+        $hasBase = $PSBoundParameters.ContainsKey('InputObject') -and ($null -ne $InputObject)
+
+        $sharedArguments = @{}
+        foreach ($fieldName in $sharedFieldNames) {
+            if ($PSBoundParameters.ContainsKey($fieldName)) {
+                $sharedArguments[$fieldName] = $PSBoundParameters[$fieldName]
+            }
+        }
+        if ($hasBase) {
+            $sharedArguments['InputObject'] = $InputObject
+        }
+
+        $policy = New-SfosFirewallRuleNetworkPolicy @sharedArguments
+
+        $resolvedMatchIdentity = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('MatchIdentity') -Value $MatchIdentity -BaseValue $InputObject.MatchIdentity -HasBase $hasBase
+        $resolvedShowCaptivePortal = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ShowCaptivePortal') -Value $ShowCaptivePortal -BaseValue $InputObject.ShowCaptivePortal -HasBase $hasBase
+        $resolvedDataAccounting = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('DataAccounting') -Value $DataAccounting -BaseValue $InputObject.DataAccounting -HasBase $hasBase
+        $resolvedWebFilterInternetScheme = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('WebFilterInternetScheme') -Value $WebFilterInternetScheme -BaseValue $InputObject.WebFilterInternetScheme -HasBase $hasBase
+        $resolvedApplicationControlInternetScheme = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ApplicationControlInternetScheme') -Value $ApplicationControlInternetScheme -BaseValue $InputObject.ApplicationControlInternetScheme -HasBase $hasBase
+        $resolvedIdentityList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('Identity') -Value @($Identity) -BaseValue @($InputObject.IdentityList) -HasBase $hasBase
+
+        Add-Member -InputObject $policy -MemberType NoteProperty -Name 'MatchIdentity' -Value $resolvedMatchIdentity
+        Add-Member -InputObject $policy -MemberType NoteProperty -Name 'ShowCaptivePortal' -Value $resolvedShowCaptivePortal
+        Add-Member -InputObject $policy -MemberType NoteProperty -Name 'DataAccounting' -Value $resolvedDataAccounting
+        Add-Member -InputObject $policy -MemberType NoteProperty -Name 'WebFilterInternetScheme' -Value $resolvedWebFilterInternetScheme
+        Add-Member -InputObject $policy -MemberType NoteProperty -Name 'ApplicationControlInternetScheme' -Value $resolvedApplicationControlInternetScheme
+        Add-Member -InputObject $policy -MemberType NoteProperty -Name 'IdentityList' -Value ([string[]]@($resolvedIdentityList))
+
+        return $policy
+    }
+}
+
+<#
+.SYNOPSIS
+    Normalises one site path route of an HTTPBasedPolicy. Internal helper, not exported.
+
+.DESCRIPTION
+    Accepts a hashtable or an object describing one site path route and returns it with every
+    property the XML writer needs, filling the appliance's own defaults for the properties the
+    caller left out.
+
+.PARAMETER AccessPath
+    Hashtable or object with at least Path and Backend.
+#>
+function ConvertTo-SfosFirewallRuleAccessPathObject {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$AccessPath
+    )
+
+    $source = $AccessPath
+    if ($AccessPath -is [hashtable]) {
+        $source = [PSCustomObject]$AccessPath
+    }
+
+    $path = @($source.Path | Where-Object -FilterScript { $_ })
+    if ($path.Count -eq 0) {
+        throw "An access path of an HTTPBasedPolicy needs a Path, for example '/'."
+    }
+
+    $backend = @($source.Backend | Where-Object -FilterScript { $_ })
+    if ($backend.Count -eq 0) {
+        throw "The access path '$($path[0])' of an HTTPBasedPolicy needs at least one Backend - the name of a web server created with New-SfosWebServer."
+    }
+
+    return [PSCustomObject]@{
+        Path                  = [string[]]$path
+        Backend               = [string[]]$backend
+        BackendPath           = [string]$source.BackendPath
+        AuthenticationProfile = [string]$source.AuthenticationProfile
+        AllowedNetworkList    = [string[]]@($source.AllowedNetworkList | Where-Object -FilterScript { $_ })
+        DeniedNetworkList     = [string[]]@($source.DeniedNetworkList | Where-Object -FilterScript { $_ })
+        BlockedCountryList    = [string[]]@($source.BlockedCountryList | Where-Object -FilterScript { $_ })
+        BlockUnknownCountry   = if ($null -ne $source.BlockUnknownCountry) { [string]$source.BlockUnknownCountry } else { '0' }
+        StickySessionStatus   = if ($null -ne $source.StickySessionStatus) { [string]$source.StickySessionStatus } else { '0' }
+        HotStandby            = if ($null -ne $source.HotStandby) { [string]$source.HotStandby } else { '0' }
+        WebsocketPassthrough  = if ($null -ne $source.WebsocketPassthrough) { [string]$source.WebsocketPassthrough } else { '0' }
+    }
+}
+
+<#
+.SYNOPSIS
+    Normalises one exception of an HTTPBasedPolicy. Internal helper, not exported.
+
+.DESCRIPTION
+    Accepts a hashtable or an object describing one web application firewall exception and
+    returns it with every property the XML writer needs, filling the appliance's own defaults
+    for the properties the caller left out.
+
+.PARAMETER Exception
+    Hashtable or object with at least PathList or SourceList.
+#>
+function ConvertTo-SfosFirewallRuleExceptionObject {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Exception
+    )
+
+    $source = $Exception
+    if ($Exception -is [hashtable]) {
+        $source = [PSCustomObject]$Exception
+    }
+
+    $pathList = [string[]]@($source.PathList | Where-Object -FilterScript { $_ })
+    $sourceList = [string[]]@($source.SourceList | Where-Object -FilterScript { $_ })
+    if ($pathList.Count -eq 0 -and $sourceList.Count -eq 0) {
+        throw 'An exception of an HTTPBasedPolicy needs at least one PathList or SourceList entry.'
+    }
+
+    $operator = 'and'
+    if ($source.Operator) {
+        $operator = [string]$source.Operator
+    }
+
+    return [PSCustomObject]@{
+        PathList                     = $pathList
+        SourceList                   = $sourceList
+        Operator                     = $operator
+        SkipThreatFilterCategoryList = [string[]]@($source.SkipThreatFilterCategoryList | Where-Object -FilterScript { $_ })
+        SkipAntiVirus                = if ($null -ne $source.SkipAntiVirus) { [string]$source.SkipAntiVirus } else { '0' }
+        SkipBadClients               = if ($null -ne $source.SkipBadClients) { [string]$source.SkipBadClients } else { '0' }
+        SkipCookieSigning            = if ($null -ne $source.SkipCookieSigning) { [string]$source.SkipCookieSigning } else { '0' }
+        SkipFormHardening            = if ($null -ne $source.SkipFormHardening) { [string]$source.SkipFormHardening } else { '0' }
+        SkipUrlHardening             = if ($null -ne $source.SkipUrlHardening) { [string]$source.SkipUrlHardening } else { '0' }
+        SkipHtmlRewrite              = if ($null -ne $source.SkipHtmlRewrite) { [string]$source.SkipHtmlRewrite } else { '0' }
+        SkipFormMissingToken         = if ($null -ne $source.SkipFormMissingToken) { [string]$source.SkipFormMissingToken } else { '0' }
+    }
+}
+
+<#
+.SYNOPSIS
+    Builds an HTTPBasedPolicy object for use with New-SfosFirewallRule or Set-SfosFirewallRule.
+
+.DESCRIPTION
+    Creates the object that New-SfosFirewallRule -HTTPBasedPolicy and Set-SfosFirewallRule
+    -HTTPBasedPolicy expect. An HTTP-based rule publishes an internal web server through the
+    firewall's web application firewall: the firewall listens on the given address and port and
+    forwards matching requests to the web servers named in the site path routes. The cmdlet
+    performs no API call; it only builds an in-memory object. Pass an existing HTTPBasedPolicy
+    through -InputObject, for example the HTTPBasedPolicy property returned by
+    Get-SfosFirewallRule, to use it as a base and override only the fields you pass explicitly.
+
+    The web servers referenced by -AccessPath have to exist before the rule is written; create
+    them with New-SfosWebServer from the SophosFirewall.WebServer module.
+
+.PARAMETER InputObject
+    Optional. An existing HTTPBasedPolicy object to use as a base, for example the
+    HTTPBasedPolicy property returned by Get-SfosFirewallRule. Only parameters explicitly
+    passed alongside -InputObject override the corresponding field. Accepts pipeline input.
+
+.PARAMETER HostedAddress
+    Required unless -InputObject supplies it. The address the firewall listens on, written as
+    the interface host the appliance keeps for that interface: a hash sign followed by the
+    interface name, for example '#Port2'. An interface name without the hash sign, an IP host
+    object or a plain IP address is refused by the firewall.
+
+.PARAMETER ListenPort
+    Required unless -InputObject supplies it. TCP port the firewall listens on, 1 to 65535.
+    Ports already used by the appliance itself, such as the web admin port, are refused.
+
+.PARAMETER Domain
+    Required unless -InputObject supplies it. Fully qualified domain names the published web
+    server answers for.
+
+.PARAMETER AccessPath
+    Required unless -InputObject supplies it. One or more site path routes, each a hashtable or
+    object with Path (for example '/'), Backend (names of web server objects) and optionally
+    BackendPath, AuthenticationProfile, AllowedNetworkList, DeniedNetworkList,
+    BlockedCountryList, BlockUnknownCountry, StickySessionStatus, HotStandby and
+    WebsocketPassthrough. The boolean fields use the appliance's own spelling, 1 and 0.
+
+.PARAMETER Exception
+    Optional. Web application firewall exceptions, each a hashtable or object with PathList
+    and/or SourceList, Operator (and/or) and the Skip fields. If omitted, the rule has no
+    exceptions.
+
+.PARAMETER HTTPS
+    Optional. Whether the firewall listens with TLS: Enable or Disable. Default: Disable.
+    With Enable, -Certificate names the certificate to present.
+
+.PARAMETER Certificate
+    Optional. Name of the certificate presented when -HTTPS is Enable. Default: '' (empty).
+
+.PARAMETER RedirectHTTP
+    Optional. Redirect plain HTTP requests to the HTTPS listener: Enable or Disable.
+    Default: Disable.
+
+.PARAMETER ProtocolSecurity
+    Optional. Name of the web server protection policy applied to the traffic.
+    Default: '' (empty).
+
+.PARAMETER CompressionSupport
+    Optional. Pass compressed content through to the client: Enable or Disable.
+    Default: Disable.
+
+.PARAMETER RewriteHTML
+    Optional. Rewrite links in returned pages so they stay valid: Enable or 0. The firewall
+    spells the off state of this one field as 0, not Disable. Default: 0.
+
+.PARAMETER RewriteCookies
+    Optional. Rewrite cookies of returned pages: Enable or Disable. Default: Disable.
+
+.PARAMETER PassHostHeader
+    Optional. Forward the client's Host header to the web server: Enable or Disable.
+    Default: Disable.
+
+.PARAMETER IntrusionPrevention
+    Optional. Name of the IPS policy applied by this rule, or None. Default: None.
+
+.PARAMETER NDRActiveThreatIntelligence
+    Optional. Enable active threat intelligence: Enable or Disable. Default: Disable.
+
+.PARAMETER TrafficShapingPolicy
+    Optional. Name of the traffic shaping policy applied by this rule, or None. Spelled
+    correctly here, unlike the same field of a NetworkPolicy. Default: None.
+
+.PARAMETER ResponseFieldSize
+    Optional. Maximum size in bytes of a single response header field. Default: 8192.
+
+.INPUTS
+    System.Management.Automation.PSCustomObject. An HTTPBasedPolicy object, for example the
+    HTTPBasedPolicy property returned by Get-SfosFirewallRule, can be piped in as
+    -InputObject.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject. An HTTPBasedPolicy object with the same
+    property shape Get-SfosFirewallRule returns.
+
+.NOTES
+    InterfaceUnavailable and BackendsUnavailable appear on the object Get-SfosFirewallRule
+    returns but cannot be set: the appliance reports them and ignores them on a write.
+
+.EXAMPLE
+    $path = @{ Path = '/'; Backend = 'Intranet-Server' }
+    New-SfosFirewallRuleHTTPBasedPolicy -HostedAddress '#Port2' -ListenPort 443 -HTTPS Enable -Certificate 'ApplianceCertificate' -Domain 'intranet.example.com' -AccessPath $path
+
+    Builds a policy that publishes the web server object 'Intranet-Server' over TLS on the
+    interface host #Port2.
+
+.EXAMPLE
+    (Get-SfosFirewallRule -NameLike "Publish-Intranet").HTTPBasedPolicy | New-SfosFirewallRuleHTTPBasedPolicy -PassHostHeader Enable
+
+    Reads the policy of an existing HTTP-based rule and changes only PassHostHeader, leaving
+    the site path routes and exceptions as read from the firewall.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    New-SfosFirewallRule
+
+.LINK
+    Set-SfosFirewallRule
+#>
+function New-SfosFirewallRuleHTTPBasedPolicy {
+    # PSUseShouldProcessForStateChangingFunctions is suppressed on purpose. This function
+    # builds an in-memory object and never calls the API, so there is no state change for
+    # ShouldProcess to confirm.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '')]
+    [CmdletBinding()]
+    param(
+        [Parameter(ValueFromPipeline)]
+        [PSCustomObject]$InputObject,
+
+        [string]$HostedAddress,
+
+        [ValidateRange(1, 65535)]
+        [int]$ListenPort,
+
+        [string[]]$Domain,
+
+        [object[]]$AccessPath,
+
+        [object[]]$Exception,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$HTTPS = 'Disable',
+
+        [string]$Certificate = '',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$RedirectHTTP = 'Disable',
+
+        [string]$ProtocolSecurity = '',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$CompressionSupport = 'Disable',
+
+        [ValidateSet('Enable', '0')]
+        [string]$RewriteHTML = '0',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$RewriteCookies = 'Disable',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$PassHostHeader = 'Disable',
+
+        [string]$IntrusionPrevention = 'None',
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$NDRActiveThreatIntelligence = 'Disable',
+
+        [string]$TrafficShapingPolicy = 'None',
+
+        [int]$ResponseFieldSize = 8192
+    )
+
+    process {
+        $hasBase = $PSBoundParameters.ContainsKey('InputObject') -and ($null -ne $InputObject)
+
+        $resolvedHostedAddress = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('HostedAddress') -Value $HostedAddress -BaseValue $InputObject.HostedAddress -HasBase $hasBase
+        $resolvedListenPort = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ListenPort') -Value ([string]$ListenPort) -BaseValue $InputObject.ListenPort -HasBase $hasBase
+        $resolvedDomainList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('Domain') -Value @($Domain) -BaseValue @($InputObject.DomainList) -HasBase $hasBase
+        $resolvedAccessPathList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('AccessPath') -Value @($AccessPath) -BaseValue @($InputObject.AccessPathList) -HasBase $hasBase
+        $resolvedExceptionList = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('Exception') -Value @($Exception) -BaseValue @($InputObject.ExceptionList) -HasBase $hasBase
+        $resolvedHTTPS = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('HTTPS') -Value $HTTPS -BaseValue $InputObject.HTTPS -HasBase $hasBase
+        $resolvedCertificate = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('Certificate') -Value $Certificate -BaseValue $InputObject.Certificate -HasBase $hasBase
+        $resolvedRedirectHTTP = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('RedirectHTTP') -Value $RedirectHTTP -BaseValue $InputObject.RedirectHTTP -HasBase $hasBase
+        $resolvedProtocolSecurity = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ProtocolSecurity') -Value $ProtocolSecurity -BaseValue $InputObject.ProtocolSecurity -HasBase $hasBase
+        $resolvedCompressionSupport = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('CompressionSupport') -Value $CompressionSupport -BaseValue $InputObject.CompressionSupport -HasBase $hasBase
+        $resolvedRewriteHTML = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('RewriteHTML') -Value $RewriteHTML -BaseValue $InputObject.RewriteHTML -HasBase $hasBase
+        $resolvedRewriteCookies = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('RewriteCookies') -Value $RewriteCookies -BaseValue $InputObject.RewriteCookies -HasBase $hasBase
+        $resolvedPassHostHeader = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('PassHostHeader') -Value $PassHostHeader -BaseValue $InputObject.PassHostHeader -HasBase $hasBase
+        $resolvedIntrusionPrevention = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('IntrusionPrevention') -Value $IntrusionPrevention -BaseValue $InputObject.IntrusionPrevention -HasBase $hasBase
+        $resolvedNDR = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('NDRActiveThreatIntelligence') -Value $NDRActiveThreatIntelligence -BaseValue $InputObject.NDRActiveThreatIntelligence -HasBase $hasBase
+        $resolvedTrafficShapingPolicy = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('TrafficShapingPolicy') -Value $TrafficShapingPolicy -BaseValue $InputObject.TrafficShapingPolicy -HasBase $hasBase
+        $resolvedResponseFieldSize = Resolve-SfosNetworkPolicyFieldValue -IsBound $PSBoundParameters.ContainsKey('ResponseFieldSize') -Value ([string]$ResponseFieldSize) -BaseValue $InputObject.ResponseFieldSize -HasBase $hasBase
+
+        if (-not $resolvedHostedAddress) {
+            throw "An HTTPBasedPolicy needs a HostedAddress, written as the interface host of the listening interface, for example '#Port2'."
+        }
+        if (-not $resolvedListenPort -or $resolvedListenPort -eq '0') {
+            throw 'An HTTPBasedPolicy needs a ListenPort.'
+        }
+
+        $accessPathObjects = @()
+        foreach ($entry in @($resolvedAccessPathList)) {
+            if ($entry) {
+                $accessPathObjects += ConvertTo-SfosFirewallRuleAccessPathObject -AccessPath $entry
+            }
+        }
+        if ($accessPathObjects.Count -eq 0) {
+            throw 'An HTTPBasedPolicy needs at least one AccessPath naming the web server behind the rule. The firewall refuses a rule without one.'
+        }
+
+        $exceptionObjects = @()
+        foreach ($entry in @($resolvedExceptionList)) {
+            if ($entry) {
+                $exceptionObjects += ConvertTo-SfosFirewallRuleExceptionObject -Exception $entry
+            }
+        }
+
+        return [PSCustomObject]@{
+            HostedAddress               = [string]$resolvedHostedAddress
+            HTTPS                       = $resolvedHTTPS
+            Certificate                 = $resolvedCertificate
+            ListenPort                  = [string]$resolvedListenPort
+            RedirectHTTP                = $resolvedRedirectHTTP
+            DomainList                  = [string[]]@($resolvedDomainList)
+            AccessPathList              = [array]$accessPathObjects
+            ExceptionList               = [array]$exceptionObjects
+            ProtocolSecurity            = $resolvedProtocolSecurity
+            CompressionSupport          = $resolvedCompressionSupport
+            RewriteHTML                 = $resolvedRewriteHTML
+            RewriteCookies              = $resolvedRewriteCookies
+            PassHostHeader              = $resolvedPassHostHeader
+            IntrusionPrevention         = $resolvedIntrusionPrevention
+            NDRActiveThreatIntelligence = $resolvedNDR
+            TrafficShapingPolicy        = $resolvedTrafficShapingPolicy
+            ResponseFieldSize           = [string]$resolvedResponseFieldSize
+            InterfaceUnavailable        = [string]$InputObject.InterfaceUnavailable
+            BackendsUnavailable         = [string]$InputObject.BackendsUnavailable
+        }
+    }
+}
+
+<#
+.SYNOPSIS
     Creates a new firewall rule on a Sophos Firewall.
 
 .DESCRIPTION
     Creates a firewall rule on the appliance and inserts it into the rule base at the
-    requested position. Only PolicyType Network is supported; build the NetworkPolicy subtree
-    with New-SfosFirewallRuleNetworkPolicy first. The rule takes effect on live traffic as
+    requested position. Build the policy subtree matching -PolicyType first, with
+    New-SfosFirewallRuleNetworkPolicy, New-SfosFirewallRuleUserPolicy or
+    New-SfosFirewallRuleHTTPBasedPolicy. The rule takes effect on live traffic as
     soon as it is created. It needs an open connection from Connect-SfosFirewall, or the
     connection parameters supplied directly, and an account with permission to change
     firewall rules.
@@ -955,12 +2111,20 @@ function New-SfosFirewallRuleNetworkPolicy {
     Optional. Policy section: Central_TOP, Local or Central_Bottom.
 
 .PARAMETER PolicyType
-    Required. Type of policy: User, Network or HTTPBased. Only Network is implemented; the
-    other two values are rejected.
+    Required. Type of policy: Network, User or HTTPBased. Each type needs its own policy
+    object: -NetworkPolicy, -UserPolicy or -HTTPBasedPolicy.
 
 .PARAMETER NetworkPolicy
     Optional. NetworkPolicy object, built with New-SfosFirewallRuleNetworkPolicy. Required
     when -PolicyType is Network.
+
+.PARAMETER UserPolicy
+    Optional. UserPolicy object, built with New-SfosFirewallRuleUserPolicy. Required when
+    -PolicyType is User.
+
+.PARAMETER HTTPBasedPolicy
+    Optional. HTTPBasedPolicy object, built with New-SfosFirewallRuleHTTPBasedPolicy. Required
+    when -PolicyType is HTTPBased.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -1015,6 +2179,18 @@ function New-SfosFirewallRuleNetworkPolicy {
     Creates a disabled firewall rule at the bottom of the rule base. The cmdlet asks for
     confirmation before it writes.
 
+.EXAMPLE
+    $up = New-SfosFirewallRuleUserPolicy -SourceZone "LAN" -DestinationZone "WAN" -Identity "Guest Group"
+    New-SfosFirewallRule -Name "Guests-Internet" -Status Disable -Position Bottom -PolicyType User -UserPolicy $up
+
+    Creates a disabled user rule that matches the members of the group 'Guest Group'.
+
+.EXAMPLE
+    $hp = New-SfosFirewallRuleHTTPBasedPolicy -HostedAddress "#Port2" -ListenPort 8080 -Domain "intranet.example.com" -AccessPath @{ Path = "/"; Backend = "Intranet-Server" }
+    New-SfosFirewallRule -Name "Publish-Intranet" -Status Disable -Position Bottom -PolicyType HTTPBased -HTTPBasedPolicy $hp
+
+    Creates a disabled HTTP-based rule that publishes the web server object 'Intranet-Server'.
+
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -1023,6 +2199,12 @@ function New-SfosFirewallRuleNetworkPolicy {
 
 .LINK
     New-SfosFirewallRuleNetworkPolicy
+
+.LINK
+    New-SfosFirewallRuleUserPolicy
+
+.LINK
+    New-SfosFirewallRuleHTTPBasedPolicy
 #>
 function New-SfosFirewallRule {
     [CmdletBinding(SupportsShouldProcess)]
@@ -1059,6 +2241,10 @@ function New-SfosFirewallRule {
 
         [PSCustomObject]$NetworkPolicy,
 
+        [PSCustomObject]$UserPolicy,
+
+        [PSCustomObject]$HTTPBasedPolicy,
+
         # Connection parameters (optional - use stored context if not provided)
         [string]$Firewall,
         [int]$Port,
@@ -1080,18 +2266,31 @@ function New-SfosFirewallRule {
     if ($PolicyType -eq 'Network' -and -not $NetworkPolicy) {
         throw "FirewallRule '$Name': -PolicyType Network requires -NetworkPolicy, built with New-SfosFirewallRuleNetworkPolicy."
     }
+    if ($PolicyType -eq 'User' -and -not $UserPolicy) {
+        throw "FirewallRule '$Name': -PolicyType User requires -UserPolicy, built with New-SfosFirewallRuleUserPolicy."
+    }
+    if ($PolicyType -eq 'HTTPBased' -and -not $HTTPBasedPolicy) {
+        throw "FirewallRule '$Name': -PolicyType HTTPBased requires -HTTPBasedPolicy, built with New-SfosFirewallRuleHTTPBasedPolicy."
+    }
+    # A UserPolicy with MatchIdentity Disable is stored by the firewall as a Network rule, and
+    # the API still answers 200 - the rule silently loses its type and its identity match.
+    if ($PolicyType -eq 'User' -and $UserPolicy.MatchIdentity -ne 'Enable') {
+        throw "FirewallRule '$Name': a UserPolicy needs MatchIdentity Enable. With Disable the firewall stores the rule as a Network rule and still reports success."
+    }
 
     $rule = [PSCustomObject]@{
-        Name          = $Name
-        Description   = $Description
-        IPFamily      = $IPFamily
-        Status        = $Status
-        Position      = $Position
-        Section       = $Section
-        After         = $After
-        Before        = $Before
-        PolicyType    = $PolicyType
-        NetworkPolicy = $NetworkPolicy
+        Name            = $Name
+        Description     = $Description
+        IPFamily        = $IPFamily
+        Status          = $Status
+        Position        = $Position
+        Section         = $Section
+        After           = $After
+        Before          = $Before
+        PolicyType      = $PolicyType
+        NetworkPolicy   = $NetworkPolicy
+        UserPolicy      = $UserPolicy
+        HTTPBasedPolicy = $HTTPBasedPolicy
     }
 
     $inner = ConvertTo-SfosFirewallRuleXml -Operation 'add' -Rule $rule
@@ -1121,9 +2320,19 @@ function New-SfosFirewallRule {
 
 .DESCRIPTION
     Updates an existing firewall rule on the appliance. You can supply the target rule name
-    directly or through the pipeline. The change takes effect on live traffic as soon as it
-    is written. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with permission to change firewall rules.
+    directly or through the pipeline. The cmdlet reads the rule first and writes it back
+    complete, so a call that changes one field leaves the others as they are on the firewall -
+    the API replaces the whole rule on every update and clears whatever a request omits.
+
+    The rule's own PolicyType decides which fields apply: a Network rule takes the
+    NetworkPolicy fields, a User rule the same fields plus the identity fields, an HTTP-based
+    rule the web application firewall fields. Passing a field that does not belong to the
+    rule's type is refused before anything is written. The type of an existing rule cannot be
+    changed here; create a new rule instead.
+
+    The change takes effect on live traffic as soon as it is written. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with permission to change firewall rules.
 
 .PARAMETER Name
     Required. Name of the target rule. Accepts pipeline input.
@@ -1138,6 +2347,12 @@ function New-SfosFirewallRule {
 .PARAMETER Status
     Optional. Whether the rule is active: Enable or Disable. If omitted, the existing value
     is kept.
+
+.PARAMETER PolicyType
+    Optional. The rule's policy type: Network, User or HTTPBased. It cannot be changed, so the
+    value only serves as a check: if it does not match the type the firewall reports for the
+    rule, the cmdlet throws and writes nothing. If omitted, the type read from the firewall is
+    used.
 
 .PARAMETER Position
     Optional. Where to move the rule: Top, Bottom, After or Before. If omitted, the existing
@@ -1161,117 +2376,209 @@ function New-SfosFirewallRule {
     New-SfosFirewallRuleNetworkPolicy or taken from Get-SfosFirewallRule. Replaces the
     existing NetworkPolicy as a whole. If omitted, the existing NetworkPolicy is kept, and
     only the per-field NetworkPolicy parameters below, if passed, change individual fields on
-    top of it.
+    top of it. Only for a rule of type Network.
+
+.PARAMETER UserPolicy
+    Optional. Complete replacement UserPolicy object, built with New-SfosFirewallRuleUserPolicy
+    or taken from Get-SfosFirewallRule. Behaves like -NetworkPolicy and is only for a rule of
+    type User.
+
+.PARAMETER HTTPBasedPolicy
+    Optional. Complete replacement HTTPBasedPolicy object, built with
+    New-SfosFirewallRuleHTTPBasedPolicy or taken from Get-SfosFirewallRule. Behaves like
+    -NetworkPolicy and is only for a rule of type HTTPBased.
 
 .PARAMETER Action
-    Optional. NetworkPolicy field: traffic handling action. Changes only this field; every
-    other NetworkPolicy field is preserved.
+    Optional. Policy field: traffic handling action. Changes only this field; every other
+    field of the policy is preserved.
 
 .PARAMETER LogTraffic
-    Optional. NetworkPolicy field: whether to log traffic matching this rule.
+    Optional. Policy field: whether to log traffic matching this rule.
 
 .PARAMETER SkipLocalDestined
-    Optional. NetworkPolicy field: skip this rule when the firewall itself is the
-    destination.
+    Optional. Policy field: skip this rule when the firewall itself is the destination.
 
 .PARAMETER SourceZone
-    Optional. NetworkPolicy field: source zone names. Replaces the whole source zone list.
+    Optional. Policy field: source zone names. Replaces the whole source zone list.
 
 .PARAMETER SourceNetwork
-    Optional. NetworkPolicy field: source network or host object names. Replaces the whole
-    source network list.
+    Optional. Policy field: source network or host object names. Replaces the whole list.
 
 .PARAMETER DestinationZone
-    Optional. NetworkPolicy field: destination zone names. Replaces the whole destination
-    zone list.
+    Optional. Policy field: destination zone names. Replaces the whole list.
 
 .PARAMETER Schedule
-    Optional. NetworkPolicy field: name of the schedule object this rule is active during.
+    Optional. Policy field: name of the schedule object the rule is active during.
 
 .PARAMETER Service
-    Optional. NetworkPolicy field: service object names this rule matches. Replaces the whole
-    service list.
+    Optional. Policy field: service object names. Replaces the whole service list.
 
 .PARAMETER DestinationNetwork
-    Optional. NetworkPolicy field: destination network or host object names. Replaces the
-    whole destination network list.
+    Optional. Policy field: destination network or host object names. Replaces the whole list.
+
+.PARAMETER ExclusionSourceZone
+    Optional. Policy field: source zone names the rule does not apply to. Replaces the whole
+    list; pass an empty array to clear the exclusion.
+
+.PARAMETER ExclusionSourceNetwork
+    Optional. Policy field: source networks the rule does not apply to. Replaces the whole
+    list.
+
+.PARAMETER ExclusionDestinationZone
+    Optional. Policy field: destination zone names the rule does not apply to. Replaces the
+    whole list.
+
+.PARAMETER ExclusionDestinationNetwork
+    Optional. Policy field: destination networks the rule does not apply to. Replaces the
+    whole list.
+
+.PARAMETER ExclusionService
+    Optional. Policy field: service object names the rule does not apply to. Replaces the
+    whole list.
+
+.PARAMETER MatchIdentity
+    Optional. User rule field: whether the rule matches on user identity. Disable turns the
+    rule into a Network rule on the firewall, so it is refused here.
+
+.PARAMETER ShowCaptivePortal
+    Optional. User rule field: accept traffic from unknown users and show the captive portal.
+
+.PARAMETER Identity
+    Optional. User rule field: names of the users or user groups the rule applies to. Replaces
+    the whole list.
+
+.PARAMETER DataAccounting
+    Optional. User rule field: whether the traffic counts towards the user's data accounting.
+
+.PARAMETER WebFilterInternetScheme
+    Optional. User rule field: whether the user-based web filter policy is applied.
+
+.PARAMETER ApplicationControlInternetScheme
+    Optional. User rule field: whether the user-based application filter policy is applied.
+
+.PARAMETER HostedAddress
+    Optional. HTTP-based rule field: the interface host the firewall listens on, for example
+    '#Port2'.
+
+.PARAMETER ListenPort
+    Optional. HTTP-based rule field: TCP port the firewall listens on, 1 to 65535.
+
+.PARAMETER Domain
+    Optional. HTTP-based rule field: fully qualified domain names the published web server
+    answers for. Replaces the whole list.
+
+.PARAMETER AccessPath
+    Optional. HTTP-based rule field: site path routes, each a hashtable or object with Path,
+    Backend and the optional path fields. Replaces the whole list.
+
+.PARAMETER Exception
+    Optional. HTTP-based rule field: web application firewall exceptions. Replaces the whole
+    list; pass an empty array to remove every exception.
+
+.PARAMETER HTTPS
+    Optional. HTTP-based rule field: whether the firewall listens with TLS.
+
+.PARAMETER Certificate
+    Optional. HTTP-based rule field: name of the certificate presented when HTTPS is enabled.
+
+.PARAMETER RedirectHTTP
+    Optional. HTTP-based rule field: redirect plain HTTP requests to the HTTPS listener.
+
+.PARAMETER ProtocolSecurity
+    Optional. HTTP-based rule field: name of the web server protection policy.
+
+.PARAMETER CompressionSupport
+    Optional. HTTP-based rule field: pass compressed content through to the client.
+
+.PARAMETER RewriteHTML
+    Optional. HTTP-based rule field: rewrite links in returned pages. The firewall spells the
+    off state of this field as 0, not Disable.
+
+.PARAMETER RewriteCookies
+    Optional. HTTP-based rule field: rewrite cookies of returned pages.
+
+.PARAMETER PassHostHeader
+    Optional. HTTP-based rule field: forward the client's Host header to the web server.
+
+.PARAMETER TrafficShapingPolicy
+    Optional. HTTP-based rule field: name of the traffic shaping policy, or None. Spelled
+    correctly here, unlike -TrafficShappingPolicy of a Network or User rule.
+
+.PARAMETER ResponseFieldSize
+    Optional. HTTP-based rule field: maximum size in bytes of a single response header field.
 
 .PARAMETER DSCPMarking
-    Optional. NetworkPolicy field: QoS packet classification, -1 to 63.
+    Optional. Policy field: QoS packet classification, -1 to 63.
 
 .PARAMETER WebFilter
-    Optional. NetworkPolicy field: name of the web filter policy applied by this rule, or
-    None.
+    Optional. Policy field: name of the web filter policy, or None.
 
 .PARAMETER WebCategoryBaseQoSPolicy
-    Optional. NetworkPolicy field: bandwidth limit toggle for web categories.
+    Optional. Policy field: bandwidth limit toggle for web categories.
 
 .PARAMETER BlockQuickQuic
-    Optional. NetworkPolicy field: block the QUIC protocol.
+    Optional. Policy field: block the QUIC protocol.
 
 .PARAMETER ScanVirus
-    Optional. NetworkPolicy field: scan matching traffic for viruses.
+    Optional. Policy field: scan matching traffic for viruses.
 
 .PARAMETER ZeroDayProtection
-    Optional. NetworkPolicy field: enable zero-day threat protection.
+    Optional. Policy field: enable zero-day threat protection.
 
 .PARAMETER ProxyMode
-    Optional. NetworkPolicy field: use the transparent web proxy.
+    Optional. Policy field: use the transparent web proxy.
 
 .PARAMETER DecryptHTTPS
-    Optional. NetworkPolicy field: decrypt HTTPS traffic for inspection.
+    Optional. Policy field: decrypt HTTPS traffic for inspection.
 
 .PARAMETER ApplicationControl
-    Optional. NetworkPolicy field: name of the application control policy applied by this
-    rule, or None.
+    Optional. Policy field: name of the application control policy, or None.
 
 .PARAMETER ApplicationBaseQoSPolicy
-    Optional. NetworkPolicy field: bandwidth limit toggle for application categories.
+    Optional. Policy field: bandwidth limit toggle for application categories.
 
 .PARAMETER IntrusionPrevention
-    Optional. NetworkPolicy field: name of the IPS policy applied by this rule, or None.
+    Optional. Policy field: name of the IPS policy, or None. Applies to every policy type.
 
 .PARAMETER NDRActiveThreatIntelligence
-    Optional. NetworkPolicy field: enable active threat intelligence.
+    Optional. Policy field: enable active threat intelligence. Applies to every policy type.
 
 .PARAMETER TrafficShappingPolicy
-    Optional. NetworkPolicy field: name of the traffic shaping policy applied by this rule,
-    or None. The parameter name matches the wire element spelling used by the firewall.
+    Optional. Policy field of a Network or User rule: name of the traffic shaping policy, or
+    None. The parameter name matches the wire element spelling used by the firewall.
 
 .PARAMETER ScanSMTP
-    Optional. NetworkPolicy field: scan SMTP traffic.
+    Optional. Policy field: scan SMTP traffic.
 
 .PARAMETER ScanSMTPS
-    Optional. NetworkPolicy field: scan SMTPS traffic.
+    Optional. Policy field: scan SMTPS traffic.
 
 .PARAMETER ScanIMAP
-    Optional. NetworkPolicy field: scan IMAP traffic.
+    Optional. Policy field: scan IMAP traffic.
 
 .PARAMETER ScanIMAPS
-    Optional. NetworkPolicy field: scan IMAPS traffic.
+    Optional. Policy field: scan IMAPS traffic.
 
 .PARAMETER ScanPOP3
-    Optional. NetworkPolicy field: scan POP3 traffic.
+    Optional. Policy field: scan POP3 traffic.
 
 .PARAMETER ScanPOP3S
-    Optional. NetworkPolicy field: scan POP3S traffic.
+    Optional. Policy field: scan POP3S traffic.
 
 .PARAMETER ScanFTP
-    Optional. NetworkPolicy field: scan FTP traffic.
+    Optional. Policy field: scan FTP traffic.
 
 .PARAMETER SourceSecurityHeartbeat
-    Optional. NetworkPolicy field: require a source Security Heartbeat.
+    Optional. Policy field: require a source Security Heartbeat.
 
 .PARAMETER MinimumSourceHBPermitted
-    Optional. NetworkPolicy field: minimum source health status permitted: No Restriction,
-    GREEN or YELLOW.
+    Optional. Policy field: minimum source health status permitted.
 
 .PARAMETER DestSecurityHeartbeat
-    Optional. NetworkPolicy field: require a destination Security Heartbeat.
+    Optional. Policy field: require a destination Security Heartbeat.
 
 .PARAMETER MinimumDestinationHBPermitted
-    Optional. NetworkPolicy field: minimum destination health status permitted: No
-    Restriction, GREEN or YELLOW.
+    Optional. Policy field: minimum destination health status permitted.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -1308,34 +2615,37 @@ function New-SfosFirewallRule {
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
 
 .NOTES
-    The firewall replaces the whole rule object on update; any field the request does not
-    send is cleared. The cmdlet reads the current rule first and resends every field you did
-    not pass unchanged, including Position, After and Before, so a call that only changes one
-    field does not also move the rule or reorder the rule base.
+    The firewall replaces the whole rule on an update and answers with success either way, so
+    every field the request leaves out is cleared. This cmdlet therefore reads the rule first
+    and sends it back complete, Position, After and Before included.
 
-    Only rules with PolicyType Network can be updated; any other PolicyType throws before a
-    request is sent.
+    A rule's PolicyType cannot be changed by an update.
 
 .EXAMPLE
-    Set-SfosFirewallRule -Name "Allow-LAN-to-WAN" -Description "Updated" -WhatIf
+    Set-SfosFirewallRule -Name "Allow-LAN-to-WAN" -ScanVirus Enable -WhatIf
 
     Shows what the call would change without sending it to the firewall.
 
 .EXAMPLE
-    Set-SfosFirewallRule -Name "Allow-LAN-to-WAN" -Description "Updated"
-
-    Changes only the description; Position, After, Before and NetworkPolicy are preserved.
-    The cmdlet asks for confirmation before it writes.
-
-.EXAMPLE
-    Get-SfosFirewallRule -NameLike "Allow-LAN-to-WAN" | Set-SfosFirewallRule -Status Enable
-
-    Enables a previously disabled rule; the rule's position is untouched.
-
-.EXAMPLE
     Set-SfosFirewallRule -Name "Allow-LAN-to-WAN" -ScanVirus Enable
 
-    Turns on virus scanning without changing any other NetworkPolicy field.
+    Switches on virus scanning and leaves every other field of the rule untouched.
+
+.EXAMPLE
+    Set-SfosFirewallRule -Name "Allow-LAN-to-WAN" -ExclusionService "PING" -ExclusionDestinationZone "DMZ"
+
+    Excludes PING traffic towards the DMZ from an existing rule.
+
+.EXAMPLE
+    Set-SfosFirewallRule -Name "Guests-Internet" -Identity "Guest Group","Contractors"
+
+    Replaces the identity list of a user rule.
+
+.EXAMPLE
+    Set-SfosFirewallRule -Name "Publish-Intranet" -PassHostHeader Enable
+
+    Switches on host header pass-through of an HTTP-based rule and keeps its site path routes
+    and exceptions.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1344,7 +2654,13 @@ function New-SfosFirewallRule {
     Get-SfosFirewallRule
 
 .LINK
-    New-SfosFirewallRule
+    New-SfosFirewallRuleNetworkPolicy
+
+.LINK
+    New-SfosFirewallRuleUserPolicy
+
+.LINK
+    New-SfosFirewallRuleHTTPBasedPolicy
 #>
 function Set-SfosFirewallRule {
     [CmdletBinding(SupportsShouldProcess)]
@@ -1364,6 +2680,13 @@ function Set-SfosFirewallRule {
         [ValidateSet('Enable', 'Disable')]
         [string]$Status,
 
+        # One parameter set, no parameter sets by policy type: with pipeline input PowerShell
+        # fixes the set before it binds properties, so a set-specific parameter would never be
+        # bound for a piped rule. The type is checked against the rule read from the firewall
+        # in the process block instead.
+        [ValidateSet('Network', 'User', 'HTTPBased')]
+        [string]$PolicyType,
+
         [ValidateSet('Top', 'Bottom', 'After', 'Before')]
         [string]$Position,
 
@@ -1377,12 +2700,18 @@ function Set-SfosFirewallRule {
         [Parameter(ValueFromPipelineByPropertyName)]
         [PSCustomObject]$NetworkPolicy,
 
-        # Per-field NetworkPolicy parameters. None of these carry a default - see .PARAMETER
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [PSCustomObject]$UserPolicy,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [PSCustomObject]$HTTPBasedPolicy,
+
+        # Per-field policy parameters. None of these carry a default - see .PARAMETER
         # NetworkPolicy and the merge logic in the process block below: only a field the caller
         # actually passed (checked via $PSBoundParameters.ContainsKey, never a truthiness test)
-        # overrides the base, everything else is copied from the current rule (or -NetworkPolicy,
-        # if given). A default here would make that field look "passed" on every call and
-        # silently reset it on every update.
+        # overrides the base, everything else is copied from the current rule (or the policy
+        # object, if given). A default here would make that field look "passed" on every call
+        # and silently reset it on every update.
         [ValidateSet('Accept', 'Reject', 'Drop')]
         [string]$Action,
 
@@ -1403,6 +2732,16 @@ function Set-SfosFirewallRule {
         [string[]]$Service,
 
         [string[]]$DestinationNetwork,
+
+        [string[]]$ExclusionSourceZone,
+
+        [string[]]$ExclusionSourceNetwork,
+
+        [string[]]$ExclusionDestinationZone,
+
+        [string[]]$ExclusionDestinationNetwork,
+
+        [string[]]$ExclusionService,
 
         [ValidateRange(-1, 63)]
         [int]$DSCPMarking,
@@ -1470,6 +2809,62 @@ function Set-SfosFirewallRule {
         [ValidateSet('No Restriction', 'GREEN', 'YELLOW')]
         [string]$MinimumDestinationHBPermitted,
 
+        # User rule fields
+        [ValidateSet('Enable', 'Disable')]
+        [string]$MatchIdentity,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ShowCaptivePortal,
+
+        [string[]]$Identity,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$DataAccounting,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$WebFilterInternetScheme,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$ApplicationControlInternetScheme,
+
+        # HTTP-based rule fields
+        [string]$HostedAddress,
+
+        [ValidateRange(1, 65535)]
+        [int]$ListenPort,
+
+        [string[]]$Domain,
+
+        [object[]]$AccessPath,
+
+        [object[]]$Exception,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$HTTPS,
+
+        [string]$Certificate,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$RedirectHTTP,
+
+        [string]$ProtocolSecurity,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$CompressionSupport,
+
+        [ValidateSet('Enable', '0')]
+        [string]$RewriteHTML,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$RewriteCookies,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$PassHostHeader,
+
+        [string]$TrafficShapingPolicy,
+
+        [int]$ResponseFieldSize,
+
         # Connection parameters (optional - use stored context if not provided)
         [string]$Firewall,
         [int]$Port,
@@ -1483,19 +2878,38 @@ function Set-SfosFirewallRule {
     begin {
         $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
 
-        # Names of New-SfosFirewallRuleNetworkPolicy's per-field parameters, used below to
-        # forward only the ones the caller actually bound. Kept in one place so the field list
-        # cannot drift between this array and the parameter block above.
-        $networkPolicyFieldNames = @(
+        # Names of the builder cmdlets' per-field parameters, used below to forward only the
+        # ones the caller actually bound and to refuse a field that does not belong to the
+        # rule's type. Kept in one place so the field lists cannot drift from the parameter
+        # block above.
+        $trafficPolicyFieldNames = @(
             'Action', 'LogTraffic', 'SkipLocalDestined', 'SourceZone', 'SourceNetwork',
-            'DestinationZone', 'Schedule', 'Service', 'DestinationNetwork', 'DSCPMarking',
-            'WebFilter', 'WebCategoryBaseQoSPolicy', 'BlockQuickQuic', 'ScanVirus',
-            'ZeroDayProtection', 'ProxyMode', 'DecryptHTTPS', 'ApplicationControl',
-            'ApplicationBaseQoSPolicy', 'IntrusionPrevention', 'NDRActiveThreatIntelligence',
-            'TrafficShappingPolicy', 'ScanSMTP', 'ScanSMTPS', 'ScanIMAP', 'ScanIMAPS',
-            'ScanPOP3', 'ScanPOP3S', 'ScanFTP', 'SourceSecurityHeartbeat',
-            'MinimumSourceHBPermitted', 'DestSecurityHeartbeat', 'MinimumDestinationHBPermitted'
+            'DestinationZone', 'Schedule', 'Service', 'DestinationNetwork',
+            'ExclusionSourceZone', 'ExclusionSourceNetwork', 'ExclusionDestinationZone',
+            'ExclusionDestinationNetwork', 'ExclusionService', 'DSCPMarking', 'WebFilter',
+            'WebCategoryBaseQoSPolicy', 'BlockQuickQuic', 'ScanVirus', 'ZeroDayProtection',
+            'ProxyMode', 'DecryptHTTPS', 'ApplicationControl', 'ApplicationBaseQoSPolicy',
+            'IntrusionPrevention', 'NDRActiveThreatIntelligence', 'TrafficShappingPolicy',
+            'ScanSMTP', 'ScanSMTPS', 'ScanIMAP', 'ScanIMAPS', 'ScanPOP3', 'ScanPOP3S',
+            'ScanFTP', 'SourceSecurityHeartbeat', 'MinimumSourceHBPermitted',
+            'DestSecurityHeartbeat', 'MinimumDestinationHBPermitted'
         )
+
+        $userPolicyFieldNames = @(
+            'MatchIdentity', 'ShowCaptivePortal', 'Identity', 'DataAccounting',
+            'WebFilterInternetScheme', 'ApplicationControlInternetScheme'
+        )
+
+        # IntrusionPrevention and NDRActiveThreatIntelligence exist in the HTTPBasedPolicy
+        # subtree as well, so they stay allowed for that type.
+        $httpBasedPolicyFieldNames = @(
+            'HostedAddress', 'ListenPort', 'Domain', 'AccessPath', 'Exception', 'HTTPS',
+            'Certificate', 'RedirectHTTP', 'ProtocolSecurity', 'CompressionSupport',
+            'RewriteHTML', 'RewriteCookies', 'PassHostHeader', 'TrafficShapingPolicy',
+            'ResponseFieldSize', 'IntrusionPrevention', 'NDRActiveThreatIntelligence'
+        )
+
+        $allPolicyFieldNames = @($trafficPolicyFieldNames + $userPolicyFieldNames + $httpBasedPolicyFieldNames | Select-Object -Unique)
     }
 
     process {
@@ -1523,11 +2937,43 @@ function Set-SfosFirewallRule {
             throw "The FirewallRule object '$Name' was not found."
         }
 
-        if ($existing[0].PolicyType -ne 'Network') {
-            throw "FirewallRule '$Name' has PolicyType '$($existing[0].PolicyType)', which Set-SfosFirewallRule does not support - only 'Network' rules can be modified by this module."
+        $targetRule = $existing[0].PSObject.Copy()
+        $actualPolicyType = [string]$targetRule.PolicyType
+
+        if ($PSBoundParameters.ContainsKey('PolicyType') -and $PolicyType -ne $actualPolicyType) {
+            throw "FirewallRule '$Name' has PolicyType '$actualPolicyType', not '$PolicyType'. The policy type of an existing rule cannot be changed; create a new rule instead."
         }
 
-        $targetRule = $existing[0].PSObject.Copy()
+        switch ($actualPolicyType) {
+            'Network' {
+                $allowedFieldNames = $trafficPolicyFieldNames
+                $policyParameterName = 'NetworkPolicy'
+            }
+            'User' {
+                $allowedFieldNames = @($trafficPolicyFieldNames + $userPolicyFieldNames)
+                $policyParameterName = 'UserPolicy'
+            }
+            'HTTPBased' {
+                $allowedFieldNames = $httpBasedPolicyFieldNames
+                $policyParameterName = 'HTTPBasedPolicy'
+            }
+            default {
+                throw "FirewallRule '$Name' has PolicyType '$actualPolicyType', which this module does not know. Expected Network, User or HTTPBased."
+            }
+        }
+
+        $wrongFieldNames = @($allPolicyFieldNames | Where-Object -FilterScript {
+                $PSBoundParameters.ContainsKey($_) -and $allowedFieldNames -notcontains $_
+            })
+        if ($wrongFieldNames.Count -gt 0) {
+            throw "FirewallRule '$Name' has PolicyType '$actualPolicyType'. These parameters belong to another policy type and were not written: $($wrongFieldNames -join ', ')."
+        }
+
+        foreach ($otherPolicyName in @('NetworkPolicy', 'UserPolicy', 'HTTPBasedPolicy')) {
+            if ($otherPolicyName -ne $policyParameterName -and $PSBoundParameters.ContainsKey($otherPolicyName) -and $PSBoundParameters[$otherPolicyName]) {
+                throw "FirewallRule '$Name' has PolicyType '$actualPolicyType', so -$otherPolicyName does not apply to it. Use -$policyParameterName."
+            }
+        }
 
         if ($PSBoundParameters.ContainsKey('Description')) {
             $targetRule.Description = $Description
@@ -1560,31 +3006,49 @@ function Set-SfosFirewallRule {
                 $targetRule.Before = ''
             }
         }
-        # Per-field NetworkPolicy merge. -NetworkPolicy (if given) or the rule's current
-        # NetworkPolicy is the base; each per-field parameter overrides only its own field on
-        # top of that base - see .PARAMETER NetworkPolicy. Forwarded through
-        # New-SfosFirewallRuleNetworkPolicy's -InputObject so the field-by-field precedence
-        # (Resolve-SfosNetworkPolicyFieldValue) lives in one place instead of being duplicated
-        # here.
+
+        # Per-field policy merge. The policy object parameter (if given) or the rule's current
+        # policy is the base; each per-field parameter overrides only its own field on top of
+        # that base - see .PARAMETER NetworkPolicy. Forwarded through the builder cmdlet's
+        # -InputObject so the field-by-field precedence (Resolve-SfosNetworkPolicyFieldValue)
+        # lives in one place instead of being duplicated here.
         #
-        # Design choice: -NetworkPolicy and the per-field parameters are not mutually exclusive.
-        # Combining them lets a caller start from a hand-built policy and still tweak one field
-        # in the same call. Rejecting the combination would guard against a typo but forces an
-        # extra round trip for that case, and the "$PSBoundParameters wins" rule already makes
-        # the outcome for every field unambiguous, so a rebuild is used instead of a rejection.
-        $networkPolicyOverrides = @{}
-        foreach ($fieldName in $networkPolicyFieldNames) {
+        # Design choice: the policy object and the per-field parameters are not mutually
+        # exclusive. Combining them lets a caller start from a hand-built policy and still
+        # tweak one field in the same call. Rejecting the combination would guard against a
+        # typo but forces an extra round trip for that case, and the "$PSBoundParameters wins"
+        # rule already makes the outcome for every field unambiguous, so a rebuild is used
+        # instead of a rejection.
+        $policyOverrides = @{}
+        foreach ($fieldName in $allowedFieldNames) {
             if ($PSBoundParameters.ContainsKey($fieldName)) {
-                $networkPolicyOverrides[$fieldName] = $PSBoundParameters[$fieldName]
+                $policyOverrides[$fieldName] = $PSBoundParameters[$fieldName]
             }
         }
 
-        if ($PSBoundParameters.ContainsKey('NetworkPolicy') -or $networkPolicyOverrides.Count -gt 0) {
-            $networkPolicyBase = $targetRule.NetworkPolicy
-            if ($PSBoundParameters.ContainsKey('NetworkPolicy')) {
-                $networkPolicyBase = $NetworkPolicy
+        if ($PSBoundParameters.ContainsKey($policyParameterName) -or $policyOverrides.Count -gt 0) {
+            $policyBase = $targetRule.$policyParameterName
+            if ($PSBoundParameters.ContainsKey($policyParameterName)) {
+                $policyBase = $PSBoundParameters[$policyParameterName]
             }
-            $targetRule.NetworkPolicy = New-SfosFirewallRuleNetworkPolicy -InputObject $networkPolicyBase @networkPolicyOverrides
+
+            switch ($actualPolicyType) {
+                'Network' {
+                    $targetRule.NetworkPolicy = New-SfosFirewallRuleNetworkPolicy -InputObject $policyBase @policyOverrides
+                }
+                'User' {
+                    $targetRule.UserPolicy = New-SfosFirewallRuleUserPolicy -InputObject $policyBase @policyOverrides
+                }
+                'HTTPBased' {
+                    $targetRule.HTTPBasedPolicy = New-SfosFirewallRuleHTTPBasedPolicy -InputObject $policyBase @policyOverrides
+                }
+            }
+        }
+
+        # A UserPolicy with MatchIdentity Disable is stored by the firewall as a Network rule,
+        # and the API still answers 200 - the rule silently loses its type.
+        if ($actualPolicyType -eq 'User' -and $targetRule.UserPolicy.MatchIdentity -ne 'Enable') {
+            throw "FirewallRule '$Name': a user rule needs MatchIdentity Enable. With Disable the firewall turns it into a Network rule and still reports success."
         }
 
         $inner = ConvertTo-SfosFirewallRuleXml -Operation 'update' -Rule $targetRule

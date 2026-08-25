@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 #requires -Modules Pester
 
 <#
@@ -39,8 +39,8 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 21 functions' {
-        (Get-Module SophosFirewall.Firewall).ExportedFunctions.Count | Should -Be 21
+    It 'Should export exactly 23 functions' {
+        (Get-Module SophosFirewall.Firewall).ExportedFunctions.Count | Should -Be 23
     }
 
     Context 'Private helpers are not exported' {
@@ -123,6 +123,78 @@ Describe 'Request XML Generation' {
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -cnotmatch '<SecurityPolicy>' -and $InnerXml -cnotmatch '<SecurityPolicy '
+            }
+        }
+    }
+
+    Context 'New-SfosFirewallRule / PolicyType User' {
+        It 'Should send a UserPolicy subtree with the identity fields' {
+            $up = New-SfosFirewallRuleUserPolicy -SourceZone 'LAN' -DestinationZone 'WAN' -Identity 'Guest Group'
+            New-SfosFirewallRule -Name 'Guests-Internet' -Status Enable -Position Bottom -PolicyType User -UserPolicy $up @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<PolicyType>User</PolicyType>' -and
+                $InnerXml -match '<UserPolicy>' -and
+                $InnerXml -notmatch '<NetworkPolicy>' -and
+                $InnerXml -match '<MatchIdentity>Enable</MatchIdentity>' -and
+                $InnerXml -match '<Identity><Member>Guest Group</Member></Identity>'
+            }
+        }
+
+        # Measured: a UserPolicy carrying MatchIdentity Disable is stored as a Network rule and
+        # the API still answers 200, so the rule silently loses its type.
+        It 'Should refuse a UserPolicy with MatchIdentity Disable' {
+            $up = New-SfosFirewallRuleUserPolicy -SourceZone 'LAN' -MatchIdentity Disable
+            { New-SfosFirewallRule -Name 'Guests-Internet' -Status Enable -Position Bottom -PolicyType User -UserPolicy $up @conn -Confirm:$false } |
+                Should -Throw -ExpectedMessage '*MatchIdentity Enable*'
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 0 -Exactly
+        }
+
+        It 'Should refuse PolicyType User without a UserPolicy' {
+            { New-SfosFirewallRule -Name 'Guests-Internet' -Status Enable -Position Bottom -PolicyType User @conn -Confirm:$false } |
+                Should -Throw -ExpectedMessage '*requires -UserPolicy*'
+        }
+    }
+
+    Context 'New-SfosFirewallRule / PolicyType HTTPBased' {
+        It 'Should send an HTTPBasedPolicy subtree with the site path route' {
+            $hp = New-SfosFirewallRuleHTTPBasedPolicy -HostedAddress '#Port2' -ListenPort 8080 -Domain 'intranet.example.com' -AccessPath @{ Path = '/'; Backend = 'Intranet-Server' }
+            New-SfosFirewallRule -Name 'Publish-Intranet' -Status Enable -Position Bottom -PolicyType HTTPBased -HTTPBasedPolicy $hp @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<PolicyType>HTTPBased</PolicyType>' -and
+                $InnerXml -match '<HostedAddress>#Port2</HostedAddress>' -and
+                $InnerXml -match '<ListenPort>8080</ListenPort>' -and
+                $InnerXml -match '<Domains><Domain>intranet.example.com</Domain></Domains>' -and
+                $InnerXml -match '<AccessPaths><AccessPath><path>/</path><backend>Intranet-Server</backend>' -and
+                # Spelled correctly in this subtree, unlike the NetworkPolicy element.
+                $InnerXml -match '<TrafficShapingPolicy>None</TrafficShapingPolicy>'
+            }
+        }
+
+        It 'Should refuse an access path without a backend' {
+            { New-SfosFirewallRuleHTTPBasedPolicy -HostedAddress '#Port2' -ListenPort 8080 -Domain 'intranet.example.com' -AccessPath @{ Path = '/' } } |
+                Should -Throw -ExpectedMessage '*needs at least one Backend*'
+        }
+    }
+
+    Context 'FirewallRule exclusions' {
+        It 'Should emit an Exclusions element only for the lists that carry values' {
+            $np = New-SfosFirewallRuleNetworkPolicy -SourceZone 'LAN' -DestinationZone 'WAN' -ExclusionService 'PING' -ExclusionDestinationZone 'DMZ'
+            New-SfosFirewallRule -Name 'Allow-LAN-to-WAN' -Status Enable -Position Bottom -PolicyType Network -NetworkPolicy $np @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<Exclusions><DestinationZones><Zone>DMZ</Zone></DestinationZones><Services><Service>PING</Service></Services></Exclusions>'
+            }
+        }
+
+        It 'Should omit the Exclusions element when no exclusion is set' {
+            $np = New-SfosFirewallRuleNetworkPolicy -SourceZone 'LAN' -DestinationZone 'WAN'
+            New-SfosFirewallRule -Name 'Allow-LAN-to-WAN' -Status Enable -Position Bottom -PolicyType Network -NetworkPolicy $np @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -notmatch '<Exclusions'
             }
         }
     }
@@ -716,20 +788,20 @@ Describe 'Error Paths' {
         }
     }
 
-    Context 'New-SfosFirewallRule with an unsupported PolicyType' {
+    Context 'New-SfosFirewallRule without the policy object matching PolicyType' {
         BeforeEach {
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -MockWith {
                 [PSCustomObject]@{ Content = '<Response><FirewallRule><Status code="200">OK</Status></FirewallRule></Response>' }
             }
         }
 
-        It 'Should throw client-side for -PolicyType User without ever calling the API' {
+        It 'Should throw client-side for -PolicyType User with no -UserPolicy, without ever calling the API' {
             { New-SfosFirewallRule -Name 'UserPolicyCase' -Status Enable -Position Bottom -PolicyType User @conn -Confirm:$false } | Should -Throw
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 0 -Exactly
         }
 
-        It 'Should throw client-side for -PolicyType HTTPBased without ever calling the API' {
+        It 'Should throw client-side for -PolicyType HTTPBased with no -HTTPBasedPolicy, without ever calling the API' {
             { New-SfosFirewallRule -Name 'HTTPBasedCase' -Status Enable -Position Bottom -PolicyType HTTPBased @conn -Confirm:$false } | Should -Throw
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Firewall -Times 0 -Exactly
