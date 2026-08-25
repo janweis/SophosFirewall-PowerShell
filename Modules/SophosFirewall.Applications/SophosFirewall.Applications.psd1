@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Applications.psm1'
-    ModuleVersion        = '1.4.0'
+    ModuleVersion        = '1.4.1'
     GUID                 = 'ebbadd35-0d7a-45a6-a2ad-15f0609e65c3'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing application control on Sophos XGS / SFOS 22.0 firewalls via API: application filter policies and rules, application objects, application categories with QoS assignment, application classification.'
@@ -10,13 +10,15 @@
     RequiredModules      = @(
         @{
             ModuleName    = 'SophosFirewall.Core'
-            ModuleVersion = '1.4.0'
+            ModuleVersion = '1.4.1'
         }
     )
 
     FunctionsToExport    = @(
         'Add-SfosApplicationFilterCategoryMember',
         'Add-SfosApplicationFilterPolicyRule',
+        'Disable-SfosApplicationClassification',
+        'Enable-SfosApplicationClassification',
         'Get-SfosApplicationClassification',
         'Get-SfosApplicationClassificationAssignment',
         'Get-SfosApplicationFilterCategory',

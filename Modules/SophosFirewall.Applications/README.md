@@ -80,6 +80,8 @@ Set-SfosApplicationClassificationAssignment -Application '1Password' -Classifica
 | `Set-SfosApplicationClassificationAssignmentBatch` | Updates several applications' classifications in one request. |
 | `Get-SfosApplicationClassification` | Reads the device-wide application classification switch. |
 | `Set-SfosApplicationClassification` | Switches device-wide application classification on or off. |
+| `Enable-SfosApplicationClassification` | Switches device-wide application classification on. |
+| `Disable-SfosApplicationClassification` | Switches device-wide application classification off. |
 
 ## Gotchas
 

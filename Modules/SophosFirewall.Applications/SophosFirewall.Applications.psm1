@@ -3252,6 +3252,12 @@ function Get-SfosApplicationClassification {
 
 .LINK
     Get-SfosApplicationClassification
+
+.LINK
+    Enable-SfosApplicationClassification
+
+.LINK
+    Disable-SfosApplicationClassification
 #>
 function Set-SfosApplicationClassification {
     [CmdletBinding(SupportsShouldProcess)]
@@ -3304,6 +3310,181 @@ function Set-SfosApplicationClassification {
     if ($confirmed.ACTION -ne $ACTION) {
         throw "ApplicationClassification update reported success but could not be confirmed on the firewall (expected ACTION '$ACTION', found '$($confirmed.ACTION)')."
     }
+}
+
+<#
+.SYNOPSIS
+    Switches device-wide application classification on.
+
+.DESCRIPTION
+    Turns on the application classification switch, so the firewall resumes classifying
+    newly discovered applications. This is the clearer form of
+    Set-SfosApplicationClassification -ACTION On and sends the same request through it,
+    including its following read that confirms the change.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs write permission for application
+    settings. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still
+    takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the update,
+    or if the change cannot be confirmed on a following read.
+
+.EXAMPLE
+    Enable-SfosApplicationClassification -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Enable-SfosApplicationClassification
+
+    Switches application classification on. The cmdlet asks for confirmation before it writes.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/API/PROTECT/Applications/
+
+.LINK
+    Set-SfosApplicationClassification
+
+.LINK
+    Disable-SfosApplicationClassification
+#>
+function Enable-SfosApplicationClassification {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("ApplicationClassification on $($params.Firewall)", 'Enable')) {
+        return
+    }
+
+    Set-SfosApplicationClassification -ACTION On `
+        -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
+}
+
+<#
+.SYNOPSIS
+    Switches device-wide application classification off.
+
+.DESCRIPTION
+    Turns off the application classification switch, so the firewall stops classifying newly
+    discovered applications. This is the clearer form of
+    Set-SfosApplicationClassification -ACTION Off and sends the same request through it,
+    including its following read that confirms the change.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs write permission for application
+    settings. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still
+    takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the update,
+    or if the change cannot be confirmed on a following read.
+
+.EXAMPLE
+    Disable-SfosApplicationClassification -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Disable-SfosApplicationClassification
+
+    Switches application classification off. The cmdlet asks for confirmation before it
+    writes.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/API/PROTECT/Applications/
+
+.LINK
+    Set-SfosApplicationClassification
+
+.LINK
+    Enable-SfosApplicationClassification
+#>
+function Disable-SfosApplicationClassification {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("ApplicationClassification on $($params.Firewall)", 'Disable')) {
+        return
+    }
+
+    Set-SfosApplicationClassification -ACTION Off `
+        -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
 }
 
 #endregion
