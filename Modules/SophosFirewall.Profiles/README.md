@@ -1,48 +1,31 @@
 # SophosFirewall.Profiles
 
-`SophosFirewall.Profiles` manages the SYSTEM > Profiles area of a Sophos Firewall: schedules,
-access time policies, data transfer policies, decryption profiles and administration profiles.
-A profile is an object that other rules point at instead of repeating the same settings: a
-schedule names the times a rule is active, an access time policy allows or denies internet
-access during a schedule, a data transfer policy caps how much a user may transfer, a
-decryption profile decides how TLS connections are inspected, and an administration profile is
-the role that decides what an administrator may see and change. It is for administrators who
-build and maintain firewall rules, web filter policies and admin accounts that reference these
-profiles.
+`SophosFirewall.Profiles` manages schedules, access time policies, data transfer policies, decryption profiles and administration profiles on a Sophos Firewall.
 
-An administration profile is a role, not a per-account setting. Changing or removing one
-changes the rights of every administrator it is currently assigned to.
+> **Risk:** An administration profile is a role, not a per-account setting; it affects every administrator account it is currently assigned to.
 
-## Requirements
-
-- `SophosFirewall.Core` 1.3.5 or later (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with administrative permission
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.Profiles -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosSchedule   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-New-SfosSchedule -Name 'Night shift' -Type Recurring -Days 'Week Days' -StartTime '22:00' -StopTime '06:00'
-New-SfosAccessTimePolicy -Name 'Night access' -Strategy Allow -Schedule 'Night shift'
-
-Get-SfosSchedule
-Get-SfosAccessTimePolicy -StrategyLike Allow
-
-New-SfosDataTransferPolicy -Name '10 GB Monthly' -RestrictionBasedOn TotalDataTransfer -CycleType Cyclic -CyclePeriod Month -CycleDataTransferInMB 10240
-
-New-SfosDecryptionProfile -Name 'Standard TLS' -MinTLSVersion 'TLS v1.2'
-
-New-SfosAdministrationProfile -Name 'Report Viewer' -Dashboard Read-Write
-```
+| Task | Command |
+|---|---|
+| Create a schedule | `New-SfosSchedule -Name 'Night shift' -Type Recurring -Days 'Week Days' -StartTime '22:00' -StopTime '06:00'` |
+| Create an access time policy | `New-SfosAccessTimePolicy -Name 'Night access' -Strategy Allow -Schedule 'Night shift'` |
+| List access time policies with a given strategy | `Get-SfosAccessTimePolicy -StrategyLike Allow` |
+| Create a data transfer policy | `New-SfosDataTransferPolicy -Name '10 GB Monthly' -RestrictionBasedOn TotalDataTransfer -CycleType Cyclic -CyclePeriod Month -CycleDataTransferInMB 10240` |
+| Create a decryption profile | `New-SfosDecryptionProfile -Name 'Standard TLS' -MinTLSVersion 'TLS v1.2'` |
+| Create an administration profile | `New-SfosAdministrationProfile -Name 'Report Viewer' -Dashboard Read-Write` |
 
 ## Cmdlets
 
@@ -69,20 +52,21 @@ New-SfosAdministrationProfile -Name 'Report Viewer' -Dashboard Read-Write
 | `Set-SfosAdministrationProfile` | Updates an administration profile. |
 | `Remove-SfosAdministrationProfile` | Removes an administration profile. |
 
-## Limitations
+## Gotchas
 
-A schedule named "All the time" is referenced by the predefined access time policies but does
-not appear in `Get-SfosSchedule`. Schedule names are therefore not checked client-side against
-the existing schedule objects; a value that only exists as a built-in reference is still
-accepted.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `Get-SfosSchedule` / schedule "All the time" | The predefined access time policies reference this schedule, but `Get-SfosSchedule` cannot retrieve it - a `\<Get\>` on it answers `No. of records Zero.` | Schedule names are not validated client-side against existing schedule objects; a value that only exists as a built-in reference is still accepted. |
+| `New-SfosDecryptionProfile -IsDefault` | The cmdlet never sends `IsDefault`; the firewall sets it to `no` on its own. | Do not look for an `-IsDefault` parameter - there is none. |
+| `New-`/`Set-SfosDecryptionProfile -MinTLSVersion` / `-MaxTLSVersion` | The firewall rejects a lone bound with an uninformative `501`; the two values must travel together. | Set only one; the cmdlet fills in the other automatically before sending the request. |
+| `Set-`/`Remove-SfosAdministrationProfile` | An administration profile is a role, not a per-account setting. | Check every administrator account currently assigned to the profile before changing or removing it. |
 
-`New-SfosDecryptionProfile` does not send `IsDefault`; the firewall sets it to `no` on its own.
+## Requirements
 
-The two TLS version bounds, `MinTLSVersion` and `MaxTLSVersion`, are always sent together. If
-only one is given, the cmdlet fills in the other before sending the request.
-
-An administration profile is a role. Changing or removing one changes the permissions of every
-administrator account it is currently assigned to.
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with administrative permission
 
 ## License
 
@@ -92,3 +76,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

@@ -1,44 +1,33 @@
 # SophosFirewall.Authentication
 
-`SophosFirewall.Authentication` manages the Authentication area of a Sophos Firewall:
-authentication servers (Active Directory, LDAP, RADIUS, TACACS+, eDirectory), users and user
-groups, guest and clientless users, SMS gateways, one-time passwords, firewall/admin/VPN/SSL
-VPN authentication, web authentication and captive portal, Microsoft Entra ID (Azure AD)
-SSO, STAS and live user sessions. It is for administrators who script who may log in and how
-instead of configuring it in the web admin.
+`SophosFirewall.Authentication` manages authentication servers, users and user groups, guest and clientless users, one-time passwords, SSO, and admin/VPN/web authentication settings on a Sophos Firewall.
 
-These cmdlets change who can authenticate against the firewall. An update that drops an
-authentication server, or a group membership written to the wrong object, decides whether
-people can log in at all. Every write cmdlet supports `-WhatIf`; use it before running an
-unfamiliar call against a production firewall, especially anything under admin, VPN or SSL
-VPN authentication.
+> **Risk:** A wrong value under admin, VPN or SSL VPN authentication, or an emptied authentication server list, can lock every account out of the firewall; run `-WhatIf` before any unfamiliar write.
 
-## Requirements
-
-- `SophosFirewall.Core` (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with permission to read and write this area
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.Authentication -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosUser | Format-Table AccountName, Name, UserType, Group   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-$securePw = ConvertTo-SecureString 'a-strong-password' -AsPlainText -Force
-New-SfosUser -AccountName 'jdoe' -Name 'Jane Doe' -UserType User -AccountPassword $securePw -LoginRestriction UserGroupNode -Group 'Open Group'
-
-New-SfosUserGroup -Name 'Sales' -GroupType Normal -QoSPolicy 'None' -SurfingQuotaPolicy 'Unlimited Internet Access' -AccessTimePolicy 'Allowed all the time' -LoginRestriction AnyNode
-
-Get-SfosUser -UsernameLike 'jdoe' | Set-SfosUser -SurfingQuotaPolicy 'Unlimited Internet Access'
-Remove-SfosUser -AccountName 'jdoe' -WhatIf
-```
+| Task | Command |
+|---|---|
+| Create a user account | `New-SfosUser -AccountName 'jdoe' -Name 'Jane Doe' -UserType User -AccountPassword $securePw -LoginRestriction UserGroupNode -Group 'Open Group'` |
+| Create a user group | `New-SfosUserGroup -Name 'Sales' -GroupType Normal -QoSPolicy 'None' -SurfingQuotaPolicy 'Unlimited Internet Access' -AccessTimePolicy 'Allowed all the time' -LoginRestriction AnyNode` |
+| Update a user's surfing quota policy | `Get-SfosUser -UsernameLike 'jdoe' \| Set-SfosUser -SurfingQuotaPolicy 'Unlimited Internet Access'` |
+| Preview removing a user | `Remove-SfosUser -AccountName 'jdoe' -WhatIf` |
+| Add an Active Directory server | `New-SfosActiveDirectoryServer -ServerName 'CorpAD' -ServerAddress 'ad.example.com' -ServerPort 389 -NetBIOSDomain 'CORP' -ADSUsername 'svc-sfos' -BindPassword $bindPw -ConnectionSecurity Simple -DomainName 'example.com'` |
+| List LDAP servers | `Get-SfosLDAPServer \| Format-Table ServerName, ServerAddress, Port, BaseDN` |
+| Add a user to the explicit OTP list | `Add-SfosOTPSettingsMember -Members 'jdoe'` |
+| Create a guest user | `New-SfosGuestUser -Name 'visitor1' -UserValidity '1' -Email 'visitor1@example.com'` |
 
 ### Authentication servers
 
@@ -203,43 +192,26 @@ Get-SfosGuestUser -NameLike 'visitor1' | Remove-SfosGuestUser
 | `Connect-SfosLiveUser` | Logs an end user in at the firewall's live user tracking. |
 | `Disconnect-SfosLiveUser` | Logs an end user out of the firewall's live user tracking. |
 
-## Limitations
+## Gotchas
 
-There is no `Set-SfosGuestUser`: an in-place update of a guest user is refused by this
-firmware. To change a guest user's fields, remove and recreate it with
-`Remove-SfosGuestUser` and `New-SfosGuestUser`.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `Get-SfosGuestUser` | This module has no matching `Set-*` cmdlet - an in-place update of a guest user is refused by this firmware. | Remove and recreate with `Remove-SfosGuestUser` and `New-SfosGuestUser`. |
+| `Set-SfosGuestUserSettings` | `Get-SfosGuestUserSettings` can stop returning the settings after a write on this firmware, even though the write itself succeeds and the stored values are correct. | Verify or change the settings through the web admin console instead. |
+| `Add-SfosUserGroupMember` | A user belongs to exactly one group at a time; group membership is a field on the user, not a list on the group. | Expect a user who is already in another group to be moved, not added a second time. |
+| `Set-SfosAdminAuthentication` / `Add-SfosAdminAuthenticationMember` / `Remove-SfosAdminAuthenticationMember` | Changes the firewall's own administrator login path; a wrong value can lock out the account used to fix it. | Confirm the current configuration with `Get-SfosAdminAuthentication` and use `-WhatIf` before writing. |
+| `Connect-SfosLiveUser` | Creates a permanent user account as a side effect of the login; `Disconnect-SfosLiveUser` ends only the live session and does not remove that account. | Remove the account with `Remove-SfosUser` if it is not wanted. |
+| `Set-SfosDirectWebProxyAuthentication -PerConnectionAuth Enable`, `Set-SfosWebAuthenticationSettings -OpenWebpageInNewWindow Disable` | Both are rejected by this firmware. | Do not set these combinations. |
+| Authentication server list (firewall, VPN, SSL VPN authentication) | Cannot be made empty; removing the last entry is rejected. | Keep at least one server configured at all times. |
+| `Set-SfosSTAS` | Only switches STAS on or off; the `Collector`, `Settings` and `VpnZone` sub-blocks `Get-SfosSTAS` returns once STAS is enabled have no matching write cmdlet in this module. | Change those sub-blocks through the web admin console. |
+| `Remove-*` (any cmdlet in this module) | Removing a non-existent object answers success on some entities and a not-found-style error on others; none of the `Remove-*` cmdlets here check existence first. | Confirm the object exists with the matching `Get-*` first if the outcome must be certain. |
 
-`Get-SfosGuestUserSettings` can stop returning the settings after a write to
-`Set-SfosGuestUserSettings` on this firmware, even though the write itself succeeds and the
-stored values are correct. When this happens, verify or change the settings through the web
-admin console instead.
+## Requirements
 
-A user belongs to exactly one group at a time; the group membership is a field on the user,
-not a list on the group. `Add-SfosUserGroupMember` on a user who is already in another group
-moves that user into the new group rather than adding a second membership.
-
-`Set-`/`Add-`/`Remove-SfosAdminAuthentication` change the firewall's own administrator login
-path; a wrong value can lock out the account used to fix it. Confirm the current
-configuration with `Get-SfosAdminAuthentication` and use `-WhatIf` before writing.
-
-`Connect-SfosLiveUser` creates a permanent user account as a side effect of the login; the
-matching `Disconnect-SfosLiveUser` ends only the live session and does not remove that
-account. Remove it with `Remove-SfosUser` if it is not wanted.
-
-`Set-SfosDirectWebProxyAuthentication -PerConnectionAuth Enable` and
-`Set-SfosWebAuthenticationSettings -OpenWebpageInNewWindow Disable` are both rejected by this
-firmware.
-
-The authentication server list of firewall, VPN and SSL VPN authentication cannot be made
-empty; removing the last entry is rejected.
-
-`Set-SfosSTAS` only switches STAS on or off. The `Collector`, `Settings` and `VpnZone`
-sub-blocks that `Get-SfosSTAS` returns once STAS is enabled have no matching write cmdlet in
-this module.
-
-A `Remove-*` call against an object that does not exist can answer success on some entities
-in this module and a not-found-style error on others; none of the `Remove-*` cmdlets here
-check existence first.
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with permission to read and write this area
 
 ## License
 
@@ -249,3 +221,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

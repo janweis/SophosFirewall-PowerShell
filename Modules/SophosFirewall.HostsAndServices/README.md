@@ -1,33 +1,33 @@
 # SophosFirewall.HostsAndServices
 
-`SophosFirewall.HostsAndServices` manages the reusable network objects a Sophos Firewall
-uses in rules and policies: IP hosts, FQDN hosts, MAC hosts, country groups, services and
-their groups. It is for administrators who script the setup of these objects instead of
-creating them one by one in the web admin.
+`SophosFirewall.HostsAndServices` manages the reusable network objects a Sophos Firewall uses in rules and policies: IP hosts, FQDN hosts, MAC hosts, country groups, services and their groups.
 
-## Requirements
+> **Risk:** Removing a host, group or service object that is still referenced by a firewall rule, NAT rule or another group can break that rule silently.
 
-- `SophosFirewall.Core` (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with permission to read and write these object types
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosIPHost -NameLike 'WebServer'   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-New-SfosIPHost -Name 'WebServer' -HostType IP -IPAddress '192.0.2.50' -Description 'Web server'
-Get-SfosIPHost -NameLike 'WebServer'
-Set-SfosIPHost -Name 'WebServer' -HostType IP -IPAddress '192.0.2.50' -Description 'Updated web server'
-Remove-SfosIPHost -Name 'WebServer'
-```
+| Task | Command |
+|---|---|
+| Create an IP host | `New-SfosIPHost -Name 'WebServer' -HostType IP -IPAddress '192.0.2.50' -Description 'Web server'` |
+| Retrieve a host by name | `Get-SfosIPHost -NameLike 'WebServer'` |
+| Update a host | `Set-SfosIPHost -Name 'WebServer' -HostType IP -IPAddress '192.0.2.50' -Description 'Updated web server'` |
+| Remove a host | `Remove-SfosIPHost -Name 'WebServer'` |
+| Create a custom TCP service | `New-SfosService -Name 'CustomHTTPS' -Protocol TCP -DstPort '8443' -SrcPort '1:65535'` |
+| Create a service group | `New-SfosServiceGroup -Name 'WebServices' -members 'CustomHTTPS' -Description 'Web-related services'` |
+| Export IP hosts to a CSV file | `Export-SfosIPHosts -FilePath 'C:\Backup\ip_hosts.csv'` |
+| Import IP hosts from a CSV file | `Import-SfosIPHosts -FilePath 'C:\Backup\ip_hosts.csv'` |
 
 ### Groups
 
@@ -46,9 +46,6 @@ New-SfosServiceGroup -Name 'WebServices' -members 'CustomHTTPS' -Description 'We
 ```
 
 ### Bulk export and import
-
-Every object type has matching `Export-Sfos*`/`Import-Sfos*` cmdlets for round-tripping a
-whole set of objects through a CSV file:
 
 ```powershell
 Export-SfosIPHosts -FilePath 'C:\Backup\ip_hosts.csv'
@@ -150,18 +147,20 @@ Import-SfosIPHosts -FilePath 'C:\Backup\ip_hosts.csv'
 | `Export-SfosServiceGroups` | Exports service groups to a file. |
 | `Import-SfosServiceGroups` | Imports service groups from a file. |
 
-## Limitations
+## Gotchas
 
-A country group is created and filtered with the country's full name, not its ISO code -
-`New-SfosCountryGroup -Countries 'China'` is accepted, `'CN'` is rejected. Use
-`Get-SfosCountryGroup` on an existing group to see the exact spelling the firewall expects.
-Its member list is returned in a property named `Countries`, while host and service groups
-use `HostList` and `ServiceList`.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `New-SfosCountryGroup -Countries` | Takes the country's full name, not its ISO code - `'China'` is accepted, `'CN'` is rejected. | Check the exact spelling on an existing group with `Get-SfosCountryGroup` before creating a new one. |
+| `Get-SfosCountryGroup` member list | Returned in a property named `Countries`, while host and service groups use `HostList` and `ServiceList`. | Read `Countries` for country groups, not `HostList`. |
+| `Get-SfosService` / `New-SfosService` / `Set-SfosService` (ICMP/ICMPv6 type) | `Get-SfosService` returns the type as text (for example `Echo`); `New-SfosService` and `Set-SfosService` expect the matching numeric code (for example `8`) for the same field. | Supply the numeric code separately; piping a `Get-SfosService` result for an ICMP service directly into `New-SfosService` does not work. |
 
-`Get-SfosService` returns an ICMP or ICMPv6 type as text (for example `Echo`), while
-`New-SfosService` and `Set-SfosService` expect the matching numeric code (for example `8`)
-for the same field. Piping a `Get-SfosService` result for an ICMP service directly into
-`New-SfosService` does not work; the numeric code has to be supplied separately.
+## Requirements
+
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with permission to read and write these object types
 
 ## License
 
@@ -171,3 +170,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

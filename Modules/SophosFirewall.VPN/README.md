@@ -1,44 +1,33 @@
 # SophosFirewall.VPN
 
-`SophosFirewall.VPN` manages the VPN area of a Sophos Firewall: IPsec connections, VPN
-profiles (IKE policies) and failover groups, the Sophos Connect client, SSL VPN tunnel
-access settings, policies, bookmarks and bookmark groups, site-to-site SSL VPN connections,
-and L2TP/PPTP configuration and connections. It is for administrators who script VPN
-maintenance instead of using the web admin.
+`SophosFirewall.VPN` manages the VPN area of a Sophos Firewall: IPsec connections, VPN profiles (IKE policies) and failover groups, the Sophos Connect client, SSL VPN (tunnel access settings, policies, bookmarks, bookmark groups, site-to-site connections) and L2TP/PPTP configuration and connections.
 
-These cmdlets change who can build tunnels into the network and how that traffic is keyed.
-Every write cmdlet supports `-WhatIf`; use it before running an unfamiliar call against a
-production firewall. Passing a production user group name to `-Member` on
-`New-`/`Set-SfosSSLVPNPolicy` changes that group's own SSL VPN policy assignment as a side
-effect - use a dedicated test group while trying out a call.
+> **Risk:** Every write here affects live tunnel traffic immediately; `-Member` on `New-`/`Set-SfosSSLVPNPolicy` also changes the referenced user group's own SSL VPN policy assignment as a side effect.
 
-## Requirements
-
-- `SophosFirewall.Core` (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with permission to read and write this area
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.VPN -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosIPsecConnection -NameLike 'BranchTunnel'   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-New-SfosIPsecConnection -Name 'BranchTunnel' -ConnectionType SiteToSite `
-    -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
-    -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
-    -LocalSubnet 'BranchLocalNet' -AliasLocalWANPort 'Port2'
-
-Get-SfosIPsecConnection -NameLike 'BranchTunnel'
-Set-SfosIPsecConnection -Name 'BranchTunnel' -Status Active
-Remove-SfosIPsecConnection -Name 'BranchTunnel' -WhatIf
-```
+| Task | Command |
+|---|---|
+| Create a site-to-site IPsec connection | `New-SfosIPsecConnection -Name 'BranchTunnel' -ConnectionType SiteToSite -LocalIDType 'IP Address' -LocalID '198.51.100.1' -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' -LocalSubnet 'BranchLocalNet' -AliasLocalWANPort 'Port2'` |
+| List IPsec connections | `Get-SfosIPsecConnection -NameLike 'BranchTunnel'` |
+| Activate an IPsec connection | `Set-SfosIPsecConnection -Name 'BranchTunnel' -Status Active` |
+| Preview removing an IPsec connection | `Remove-SfosIPsecConnection -Name 'BranchTunnel' -WhatIf` |
+| Create an SSL VPN policy | `New-SfosSSLVPNPolicy -Name 'BranchTunnelPolicy' -PolicyType Tunnel -Member 'TestGroup' -PermittedNetworkResourcesIPv4 'BranchLocalNet'` |
+| Preview removing an SSL VPN policy | `Remove-SfosSSLVPNPolicy -Name 'BranchTunnelPolicy' -WhatIf` |
+| Read the L2TP configuration | `Get-SfosL2TPConfiguration` |
+| Grant a user L2TP access | `Add-SfosL2TPConfigurationMember -MemberName 'VPNUser1'` |
 
 ### SSL VPN
 
@@ -129,39 +118,26 @@ Add-SfosL2TPConfigurationMember -MemberName 'VPNUser1'
 | `Add-SfosPPTPConfigurationMember` | Grants a user PPTP access. |
 | `Remove-SfosPPTPConfigurationMember` | Revokes a user's PPTP access. |
 
-## Limitations
+## Gotchas
 
-`New-SfosIPsecConnection` requires a name without a hyphen, `-Status Deactive` at creation,
-and both `-LocalWANPort` and `-AliasLocalWANPort` set to the WAN interface; activation is a
-separate call, `Set-SfosIPsecConnection -Status Active`.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `New-SfosIPsecConnection` | Requires a name without a hyphen, `-Status Deactive` at creation, and both `-LocalWANPort` and `-AliasLocalWANPort` set to the WAN interface. | Activate afterwards with `Set-SfosIPsecConnection -Status Active`; it is a separate call. |
+| `New-SfosL2TPConnection` / `New-SfosVPNFailoverGroup` | Neither create path succeeds against this firmware. | Do not rely on either cmdlet to create objects; `Set-SfosIPsecConnection`/`Set-SfosL2TPConnection` have no `-PresharedKey` parameter for the same reason - a field this module cannot read back is not offered for write. |
+| `-ServerConfigurationFile` (`New-`/`Set-SfosSiteToSiteClient`) | Uploaded as a multipart file; the local `.apc`/`.epc` path must exist when the cmdlet runs. The upload mechanism is confirmed against a live firewall, but the success path with a genuine exported file has not been verified. | Keep the source file local and reachable; treat the result as unconfirmed until checked independently. |
+| `SiteToSiteServer` / `L2TPConnection` names | Must not contain a hyphen. | Use hyphen-free names. |
+| `Set-SfosL2TPConfiguration` / `Set-SfosPPTPConfiguration` | Require `-StartIP`, `-EndIP` and `-PrimaryDNSServer` on every update; once a value is written it cannot be cleared back to empty through the API. | Treat the first write to either singleton as permanent. |
+| `Remove-SfosSSLVPNPolicy` | Fails while a user group still references the policy. | Remove or rewire the referencing group first. |
+| `-Member` (`New-`/`Set-SfosSSLVPNPolicy`) | Sets the referenced group's own SSL VPN policy assignment as a side effect (see Risk above). | Use a dedicated test group while trying out a call. |
+| `Remove-SfosSSLBookmark` | Does not delete the object on this firmware even though the request succeeds. | The cmdlet reads the bookmark back afterwards and throws instead of reporting a false success; remove via the web admin. |
+| `Get-SfosSSLBookmark` / `Set-SfosSSLBookmark` password | `Get-SfosSSLBookmark` never returns the stored password in plain text. | Pass `-SecurePassword` explicitly on `Set-SfosSSLBookmark` when the password needs to be certain rather than relying on it being preserved. |
 
-`New-SfosL2TPConnection` and `New-SfosVPNFailoverGroup` do not succeed against this
-firmware; neither cmdlet's create path is confirmed to work. Because no L2TP connection can
-be created, `Set-SfosIPsecConnection` and `Set-SfosL2TPConnection` have no `-PresharedKey`
-parameter - a field this module cannot read back is not offered for write, so an update can
-never silently clear it.
+## Requirements
 
-`-ServerConfigurationFile` on `New-`/`Set-SfosSiteToSiteClient` takes a local path to a
-`.apc`/`.epc` file and is uploaded as a multipart file; the file must exist locally when the
-cmdlet runs. The upload mechanism is confirmed against a live firewall (an invalid probe file
-now gets a content-specific `501` from the firewall's own file parser instead of the old
-field-less `500`), but the success path with a genuine exported configuration file has not
-been verified - no lab appliance exposes a server-side configuration download through the
-API. `SiteToSiteServer` and `L2TPConnection` names must not contain a hyphen.
-
-`Set-SfosL2TPConfiguration` and `Set-SfosPPTPConfiguration` require `-StartIP`, `-EndIP` and
-`-PrimaryDNSServer` on every update, and once a value has been written to either singleton
-it cannot be cleared back to empty through the API.
-
-`Remove-SfosSSLVPNPolicy` fails while a user group still references the policy; remove or
-rewire the referencing group first. `-Member` on `New-`/`Set-SfosSSLVPNPolicy` sets the
-referenced group's own SSL VPN policy assignment as a side effect.
-
-`Remove-SfosSSLBookmark` does not delete the object on this firmware even though the request
-succeeds; the cmdlet reads the bookmark back afterwards and throws rather than reporting a
-false success. `Get-SfosSSLBookmark` never returns the stored password in plain text; pass
-`-SecurePassword` explicitly on `Set-SfosSSLBookmark` when the password needs to be certain
-rather than relying on it being preserved.
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with permission to read and write this area
 
 ## License
 
@@ -171,3 +147,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

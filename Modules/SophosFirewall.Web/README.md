@@ -1,34 +1,34 @@
 # SophosFirewall.Web
 
-`SophosFirewall.Web` manages the Web Protection area of a Sophos Firewall: URL groups, file
-types, web categories, user activities, web filter policies and exceptions, surfing quota
-policies, content condition lists, and the web protection settings singletons. It is for
-administrators who script web filtering configuration instead of maintaining it in the web
-admin.
+`SophosFirewall.Web` manages the Web Protection area of a Sophos Firewall: URL groups, file types, web categories, user activities, web filter policies and exceptions, surfing quota policies, content condition lists, and the web protection settings singletons.
 
-## Requirements
+> **Risk:** Web filter policy and exception changes take effect on live web traffic immediately.
 
-- `SophosFirewall.Core` (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with permission to read and write this area
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.Web -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosWebFilterURLGroup -NameLike 'Blocked-Sites'   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-New-SfosWebFilterURLGroup -Name 'Blocked-Sites' -Members 'blocked.example.com' -Description 'Manually blocked'
-Get-SfosWebFilterURLGroup -NameLike 'Blocked-Sites'
-Add-SfosWebFilterURLGroupMember -Name 'Blocked-Sites' -Members 'blocked2.example.com'
-Remove-SfosWebFilterURLGroup -Name 'Blocked-Sites'
-```
+| Task | Command |
+|---|---|
+| Create a URL group | `New-SfosWebFilterURLGroup -Name 'Blocked-Sites' -Members 'blocked.example.com' -Description 'Manually blocked'` |
+| List URL groups | `Get-SfosWebFilterURLGroup -NameLike 'Blocked-Sites'` |
+| Add a URL to a group | `Add-SfosWebFilterURLGroupMember -Name 'Blocked-Sites' -Members 'blocked2.example.com'` |
+| Remove a URL group | `Remove-SfosWebFilterURLGroup -Name 'Blocked-Sites'` |
+| Update a web filter policy | `Set-SfosWebFilterPolicy -Name 'Restrict-Extreme' -Description 'Updated'` |
+| Create a content condition list | `New-SfosContentConditionList -Name 'Sensitive-Terms' -ContentStrings 'foo', 'bar' -Description 'Test list'` |
+| Look up the category of an address | `Resolve-SfosWebFilterCategory -Url 'www.example.com'` |
+| Read the web filter settings singleton | `Get-SfosWebFilterSettings` |
+| Update the web filter settings singleton | `Set-SfosWebFilterSettings -WebCaching 'Enable'` |
 
 ### Web filter policy
 
@@ -42,13 +42,14 @@ Set-SfosWebFilterPolicy -Name 'Restrict-Extreme' -Description 'Updated'
 Remove-SfosWebFilterPolicy -Name 'Restrict-Extreme'
 ```
 
-### Content condition lists (addressed by Key, not Name)
+### Content condition lists
 
 ```powershell
 New-SfosContentConditionList -Name 'Sensitive-Terms' -ContentStrings 'foo', 'bar' -Description 'Test list'
 $key = (Get-SfosContentConditionList -NameLike 'Sensitive-Terms').Key
 Add-SfosContentConditionListMember -Key $key -ContentStrings 'baz'
 Remove-SfosContentConditionList -Key $key
+# addressed by Key, not Name - Set-, Remove- and the member cmdlets all take -Key
 ```
 
 ### Looking up a category for an address
@@ -59,9 +60,6 @@ Resolve-SfosWebFilterCategory -Url 'www.example.com'
 ```
 
 ### Web protection settings
-
-The settings cmdlets manage singletons: no `-Name`, no `New-`/`Remove-`, only `Get-` and
-`Set-`.
 
 ```powershell
 Get-SfosWebFilterSettings
@@ -170,49 +168,28 @@ Set-SfosWebFilterSettings -WebCaching 'Enable'
 | `Get-SfosDefaultWebFilterNotificationSettings` | Reads the default web filter notification message text. |
 | `Set-SfosDefaultWebFilterNotificationSettings` | Updates the default web filter notification message text. |
 
-## Limitations
+## Gotchas
 
-`Remove-SfosFileType` does not delete the object on this firmware, for any file type,
-including one that is not referenced anywhere.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `Remove-SfosFileType` | Does not delete the object on this firmware, for any file type, including one that is not referenced anywhere. | Do not rely on it to free up a file type name; treat the object as permanent. |
+| `Set-SfosUserActivity` | Always sends a new name, defaulting to the object's current name when `-NewName` is not supplied; the field cannot be omitted. | Pass `-NewName` explicitly if you want to be certain which name is applied. |
+| `Set-SfosWebFilterCategory -Url` | Only grows the external URL list; sending fewer URLs, or an empty list, does not remove any of the previously stored ones. | Use a new category, or accept that the URL list only accumulates. |
+| `New-SfosWebFilterPolicyRule -HTTPAction`/`-HTTPSAction` | Do not accept `Log`; every value tried was rejected. | Use `Allow`, `Deny`, `Warn` or `Quota` instead. |
+| Predefined web filter policies | Carry no protection flag. `Set-SfosWebFilterPolicy` or the rule cmdlets against `Default Policy` overwrite its live rule list with no warning from the firewall. | Verify `-Name` before scripting bulk changes. |
+| `Get-SfosContentConditionList -NameLike`/`-DescriptionLike` | Filter client-side. Its objects are addressed by `Key`, not `Name`. | Use `-Key` with `Set-SfosContentConditionList`, `Remove-SfosContentConditionList` and the member cmdlets. |
+| `Set-SfosFileType` | Has no `-Template` parameter; `Get-SfosFileType` never returns the field. | Set the template only once, at creation with `New-SfosFileType`. |
+| `AntiVirusFTP`, `HTTPSConfiguration`, `WebProxyConfiguration`, `WebFilterUserNotificationSettings` | Have no cmdlet of their own in the API documentation. | Reach their fields through `WebFilterProtectionSettings`, `WebFilterAdvancedSettings` and `WebFilterSettings` instead. |
+| `Resolve-SfosWebFilterCategory` | Does not use the XML API: it signs in to the firewall's web admin console the way a browser does, an undocumented path that can change or break on a firmware update without notice. | Expect this cmdlet to be firmware-sensitive; verify after an update. |
+| `WebFilterNotificationSettings` vs `DefaultWebFilterNotificationSettings` | Two separate entities: override flags and the denied message image versus around 70 notification message texts. | Do not confuse the two cmdlet pairs. |
+| `Set-SfosWebFilterSettings -TopImageFile`/`-BottomImageFile` | Write-only: `Get-SfosWebFilterSettings` never returns them, so an upload cannot be read back or verified through the API; whether omitting them on a later update clears a previously uploaded image is unmeasured. | Confirm the block/warn page visually after upload; do not rely on a read-back. |
 
-`Set-SfosUserActivity` always sends a new name, defaulting to the object's current name when
-`-NewName` is not supplied; the field cannot be omitted.
+## Requirements
 
-`Set-SfosWebFilterCategory -Url` only grows the external URL list; sending fewer URLs, or an
-empty list, does not remove any of the previously stored ones.
-
-`New-SfosWebFilterPolicyRule`'s `-HTTPAction` and `-HTTPSAction` do not accept `Log`; every
-value tried was rejected.
-
-Predefined web filter policies carry no protection flag. `Set-SfosWebFilterPolicy` or the
-rule cmdlets against `Default Policy` overwrite its live rule list with no warning from the
-firewall; verify `-Name` before scripting bulk changes.
-
-`Get-SfosContentConditionList`'s `-NameLike` and `-DescriptionLike` filter client-side. Its
-objects are addressed by `Key`, not `Name` - `Set-SfosContentConditionList`,
-`Remove-SfosContentConditionList` and the member cmdlets all take `-Key`.
-
-`Set-SfosFileType` has no `-Template` parameter; `Get-SfosFileType` never returns the field,
-so it can only be set once, at creation with `New-SfosFileType`.
-
-`AntiVirusFTP`, `HTTPSConfiguration`, `WebProxyConfiguration` and
-`WebFilterUserNotificationSettings` from the API documentation have no cmdlet of their own;
-their fields are reached through `WebFilterProtectionSettings`, `WebFilterAdvancedSettings`
-and `WebFilterSettings` instead.
-
-`Resolve-SfosWebFilterCategory` does not use the XML API: it signs in to the firewall's web
-admin console the way a browser does, an undocumented path that can change or break on a
-firmware update without notice.
-
-`WebFilterNotificationSettings` (override flags and the denied message image) is a separate
-entity from `DefaultWebFilterNotificationSettings` (around 70 notification message texts) -
-do not confuse the two cmdlet pairs.
-
-`Set-SfosWebFilterSettings -TopImageFile`/`-BottomImageFile` upload a jpg/jpeg image for the
-block/warn page through the multipart transport in `SophosFirewall.Core`. Both fields are
-write-only: `Get-SfosWebFilterSettings` never returns them, so an upload cannot be read back
-or verified through the API, and whether omitting them on a later update clears a
-previously uploaded image is unmeasured.
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with permission to read and write this area
 
 ## License
 
@@ -222,3 +199,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

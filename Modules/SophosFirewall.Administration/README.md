@@ -1,53 +1,35 @@
 # SophosFirewall.Administration
 
-`SophosFirewall.Administration` manages the SYSTEM > Administration area of a Sophos
-Firewall: mail server notification, SNMP agent and communities, SNMPv3 users, system time,
-end-user messages, the appliance access matrix, the admin settings singleton (hostname, web
-admin ports, login security, password complexity, login disclaimer), the Local Service ACL,
-the XML API access allow list, a factory reset, restart/shutdown of the appliance, and
-appliance identity (host name, model, serial number, firmware version). It is for
-administrators who script the device-level configuration that sits outside network, routing
-and policy objects.
+`SophosFirewall.Administration` manages the SYSTEM > Administration area of a Sophos Firewall: notification, SNMP, system time, end-user messages, appliance access, admin settings, Local Service ACL, XML API access, appliance identity, and restart/shutdown/factory reset.
 
-Several cmdlets in this module change the settings that the current management session
-itself depends on. A wrong value on `Set-SfosApplianceAccess`, `Set-SfosWebAdminSettings`,
-`Set-SfosLoginSecurity`, `New-`/`Set-`/`Remove-SfosLocalServiceACL`, `Disable-SfosAPIAccess`
-or `Remove-SfosAPIAccessAllowedHost` can make the appliance unreachable over the network,
-with no way to undo the change through the same API session. Read the Limitations section
-before using them, and check the current configuration with the matching `Get-*` cmdlet
-first.
+> **Risk:** Several cmdlets can end the current session with no way back through this API - `Reset-SfosToFactoryDefaults` wipes the appliance to factory defaults, and `Disable-SfosAPIAccess` turns the API off for everyone.
 
-## Requirements
-
-- `SophosFirewall.Core` (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with administrative permission
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.Administration -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosAdminSettings   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-Get-SfosNotification
-Set-SfosNotification -SenderAddress 'firewall-alerts@example.com'
+| Task | Command |
+|---|---|
+| Read the mail notification settings | `Get-SfosNotification` |
+| Update the notification sender address | `Set-SfosNotification -SenderAddress 'firewall-alerts@example.com'` |
+| Read the appliance time zone | `Get-SfosTime` |
+| Update the appliance time zone | `Set-SfosTime -TimeZone 'Europe/Berlin'` |
+| Create an SNMP community | `New-SfosSNMPCommunity -Name 'Monitoring' -CommunityString $secret -AuthorizedHostIpv4 '198.51.100.50' -AcceptQueries 'True'` |
+| List SNMP communities | `Get-SfosSNMPCommunity` |
+| Remove an SNMP community | `Remove-SfosSNMPCommunity -Name 'Monitoring'` |
+| Preview a factory reset | `Reset-SfosToFactoryDefaults -WhatIf` |
 
-Get-SfosTime
-Set-SfosTime -TimeZone 'Europe/Berlin'
-
-$secret = ConvertTo-SecureString 'public-secret' -AsPlainText -Force
-New-SfosSNMPCommunity -Name 'Monitoring' -CommunityString $secret -AuthorizedHostIpv4 '198.51.100.50' -AcceptQueries 'True'
-Get-SfosSNMPCommunity
-Remove-SfosSNMPCommunity -Name 'Monitoring'
-```
-
-### Appliance access (read before writing)
+### Appliance access
 
 ```powershell
 Get-SfosApplianceAccess | Format-List
@@ -102,82 +84,30 @@ Set-SfosApplianceAccess -Ping 'LAN', 'WiFi', 'DMZ' -WhatIf
 | `Add-SfosAPIAccessAllowedHost` | Adds an existing IP host object to the API access allowed host list. |
 | `Remove-SfosAPIAccessAllowedHost` | Removes an IP host object from the API access allowed host list. |
 
-## Limitations
+## Gotchas
 
-`Set-SfosApplianceAccess` replaces the zone list of every service you pass and keeps the
-current list for services you omit. Its `Https` and `SSH` lists carry the management
-session's own access; removing the zone your web admin or API session comes from makes the
-appliance unreachable over the network. Check `Get-SfosApplianceAccess` first and use
-`-WhatIf` to preview the call.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `Set-SfosApplianceAccess` | Replaces the zone list of every service you pass, keeps the current list for services you omit. `Https` and `SSH` carry the management session's own access. | Check `Get-SfosApplianceAccess` first; removing the zone your web admin or API session comes from makes the appliance unreachable. Preview with `-WhatIf`. |
+| `Set-SfosWebAdminSettings` / `Set-SfosLoginSecurity` | Change the HTTPS port and login policy the current admin session depends on. | Check the current values first; a wrong value can end the session with no way to sign back in remotely. |
+| `New-`/`Set-`/`Remove-SfosLocalServiceACL` | Control which zones and source hosts may reach the appliance's management services. | A rule that excludes your own zone/host, or an `Action drop` rule placed ahead of your own access, can cut off the path used to fix it - verify placement before applying. |
+| `Reset-SfosToFactoryDefaults` | Wipes the appliance configuration back to factory defaults. This is the API's `DefaultConfigurationLanguage` field; the name suggests a language setting, but the effect is a full reset. | The cmdlet prompts for confirmation unless `-Confirm:$false` is passed - do not pass that switch without meaning it. |
+| `Set-SfosAdminPassword` | Changes the password of the built-in `admin` account, not the account the module uses to sign in to the API - normally two different accounts. A wrong current password is rejected but reported as an error about a deleted object, unrelated to the actual problem. | Read that error as "current password incorrect" and retry with the correct value. |
+| `Set-SfosNotification` | Cannot change `SmtpPort`, `NotificationServer` or `ManagementInterface` on this firmware - the request succeeds but the values stay unchanged. | Do not rely on those three fields being updated; verify with `Get-SfosNotification`. |
+| `Set-SfosSNMPAgentConfiguration` | Requires both `Location` and `Name` on every update, even when only one field is being changed. | Always pass non-empty values for both `-Location` and `-Name`. |
+| `Set-SfosSNMPv3User` | Requires `-AuthenticationPassword` and `-EncryptionPassword` on every update. There is no way to keep the stored secrets while changing another field. | Always supply both passwords on every update. |
+| `Set-SfosNetFlowConfiguration` | `-ServerName`, `-NetflowServer` and `-NetflowServerPort` are parallel arrays; any array left out is filled from the current configuration. There is no cmdlet to remove a single server. | To clear the whole list, pass all three arrays empty: `Set-SfosNetFlowConfiguration -ServerName @() -NetflowServer @() -NetflowServerPort @()`. |
+| `Restart-SfosFirewall` / `Stop-SfosFirewall` | Not part of the documented XML API - both go through the same undocumented web admin console access as the log viewer in `SophosFirewall.Diagnostics`, so they can change or break on a firmware update without notice. `Stop-SfosFirewall` has no counterpart to switch the appliance back on. How long a restart takes depends on the appliance's hardware and configuration. | Power the appliance back on physically or through the hypervisor/virtualization console after `Stop-SfosFirewall`; do not rely on a fixed restart duration. |
+| `Get-SfosAPIAccess`, `Enable-SfosAPIAccess`, `Disable-SfosAPIAccess`, `Add-`/`Remove-SfosAPIAccessAllowedHost` | Not part of the documented XML API - the SYSTEM > Administration > API access screen has no XML operation at all; they reach it through the web admin interface's own undocumented REST API, so they can change or break on a firmware update without notice. There is no `Set-` cmdlet. | Maintain the allowed host list with `Add-`/`Remove-`, not a full replace. |
+| `Get-SfosApplianceInfo` | Reads its host name and version attributes through the documented XML API, but `Model`, `SerialNumber`, `FirmwareVersion` and `FirmwareVersionRaw` come from the undocumented web admin interface and can change or break on a firmware update without notice. | Treat those four fields as best-effort; a value it cannot find is returned as `$null` rather than guessed. |
+| **`Disable-SfosAPIAccess` (lock-out risk)** | Switches off the XML management API for the whole appliance, not just this session. The moment it succeeds, every cmdlet in this module suite loses access, including this module's own cmdlets, and the only ways back are the web admin console or the appliance's command-line console - there is no cmdlet here that turns it on again. The appliance also refuses to have zero allowed hosts while API access is on, so `Remove-SfosAPIAccessAllowedHost` refuses to remove the last remaining host in that state. | Always run `Disable-SfosAPIAccess` with `-WhatIf` first, and confirm you have another way to reach the appliance before running it for real. |
 
-`Set-SfosWebAdminSettings` and `Set-SfosLoginSecurity` change the HTTPS port and the login
-policy that the current admin session depends on. A wrong value can end that session with
-no way to sign back in remotely.
+## Requirements
 
-`New-SfosLocalServiceACL`, `Set-SfosLocalServiceACL` and `Remove-SfosLocalServiceACL`
-control which zones and source hosts may reach the appliance's management services. A rule
-that excludes the zone or host you manage from, or a rule with `Action drop` placed ahead of
-your own access, can cut off the same path used to fix it.
-
-`Reset-SfosToFactoryDefaults` wipes the appliance configuration back to factory defaults.
-This is the API's `DefaultConfigurationLanguage` field; the name suggests a language
-setting, but the effect is a full reset. The cmdlet prompts for confirmation unless
-`-Confirm:$false` is passed.
-
-`Set-SfosAdminPassword` changes the password of the appliance's built-in `admin` account,
-not the account the module uses to sign in to the API - those are normally two different
-accounts. Supplying the wrong current password is rejected, but the appliance answers with
-an error about a deleted object that is unrelated to the actual problem; read it as "current
-password incorrect" and try again with the correct value.
-
-`Set-SfosNotification` cannot change `SmtpPort`, `NotificationServer` or
-`ManagementInterface` on this firmware: the request succeeds but the values stay unchanged.
-
-`Set-SfosSNMPAgentConfiguration` requires both `Location` and `Name` on every update, even
-when only one field is being changed; both keep their previous value unless you supply
-non-empty replacements for both.
-
-`Set-SfosSNMPv3User` requires `-AuthenticationPassword` and `-EncryptionPassword` on every
-update. There is no way to keep the stored secrets while changing another field.
-
-`Set-SfosNetFlowConfiguration` takes `-ServerName`, `-NetflowServer` and `-NetflowServerPort`
-as parallel arrays; entries at the same index describe one server, and any array left out is
-filled from the current configuration. There is no cmdlet to remove a single server. To clear
-the whole list, pass all three arrays empty:
-`Set-SfosNetFlowConfiguration -ServerName @() -NetflowServer @() -NetflowServerPort @()`.
-
-`Restart-SfosFirewall` and `Stop-SfosFirewall` are not part of the documented XML API - the
-vendor's operation index has no restart or shutdown operation at all. Both go through the
-same undocumented web admin console access used by the log viewer in
-`SophosFirewall.Diagnostics`, so they can change or break on a firmware update without
-notice. `Stop-SfosFirewall` has no counterpart to switch the appliance back on; that has to
-happen physically or through the hypervisor/virtualization console. How long a restart takes
-depends on the appliance's hardware and configuration; there is no fixed duration to rely on.
-
-`Get-SfosAPIAccess`, `Enable-SfosAPIAccess`, `Disable-SfosAPIAccess`,
-`Add-SfosAPIAccessAllowedHost` and `Remove-SfosAPIAccessAllowedHost` are also not part of the
-documented XML API - the SYSTEM > Administration > API access screen has no XML operation at
-all. They reach it through the web admin interface's own undocumented REST API instead, so
-they can change or break on a firmware update without notice. There is no `Set-` cmdlet: the
-allowed host list is maintained with `Add-`/`Remove-` instead of being replaced wholesale,
-because a `Set-` accepting the full list would make it too easy to send an empty or
-incomplete one by mistake.
-
-`Get-SfosApplianceInfo` reads its host name and version attributes through the documented
-XML API, but its `Model`, `SerialNumber`, `FirmwareVersion` and `FirmwareVersionRaw` come from
-the web admin interface, because the XML API has no operation that returns them. That part is
-undocumented and can change or break on a firmware update without notice; a value it cannot
-find is returned as `$null` rather than guessed.
-
-**Lock-out risk.** `Disable-SfosAPIAccess` switches off the XML management API for the whole
-appliance - not just for this session. The moment it succeeds, every cmdlet in this module
-suite loses access, including this module's own cmdlets, and the only ways back are the web
-admin console or the appliance's command-line console; there is no cmdlet here that can turn
-it on again once it is off. The appliance also refuses to have zero allowed hosts while API
-access is switched on, so `Remove-SfosAPIAccessAllowedHost` refuses to remove the last
-remaining host in that state rather than silently leaving the API unreachable from every
-host. Always run `Disable-SfosAPIAccess` with `-WhatIf` first, and confirm you have another
-way to reach the appliance before running it for real.
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with administrative permission
 
 ## License
 
@@ -187,3 +117,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

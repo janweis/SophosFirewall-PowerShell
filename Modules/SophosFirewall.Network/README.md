@@ -1,44 +1,33 @@
 # SophosFirewall.Network
 
-`SophosFirewall.Network` manages the Network area of a Sophos Firewall: interfaces, VLANs,
-link aggregation groups, bridge pairs and aliases, zones, the gateway configuration, DNS
-(resolver settings, host entries, request routes, dynamic DNS), DHCP (servers, relays, IPv6,
-the server on/off switch), static ARP and router advertisements, and tunnels (IP tunnels,
-GRE tunnels and routes, TAP interfaces, RED devices, WiFi 6 interfaces and the cellular
-WAN). It is for administrators who script network configuration instead of using the web
-admin.
+`SophosFirewall.Network` manages the Network area of a Sophos Firewall: interfaces, VLANs, link aggregation groups, bridge pairs and aliases, zones, the gateway configuration, DNS, DHCP, static ARP and router advertisements, and tunnels.
 
-These cmdlets change the network configuration of a live appliance. A wrong IP address, a
-zone assigned to the wrong interface, or a gateway change that severs the path back to the
-management interface can make the appliance unreachable - and once that happens, the API you
-would use to undo it is unreachable too. Every write cmdlet supports `-WhatIf`; use it before
-running an unfamiliar call against a production firewall, and keep a second, independent
-path to the device available before touching `Interface`, `Zone`, `GatewayConfiguration` or
-anything that carries the session's own management traffic.
+> **Risk:** A wrong IP address, a zone on the wrong interface, or a gateway change can sever the path back to the management interface and make the appliance unreachable; run `-WhatIf` before any call touching `Interface`, `Zone` or `GatewayConfiguration`.
 
-## Requirements
-
-- `SophosFirewall.Core` (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with permission to read and write this area
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.Network -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosInterface | Format-Table Name, Hardware, NetworkZone, InterfaceStatus   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-Get-SfosInterface | Format-Table Name, Hardware, NetworkZone, InterfaceStatus
-Set-SfosInterface -Hardware 'Port1' -MTU 9000 -WhatIf
-
-Get-SfosInterfaceStatus | Where-Object { -not $_.Connected }
-```
+| Task | Command |
+|---|---|
+| List interfaces | `Get-SfosInterface \| Format-Table Name, Hardware, NetworkZone, InterfaceStatus` |
+| Preview an MTU change | `Set-SfosInterface -Hardware 'Port1' -MTU 9000 -WhatIf` |
+| Find disconnected links | `Get-SfosInterfaceStatus \| Where-Object { -not $_.Connected }` |
+| Preview creating a VLAN | `New-SfosVLAN -Name 'DMZ-VLAN' -Interface 'Port1' -VLANID 100 -Zone 'DMZ' -IPv4Assignment Static -IPAddress '198.51.100.1' -Netmask '255.255.255.0' -WhatIf` |
+| Update a VLAN's zone | `Set-SfosVLAN -Interface 'Port1' -VLANID 100 -Zone 'DMZ'` |
+| Preview removing a VLAN | `Remove-SfosVLAN -Interface 'Port1' -VLANID 100 -WhatIf` |
+| Preview creating a zone | `New-SfosZone -Name 'Extranet' -Type DMZ -Description 'Partner extranet' -WhatIf` |
+| Read a zone's appliance access | `(Get-SfosZone -NameLike 'LAN').ApplianceAccess` |
 
 ### VLANs and zones
 
@@ -166,51 +155,30 @@ New-SfosDNSRequestRoute -DomainName 'internal.example.com' -TargetServer 'Intern
 | `Set-SfosDHCPRelay` | Updates a DHCP relay. |
 | `Remove-SfosDHCPRelay` | Removes a DHCP relay. |
 
-## Limitations
+## Gotchas
 
-Physical ports cannot be created or removed through this API; only `Get-SfosInterface` and
-`Set-SfosInterface` exist.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `Get-`/`Set-SfosInterface` | Physical ports cannot be created or removed through this API. | Only read and update existing interfaces; there is no `New-` or `Remove-` for `Interface`. |
+| `Get-SfosInterfaceStatus` | Not part of the XML API - reads the undocumented web admin console dashboard; read-only, and can change or break with a firmware update. Its `Hardware` values do not all have a `Get-SfosInterface` counterpart. | Treat as best-effort troubleshooting data, not configuration state. |
+| `Remove-SfosVLAN` by `Name` | Removing by `Name` alone deletes nothing; a VLAN is identified by the firewall-computed `Hardware` value. | Let the cmdlet resolve `Interface`/`VLANID` to `Hardware` itself; it also confirms the object is gone afterwards. |
+| `New-SfosAlias` | An interface alias has no caller-supplied name - the firewall derives it as `Interface:Index`; there is no `-Name` parameter. | Use `Get-SfosAlias` to find the generated name before a later `Set-`/`Remove-` call. |
+| `New-SfosDNSRequestRoute -TargetServer` | Must name an existing IP host object of type `IP`, not a raw IP address. | Create the IP host object first. |
+| `New-SfosTAP -Hardware` | An unrecognised value creates nothing and reports no error. | Check with `Get-SfosTAP` afterwards. |
+| `Set-SfosStaticARP` | No in-place update exists; the cmdlet removes and recreates the entry. | Expect a brief gap in which the mapping does not exist. |
+| `New-`/`Remove-SfosIPTunnel` | `New-SfosIPTunnel` requires `-Hardware`; `Remove-SfosIPTunnel` needs both `Name` and `Hardware`. | Omit `-Hardware` on removal and let the cmdlet resolve it through `Get-SfosIPTunnel`. |
+| `Set-SfosBridgePair` | Its MSS override parameter is `-Override`, not `-OverrideMSS` as on `Interface`, `VLAN` and `LAG`. | Use `-Override` for `BridgePair`. |
+| `GatewayConfiguration` | Singleton with only `Get-`/`Set-` cmdlets. | Do not look for a `New-` or `Remove-` for `GatewayConfiguration`. |
+| `Get-SfosZone -TypeLike` | The firewall's own filter on `Type` returns no matches at all, not the full set. | This cmdlet filters client-side instead. |
+| `New-`/`Set-SfosGreRoute` | The parameter is `-HostAddress` (alias `-Host`), not `-Host`. | `$Host` is an automatic PowerShell variable; use `-HostAddress` or the alias. |
+| `Remove-SfosGreTunnel` | Not documented as a delete operation for this entity in the vendor API. | Verify the result with `Get-SfosGreTunnel` after removal. |
 
-`Get-SfosInterfaceStatus` is not part of the XML API: it reads the appliance's undocumented web
-admin console dashboard, the same interface widget an administrator sees there. It can change
-or break with a firmware update without notice, and it is read-only. Its `Hardware` property is
-named to match `Get-SfosInterface`, but not every interface it lists (for example `GuestAP` or
-`dummy0`) has a `Get-SfosInterface` counterpart.
+## Requirements
 
-`Remove-SfosVLAN` by `Name` alone does not remove anything; a VLAN is identified for removal
-by the firewall-computed `Hardware` value, so the cmdlet resolves `Interface`/`VLANID` to
-`Hardware` first and confirms the object is gone afterwards.
-
-An interface alias has no caller-supplied name - the firewall derives one as
-`Interface:Index`. `New-SfosAlias` has no `-Name` parameter; use `Get-SfosAlias` to find the
-generated name for a later `Set-`/`Remove-` call.
-
-`DNSRequestRoute` target servers must name an existing IP host object of type `IP`, not a
-raw IP address.
-
-`New-SfosTAP` with an unrecognised `-Hardware` value does not create anything and does not
-report an error; check with `Get-SfosTAP` afterwards.
-
-`StaticARP` has no in-place update; `Set-SfosStaticARP` removes the existing entry and
-recreates it, with a brief gap in which the mapping does not exist.
-
-`New-SfosIPTunnel` requires `-Hardware`. `Remove-SfosIPTunnel` needs both `Name` and
-`Hardware`; when `-Hardware` is not supplied, the cmdlet resolves it through
-`Get-SfosIPTunnel` first.
-
-`BridgePair`'s MSS override parameter is `-Override`, not `-OverrideMSS` as on `Interface`,
-`VLAN` and `LAG`.
-
-`GatewayConfiguration` is a singleton with only `Get-`/`Set-` cmdlets; there is no `New-` or
-`Remove-`.
-
-`Get-SfosZone -TypeLike` filters client-side; the firewall's own filter on `Type` returns no
-matches at all rather than the full set.
-
-`New-`/`Set-SfosGreRoute` use `-HostAddress` (alias `-Host`) instead of `-Host`, because
-`$Host` is an automatic PowerShell variable and a parameter of that name would shadow it.
-
-`GreTunnel` has no delete operation documented for this entity in the vendor API.
+- `SophosFirewall.Core` (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with permission to read and write this area
 
 ## License
 
@@ -218,6 +186,6 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 ## Links
 
-- [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [SophosFirewall.HostsAndServices](../SophosFirewall.HostsAndServices/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)

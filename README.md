@@ -1,28 +1,57 @@
 # Sophos Firewall PowerShell Module Suite
 
-A PowerShell module collection for managing Sophos XGS/SFOS firewalls through their XML
-management API. Twenty modules ship 674 cmdlets, covering twenty of the API's areas.
+Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 694 cmdlets across twenty areas of the appliance configuration.
 
-## Quick Start
+> **Risk:** Some cmdlets change settings the management session itself depends on - appliance access, admin authentication, interfaces and zones, spoof prevention, HA. Every write cmdlet supports `-WhatIf`; each module's README names the ones that can end the session.
+
+## Run this first
 
 ```powershell
-# 1. Install from the PowerShell Gallery (SophosFirewall.Core is pulled in automatically)
-Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser
+Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser   # pulls in SophosFirewall.Core
 
-# 2. Connect to the firewall
-$cred = Get-Credential
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential $cred -SkipCertificateCheck
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
-# 3. Use the cmdlets
-Get-SfosIPHost
-New-SfosIPHost -Name 'Server1' -HostType IP -IPAddress '192.0.2.50'
+Get-SfosIPHost   # read-only
 ```
 
-### Multiple firewalls at once
+Fails? -> [Setup and troubleshooting](Modules/SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-Every cmdlet accepts `-Session` - a session object returned by `Connect-SfosFirewall`, or
-the name of a session registered with `-Name`. That makes moving objects between two
-firewalls a one-liner:
+## Which module do I need?
+
+| Task | Module |
+|---|---|
+| Open a port for a new server | [HostsAndServices](Modules/SophosFirewall.HostsAndServices/README.md) for the host and service objects, [Firewall](Modules/SophosFirewall.Firewall/README.md) for the rule |
+| Add a VLAN, an interface, a zone, DNS or DHCP | [Network](Modules/SophosFirewall.Network/README.md) |
+| Add a static route, an SD-WAN policy or a gateway | [Routing](Modules/SophosFirewall.Routing/README.md) |
+| Connect a site or a remote user | [VPN](Modules/SophosFirewall.VPN/README.md) |
+| Publish an internal web application (WAF) | [WebServer](Modules/SophosFirewall.WebServer/README.md) |
+| Block a URL, a category or a file type | [Web](Modules/SophosFirewall.Web/README.md) |
+| Restrict an application | [Applications](Modules/SophosFirewall.Applications/README.md) |
+| Add users, or wire up AD/LDAP/RADIUS | [Authentication](Modules/SophosFirewall.Authentication/README.md) |
+| Tune IPS, DoS protection or spoof prevention | [IntrusionPrevention](Modules/SophosFirewall.IntrusionPrevention/README.md) |
+| Read logs, run a console command, check appliance health | [Diagnostics](Modules/SophosFirewall.Diagnostics/README.md) |
+| Set up SNMP, notifications, system time, API access | [Administration](Modules/SophosFirewall.Administration/README.md) |
+| Set up syslog, QoS, High Availability or RED | [SystemServices](Modules/SophosFirewall.SystemServices/README.md) |
+| Scan mail, configure anti-spam or SPX | [Email](Modules/SophosFirewall.Email/README.md) |
+| Manage certificates, CAs and revocation lists | [Certificates](Modules/SophosFirewall.Certificates/README.md) |
+| Define schedules, admin roles or decryption profiles | [Profiles](Modules/SophosFirewall.Profiles/README.md) |
+| Add threat feeds or ATP exceptions | [ActiveThreatResponse](Modules/SophosFirewall.ActiveThreatResponse/README.md) |
+| Configure sandbox analysis | [ZeroDayProtection](Modules/SophosFirewall.ZeroDayProtection/README.md) |
+| Switch Sophos Central management or Security Heartbeat | [SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) |
+| Send a request no cmdlet covers yet | [Core](Modules/SophosFirewall.Core/README.md) |
+
+## Finding your way
+
+```powershell
+Get-Command -Module SophosFirewall.*          # every cmdlet currently loaded
+Get-Help New-SfosIPHost -Examples             # runnable examples for one cmdlet
+Get-SfosSession                               # registered connections, IsDefault marks the ambient one
+New-SfosIPHost -Name 'Server1' -HostType IP -IPAddress '192.0.2.50' -WhatIf   # preview any write
+```
+
+## Working with more than one firewall
+
+`Connect-SfosFirewall -Name` registers a connection without making it the default. Every cmdlet in every module accepts `-Session`.
 
 ```powershell
 $fw1 = Connect-SfosFirewall -Firewall '192.0.2.10' -Credential $cred1 -Name fw1
@@ -32,66 +61,40 @@ Get-SfosIPHost -Session $fw1 -NameLike 'Server1' | ForEach-Object {
     New-SfosIPHost -Name $_.Name -HostType $_.HostType -IPAddress $_.IPAddress -Session $fw2
 }
 
-Get-SfosSession                  # list registered sessions (IsDefault marks the ambient one)
-Disconnect-SfosFirewall -All     # drop everything
+Disconnect-SfosFirewall -All
 ```
-
-Cmdlets called without `-Session` use the ambient default session set by
-`Connect-SfosFirewall`.
 
 ## Modules
 
 | Module | Cmdlets | Purpose |
 |---|---|---|
-| [SophosFirewall.Core](Modules/SophosFirewall.Core/README.md) | 15 | Connection management, API transport, XML escaping |
+| [SophosFirewall.Core](Modules/SophosFirewall.Core/README.md) | 16 | Connection management, API transport, XML escaping, web admin and CLI console access |
+| [SophosFirewall.Network](Modules/SophosFirewall.Network/README.md) | 101 | Interfaces, VLANs, link aggregation, bridges, zones, gateways, DNS, DHCP, ARP, tunnels |
+| [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 99 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, SSO, STAS, live users |
+| [SophosFirewall.Email](Modules/SophosFirewall.Email/README.md) | 70 | SMTP and POP/IMAP scanning policies, MTA address groups and exceptions, data control, SPX, anti-spam, mail configuration |
+| [SophosFirewall.Web](Modules/SophosFirewall.Web/README.md) | 55 | URL groups, web categories, file types, user activities, filter policies and exceptions, surfing quotas |
 | [SophosFirewall.HostsAndServices](Modules/SophosFirewall.HostsAndServices/README.md) | 53 | IP/FQDN/MAC hosts, country groups, services and their groups |
-| [SophosFirewall.Web](Modules/SophosFirewall.Web/README.md) | 55 | URL groups, web categories, file types, filter policies and exceptions, surfing quotas |
-| [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 21 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
-| [SophosFirewall.Network](Modules/SophosFirewall.Network/README.md) | 100 | Interfaces, VLANs, zones, gateways, DNS, DHCP, ARP, tunnels |
-| [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 99 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, Azure AD SSO, Chromebook SSO, STAS, live users |
+| [SophosFirewall.VPN](Modules/SophosFirewall.VPN/README.md) | 51 | IPsec connections and profiles, Sophos Connect, SSL VPN, L2TP, PPTP, failover groups |
+| [SophosFirewall.Administration](Modules/SophosFirewall.Administration/README.md) | 41 | Notification, SNMP, appliance access, admin and web admin settings, time, messages, Netflow, local service ACL, XML API access, restart/shutdown/factory reset |
 | [SophosFirewall.Routing](Modules/SophosFirewall.Routing/README.md) | 32 | Gateways and health checks, SD-WAN, static and multicast routes, PIM |
-| [SophosFirewall.VPN](Modules/SophosFirewall.VPN/README.md) | 51 | IPsec connections and profiles, SSL VPN, L2TP, PPTP, failover groups |
 | [SophosFirewall.IntrusionPrevention](Modules/SophosFirewall.IntrusionPrevention/README.md) | 30 | IPS policies and rules, custom signatures, DoS settings, spoof prevention, trusted MACs |
-| [SophosFirewall.ActiveThreatResponse](Modules/SophosFirewall.ActiveThreatResponse/README.md) | 10 | ATP threat feeds, host/threat exceptions, third-party threat feeds |
-| [SophosFirewall.Applications](Modules/SophosFirewall.Applications/README.md) | 20 | Application filter policies and rules, application objects, categories, classification |
+| [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 21 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
 | [SophosFirewall.SystemServices](Modules/SophosFirewall.SystemServices/README.md) | 21 | QoS policies, syslog servers, the system service daemon manager, High Availability, RED |
-| [SophosFirewall.Administration](Modules/SophosFirewall.Administration/README.md) | 34 | Notification, SNMP, appliance access, admin/web-admin settings, time, messages, Netflow, local service ACL, restart/shutdown |
+| [SophosFirewall.Applications](Modules/SophosFirewall.Applications/README.md) | 20 | Application filter policies and rules, application objects, categories, classification |
 | [SophosFirewall.Profiles](Modules/SophosFirewall.Profiles/README.md) | 20 | Schedules, access time policies, data transfer policies, decryption profiles, administration profiles |
 | [SophosFirewall.WebServer](Modules/SophosFirewall.WebServer/README.md) | 18 | Web server publishing (WAF), protection policies, authentication policies and templates, slow HTTP protection |
+| [SophosFirewall.ActiveThreatResponse](Modules/SophosFirewall.ActiveThreatResponse/README.md) | 15 | ATP configuration and exceptions, third-party threat feeds, NDR and MDR settings |
+| [SophosFirewall.Diagnostics](Modules/SophosFirewall.Diagnostics/README.md) | 14 | Support access, log records, device console commands, health check, dashboard data |
 | [SophosFirewall.Certificates](Modules/SophosFirewall.Certificates/README.md) | 11 | Certificates, certificate authorities, revocation lists |
-| [SophosFirewall.Email](Modules/SophosFirewall.Email/README.md) | 70 | SMTP and POP/IMAP scanning policies, MTA address groups and exceptions, data control, SPX, anti-spam, mail configuration |
-| [SophosFirewall.Diagnostics](Modules/SophosFirewall.Diagnostics/README.md) | 8 | Remote support access, web console log viewer access, log capture to file |
+| [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 4 | Sophos Central switches (reporting, management, configuration backup), Security Heartbeat, Synchronized Application Control |
 | [SophosFirewall.ZeroDayProtection](Modules/SophosFirewall.ZeroDayProtection/README.md) | 2 | Sandbox analysis datacenter and excluded file types |
-| [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 4 | Sophos Central cloud management switches (reporting, management, configuration backup), Synchronized Security (Security Heartbeat, Synchronized Application Control) |
-
-674 cmdlets in total. Every module follows the same connection model and shares the
-`SophosFirewall.Core` transport layer.
-
-Several cmdlets change settings that the current management session itself depends on -
-appliance access, admin authentication, interfaces and zones, spoof prevention, HA. A wrong
-value there can end the session with no way to reconnect. Every write cmdlet in the suite
-supports `-WhatIf`; each module's README names the cmdlets that carry this risk and how to
-use them safely.
 
 ## Requirements
 
 - PowerShell 5.1 or 7.x
 - HTTPS access to the firewall's management API (default port 4444)
 - A firewall account with API access
-
-## Architecture
-
-Two layers:
-
-- **`SophosFirewall.Core`** owns the connection, the HTTP transport, XML escaping and status
-  evaluation. It has no knowledge of any specific object type.
-- **Domain modules** (everything else) build the inner request XML for their own object
-  types, parse the response, and expose the `Get-`/`New-`/`Set-`/`Remove-` cmdlets. They
-  never call the firewall directly; they go through `SophosFirewall.Core`.
-
-Every write cmdlet supports `-WhatIf`/`-Confirm`. Every value taken from a caller is
-XML-escaped before being sent. `Get-*` cmdlets accept pipeline output from other `Get-*`
-cmdlets so objects can be copied between firewalls with `Get-* -Session $fw1 | New-* -Session $fw2`.
+- XML API access enabled on the appliance (SYSTEM > Administration > API access)
 
 ## License
 
@@ -100,4 +103,5 @@ MIT License - Copyright (c) 2025 Jan Weis
 ## Links
 
 - [Changelog](CHANGELOG.md)
+- [Security policy](SECURITY.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)

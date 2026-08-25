@@ -1,67 +1,41 @@
 # SophosFirewall.Email
 
-`SophosFirewall.Email` manages the PROTECT > Email area of a Sophos Firewall: the policies that
-decide what happens to mail passing the firewall, the address groups and exceptions they refer
-to, data control lists, SPX encryption, and the mail configuration itself.
+`SophosFirewall.Email` manages the PROTECT > Email area of a Sophos Firewall: SMTP and exception policies, address groups, data control lists, SPX encryption, and the mail configuration shared by both operating modes.
 
-The area exists in two shapes, and an appliance runs in one of them at a time. In **MTA mode**
-the firewall accepts and delivers mail itself: SMTP policies, exception policies, MTA address
-groups and MTA data control lists are the objects that matter. In **legacy mode** the firewall
-scans mail in passing, and anti-spam rules and SMTP malware scanning policies take that role.
-Some objects are shared and behave the same in both shapes: the mail configuration, malware
-protection, POP/IMAP scanning policies and trusted domains.
+> **Risk:** `Set-SfosSMTPDeploymentMode` switches mail handling for the whole appliance immediately and device-wide; review the objects of both modes before flipping it.
 
-## Requirements
-
-- `SophosFirewall.Core` 1.3.5 or later (installed automatically as a dependency)
-- PowerShell 5.1 or 7.x
-- HTTPS access to the firewall's management API
-- A firewall account with administrative permission
-
-## Installation
+## Run this first
 
 ```powershell
 Install-Module SophosFirewall.Email -Repository PSGallery -Scope CurrentUser
+
+Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
+
+Get-SfosEmailConfiguration   # read-only
 ```
 
-## Quick Start
+Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and-troubleshooting)
 
-```powershell
-Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck
+## Common tasks
 
-Get-SfosEmailConfiguration
-Get-SfosSMTPPolicy
-Get-SfosMailRelaySettings
+| Task | Command |
+|---|---|
+| Read the mail configuration | `Get-SfosEmailConfiguration` |
+| List SMTP policies | `Get-SfosSMTPPolicy` |
+| Read the mail relay settings | `Get-SfosMailRelaySettings` |
+| Create a host for later reference | `New-SfosIPHost -Name 'MailRelay' -HostType IP -IPAddress '192.0.2.50'` |
+| Create an address group referenced by a policy | `New-SfosMTAAddressGroup -Name 'Partner domains' -GroupType EmailAddressOrDomain -Member 'partner.example.com'` |
+| Create an SMTP policy against that group | `New-SfosSMTPPolicy -Name 'Partner mail' -DomainName 'Partner domains' -MalwareScanning Enable -DropMessageGreaterThan 51200` |
+| Create an exception policy against a host object | `New-SfosMailExceptionPolicy -Name 'Relay bypass' -ForTheseSourceHost Enable -SourceHost 'MailRelay' -Antispam Enable` |
 
-# A domain is referenced through an address group, not typed into the policy
-New-SfosMTAAddressGroup -Name 'Partner domains' -GroupType EmailAddressOrDomain -Member 'partner.example.com'
-New-SfosSMTPPolicy -Name 'Partner mail' -DomainName 'Partner domains' -MalwareScanning Enable -DropMessageGreaterThan 51200
-
-# An exception policy matches on host objects that already exist
-New-SfosIPHost -Name 'MailRelay' -HostType IP -IPAddress '192.0.2.50'
-New-SfosMailExceptionPolicy -Name 'Relay bypass' -ForTheseSourceHost Enable -SourceHost 'MailRelay' -Antispam Enable
-```
-
-## Which mode is the appliance in, and how to change it
-
-The mode lives in its own API object, `SMTPDeploymentMode`, with a single field: `MTAMode` is
-`ON` for MTA mode and `OFF` for legacy mode. Reading it is the only reliable way to tell the two
-apart - objects of the inactive shape stay readable, so finding populated anti-spam rules or
-SMTP policies proves nothing about which mode is running.
+### Checking and switching the deployment mode
 
 ```powershell
 Get-SfosSMTPDeploymentMode                                  # MTAMode: ON = MTA, OFF = legacy
 
 Set-SfosSMTPDeploymentMode -MTAMode OFF                     # switch to legacy mail scanning
-Set-SfosSMTPDeploymentMode -MTAMode ON                      # switch back to MTA mode
+Set-SfosSMTPDeploymentMode -MTAMode ON                       # switch back to MTA mode
 ```
-
-The change takes effect immediately, with no reboot: an operation that was refused with `545`
-before the switch goes through afterwards. `Set-SfosSMTPDeploymentMode` is marked high impact,
-so it asks before writing and automation has to pass `-Confirm:$false`.
-
-This changes how the appliance handles mail for everyone behind it. Read both shapes before
-flipping it and compare afterwards, so a value lost in the transition does not go unnoticed.
 
 ## Cmdlets
 
@@ -142,20 +116,14 @@ flipping it and compare afterwards, so a value lost in the transition does not g
 | `Get-SfosAntiSpamTrustedDomain` | Reads trusted domains. |
 | `New-SfosAntiSpamTrustedDomain` | Adds a trusted domain. |
 | `Remove-SfosAntiSpamTrustedDomain` | Removes a trusted domain. |
+| `Get-SfosSMTPDeploymentMode` | Reads whether the appliance runs MTA mode or legacy mail scanning. |
+| `Set-SfosSMTPDeploymentMode` | Switches between the two. Marked high impact - automation needs `-Confirm:$false`. |
 
 A trusted domain carries nothing but its name, so there is no `Set-` cmdlet for it.
 
-### Deployment mode
-
-| Cmdlet | Purpose |
-|---|---|
-| `Get-SfosSMTPDeploymentMode` | Reads whether the appliance runs MTA mode or legacy mail scanning. |
-| `Set-SfosSMTPDeploymentMode` | Switches between the two. Marked high impact - automation needs -Confirm:$false. |
-
 ### Read-only
 
-These control how the appliance accepts and forwards mail; write paths are deliberately not
-implemented.
+These control how the appliance accepts and forwards mail; write paths are deliberately not implemented.
 
 | Cmdlet | Purpose |
 |---|---|
@@ -165,38 +133,24 @@ implemented.
 | `Get-SfosDKIMSigning` | Reads the DKIM signing entries. |
 | `Get-SfosDKIMVerification` | Reads the DKIM verification settings. |
 
-## Limitations
+## Gotchas
 
-**Some objects only accept writes in one of the two modes, and it is decided per object.** A
-refusal comes back as status `545`, which the vendor documents as `MTAModeDisableCheck`. Reading
-always works, in either mode.
+| Cmdlet / field | Behaviour | Do this |
+|---|---|---|
+| `Set-SfosSMTPDeploymentMode` | Switches mail handling for the whole appliance immediately, with no reboot in between; marked high impact. | Pass `-Confirm:$false` in automation; compare the objects of both shapes before and after the switch. |
+| MTA/legacy write gate | A `545` status (`MTAModeDisableCheck`) on a write is decided per object, not per shape - some legacy objects (address groups, email archiver) still accept writes while in MTA mode, and the reverse holds in legacy mode. | Do not assume every object of the inactive shape is read-only; try the write and check the status code. |
+| `New-`/`Set-SfosMailExceptionPolicy -SourceHost`, `New-`/`Set-SfosSMTPPolicy -DomainName` | Take the name of an existing object (a host, or an `MTAAddressGroup` of type `EmailAddressOrDomain`), not a literal value; a literal is refused with `501`. | Create the referenced host or address group first, then pass its name. |
+| `Set-SfosSMTPPolicy -MalwareScanning` / `-DropMessageGreaterThan` | The firewall accepts both on create but never returns them on read, so they cannot be preserved across an update. | Both parameters are mandatory on `Set-SfosSMTPPolicy`; always pass the value you want. |
+| `New-`/`Set-SfosAntiSpamEmailArchiver` recipient | Only the value `Any` is kept; another address alone is refused, and the same address alongside `Any` is accepted with `200` and then silently dropped. | Use `Any` as the recipient. |
+| `Set-SfosAntiSpamQuarantineDigestSettings` | Reports its write status at two separate roots; the settings sub-block refuses even an unchanged round trip with `501`. | Treat writes to this cmdlet as unreliable; verify the result after every call. |
+| `Set-SfosMTASPXConfiguration -AllowedNetwork` | No tested value is accepted - every variant tried is refused with `501`. | Clear the field or leave it out of the call. |
 
-Measured with the appliance in MTA mode: anti-spam rules, SMTP malware scanning policies, the
-legacy data control lists and the legacy SPX templates are refused, while the legacy address
-groups and the email archiver are accepted. In legacy mode the MTA address groups are refused in
-turn. The obvious rule - "the shape you are not in is read-only" - does not hold, so treat a
-`545` as a statement about that one operation, not about everything around it.
+## Requirements
 
-**Some fields take the name of an existing object, not a literal.** An SMTP policy references
-its domains through an `MTAAddressGroup` of type `EmailAddressOrDomain`; an exception policy
-references its source hosts through host objects. A literal value is refused with `501`. Both
-cmdlets say so in their error message.
-
-**`Set-SfosSMTPPolicy` requires `-MalwareScanning` and `-DropMessageGreaterThan`.** The firewall
-accepts both when creating a policy but never returns them when reading one back, so they
-cannot be preserved across an update. Making them mandatory is the honest alternative to
-silently sending an empty value on every change.
-
-**An email archiver only really accepts the recipient value `Any`.** Another address on its own
-is refused; the same address alongside `Any` is accepted with `200` and then silently dropped.
-
-**The quarantine digest settings can be read but barely written.** The write path reports its
-status at two separate roots, and the settings sub-block refuses even an unchanged round trip
-with `501`. The cause is unresolved and was not probed further: the object carries live
-recipient lists.
-
-**`Set-SfosMTASPXConfiguration` has one field without a working write shape.** Five variants of
-`-AllowedNetwork` were refused with `501`; clearing it or leaving it out works.
+- `SophosFirewall.Core` 1.3.5 or later (installed automatically as a dependency)
+- PowerShell 5.1 or 7.x
+- HTTPS access to the firewall's management API
+- A firewall account with administrative permission
 
 ## License
 
@@ -206,3 +160,4 @@ MIT License - Copyright (c) 2025 Jan Weis
 
 - [SophosFirewall.Core](../SophosFirewall.Core/README.md)
 - [Sophos Firewall API Documentation](https://docs.sophos.com/nsg/sophos-firewall/22.0/api/)
+- Part of the [Sophos Firewall PowerShell module suite](../../README.md)
