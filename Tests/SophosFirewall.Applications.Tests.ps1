@@ -69,11 +69,11 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 20 functions' {
-        (Get-Module SophosFirewall.Applications).ExportedFunctions.Count | Should -Be 20
+    It 'Should export exactly 22 functions' {
+        (Get-Module SophosFirewall.Applications).ExportedFunctions.Count | Should -Be 22
     }
 
-    It 'Manifest FunctionsToExport should list exactly 20 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should list exactly 22 functions, matching the loaded module' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.Applications\SophosFirewall.Applications.psd1'
 
@@ -91,7 +91,7 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 20
+        $manifest.ExportedFunctions.Count | Should -Be 22
     }
 
     It 'Every documented function exists' {
