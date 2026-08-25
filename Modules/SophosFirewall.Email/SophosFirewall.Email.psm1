@@ -39,7 +39,7 @@
     Connects to the firewall and reads the mail configuration.
 
 .EXAMPLE
-    New-SfosMTAAddressGroup -Name 'Partner domains' -GroupType EmailAddressOrDomain -EmailAddressDomain 'partner.example.com'
+    New-SfosMTAAddressGroup -Name 'Partner domains' -GroupType EmailAddressOrDomain -Member 'partner.example.com'
     Get-SfosMailExceptionPolicy -NameLike 'Partner'
 
     Creates an address group and looks for exception policies that mention it.
