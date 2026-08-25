@@ -75,6 +75,8 @@ Import-SfosTrustedMACList -FilePath 'C:\Lists\TrustedMAC.csv'
 | `Remove-SfosIPSCustomSignature` | Removes a custom IPS signature. |
 | `Get-SfosIPSSwitch` | Reads the device-wide intrusion prevention switch. |
 | `Set-SfosIPSSwitch` | Switches the intrusion prevention engine on or off. |
+| `Enable-SfosIPSSwitch` | Switches the intrusion prevention engine on. |
+| `Disable-SfosIPSSwitch` | Switches the intrusion prevention engine off. |
 | `Get-SfosIPSFullSignaturePack` | Reads whether the full IPS signature pack is active. |
 | `Set-SfosIPSFullSignaturePack` | Switches between the base and full IPS signature pack. |
 | `Get-SfosDoSSettings` | Reads the device-wide DoS flood-protection settings. |

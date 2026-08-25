@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.IntrusionPrevention.psm1'
-    ModuleVersion        = '1.4.0'
+    ModuleVersion        = '1.4.1'
     GUID                 = '44f6945c-59a9-45a0-9a97-f6352eb5d054'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing intrusion prevention on Sophos XGS / SFOS 22.0 firewalls via API: IPS policies, custom signatures, IPS switch, DoS settings, DoS bypass rules, spoof prevention and trusted MACs.'
@@ -10,12 +10,14 @@
     RequiredModules      = @(
         @{
             ModuleName    = 'SophosFirewall.Core'
-            ModuleVersion = '1.4.0'
+            ModuleVersion = '1.4.1'
         }
     )
 
     FunctionsToExport    = @(
         'Add-SfosIPSPolicyRule',
+        'Disable-SfosIPSSwitch',
+        'Enable-SfosIPSSwitch',
         'Export-SfosTrustedMACs',
         'Get-SfosDoSBypassRule',
         'Get-SfosDoSSettings',

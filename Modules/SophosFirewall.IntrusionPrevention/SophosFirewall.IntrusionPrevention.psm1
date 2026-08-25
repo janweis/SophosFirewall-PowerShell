@@ -2077,6 +2077,12 @@ function Get-SfosIPSSwitch {
 
         .LINK
         Get-SfosIPSSwitch
+
+        .LINK
+        Enable-SfosIPSSwitch
+
+        .LINK
+        Disable-SfosIPSSwitch
 #>
 function Set-SfosIPSSwitch {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
@@ -2129,6 +2135,187 @@ function Set-SfosIPSSwitch {
     if ($confirmed.Status -ne $Status) {
         throw "IPSSwitch update reported success but could not be confirmed on the firewall (expected Status '$Status', found '$($confirmed.Status)')."
     }
+}
+
+<#
+        .SYNOPSIS
+        Switches intrusion prevention on for a Sophos Firewall.
+
+        .DESCRIPTION
+        Turns on the device-wide IPS master switch. This is the clearer form of
+        Set-SfosIPSSwitch -Status Enable and sends the same request through it, including
+        its following read that confirms the change. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+        with write permission for the IPS switch.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs write permission for the
+        IPS switch. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the
+        certificate is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection
+        is used.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the firewall rejects the
+        update or the confirmed state does not match what was requested.
+
+        .EXAMPLE
+        Enable-SfosIPSSwitch -WhatIf
+
+        Shows what the call would change without sending it to the firewall.
+
+        .EXAMPLE
+        Enable-SfosIPSSwitch
+
+        Switches on intrusion prevention. The cmdlet asks for confirmation before it writes.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Set-SfosIPSSwitch
+
+        .LINK
+        Disable-SfosIPSSwitch
+#>
+function Enable-SfosIPSSwitch {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("IPSSwitch on $($params.Firewall)", 'Enable')) {
+        return
+    }
+
+    Set-SfosIPSSwitch -Status Enable `
+        -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
+}
+
+<#
+        .SYNOPSIS
+        Switches intrusion prevention off for a Sophos Firewall.
+
+        .DESCRIPTION
+        Turns off the device-wide IPS master switch, so the appliance stops inspecting
+        traffic for intrusion attempts. This is the clearer form of
+        Set-SfosIPSSwitch -Status Disable and sends the same request through it, including
+        its following read that confirms the change. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+        with write permission for the IPS switch. This switch affects intrusion prevention
+        for the whole appliance; automated use should pass -Confirm:$false deliberately.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs write permission for the
+        IPS switch. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the
+        certificate is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection
+        is used.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the firewall rejects the
+        update or the confirmed state does not match what was requested.
+
+        .EXAMPLE
+        Disable-SfosIPSSwitch -WhatIf
+
+        Shows what the call would change without sending it to the firewall.
+
+        .EXAMPLE
+        Disable-SfosIPSSwitch -Confirm:$false
+
+        Switches off intrusion prevention without asking for confirmation, for use in
+        scripts.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Set-SfosIPSSwitch
+
+        .LINK
+        Enable-SfosIPSSwitch
+#>
+function Disable-SfosIPSSwitch {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("IPSSwitch on $($params.Firewall)", 'Disable')) {
+        return
+    }
+
+    Set-SfosIPSSwitch -Status Disable `
+        -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
 }
 
 #endregion
