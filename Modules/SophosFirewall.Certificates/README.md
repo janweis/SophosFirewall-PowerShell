@@ -4,11 +4,15 @@
 
 > **Risk:** Replacing or removing a certificate can interrupt any service that uses it.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Certificates -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Certificates -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosCertificate   # read-only
@@ -63,7 +67,7 @@ New-SfosCertificate -Name 'PortalCert' -PfxFilePath 'C:\pki\portal.pfx' -PfxPass
 
 ## Requirements
 
-- `SophosFirewall.Core` 1.3.5 or later (installed automatically as a dependency)
+- `SophosFirewall.Core` (installed automatically as a dependency)
 - PowerShell 5.1 or 7.x
 - HTTPS access to the firewall's management API
 - A firewall account with administrative permission

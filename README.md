@@ -8,11 +8,16 @@ Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their X
 
 Every module is published on the [PowerShell Gallery](https://www.powershellgallery.com/packages/SophosFirewall.Core). Install only the area you need - `SophosFirewall.Core` comes with it as a dependency.
 
+**Current release: 1.4.0.** All twenty modules are versioned and released together and always carry the same version, so a module never has to be paired with a different vintage of `SophosFirewall.Core`.
+
 ```powershell
 Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser   # one area
 
 Find-Module SophosFirewall.* -Repository PSGallery | Install-Module -Scope CurrentUser     # all twenty
 Update-Module SophosFirewall.*                                                             # later, to upgrade
+
+Get-InstalledModule SophosFirewall.* | Format-Table Name, Version                          # what is installed here
+Find-Module SophosFirewall.* -Repository PSGallery | Format-Table Name, Version            # what the Gallery has
 ```
 
 ## Run this first

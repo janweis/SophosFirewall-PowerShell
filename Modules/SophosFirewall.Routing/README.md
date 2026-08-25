@@ -4,11 +4,15 @@
 
 > **Risk:** A wrong route or a removed gateway can cut off the appliance's own management path along with the API used to repair it; run `-WhatIf` before any unfamiliar call against a production firewall.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Routing -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Routing -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosGatewayHost | Format-Table Name, GatewayIP, Interface   # read-only

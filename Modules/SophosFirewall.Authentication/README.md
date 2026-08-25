@@ -4,11 +4,15 @@
 
 > **Risk:** A wrong value under admin, VPN or SSL VPN authentication, or an emptied authentication server list, can lock every account out of the firewall; run `-WhatIf` before any unfamiliar write.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Authentication -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Authentication -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosUser | Format-Table AccountName, Name, UserType, Group   # read-only

@@ -2,11 +2,15 @@
 
 Transport layer of the module suite; most callers only need `Connect-SfosFirewall` and `Disconnect-SfosFirewall`.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Core -Repository PSGallery -Scope CurrentUser   # installing any area module pulls this in as well
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Core -Repository PSGallery -Scope CurrentUser
-
 $cred = Get-Credential
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential $cred -SkipCertificateCheck   # lab only
 

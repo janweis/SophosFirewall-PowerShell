@@ -4,11 +4,15 @@
 
 > **Risk:** Several cmdlets can end the current session with no way back through this API - `Reset-SfosToFactoryDefaults` wipes the appliance to factory defaults, and `Disable-SfosAPIAccess` turns the API off for everyone.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Administration -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Administration -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosAdminSettings   # read-only

@@ -4,11 +4,15 @@
 
 > **Risk:** `Set-SfosSMTPDeploymentMode` switches mail handling for the whole appliance immediately and device-wide; review the objects of both modes before flipping it.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Email -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Email -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosEmailConfiguration   # read-only
@@ -147,7 +151,7 @@ These control how the appliance accepts and forwards mail; write paths are delib
 
 ## Requirements
 
-- `SophosFirewall.Core` 1.3.5 or later (installed automatically as a dependency)
+- `SophosFirewall.Core` (installed automatically as a dependency)
 - PowerShell 5.1 or 7.x
 - HTTPS access to the firewall's management API
 - A firewall account with administrative permission

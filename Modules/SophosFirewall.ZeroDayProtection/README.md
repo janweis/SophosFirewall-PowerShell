@@ -4,11 +4,15 @@
 
 > **Risk:** Changing `-DataCenterLocation` may discard sandbox analysis already in progress, per the Sophos admin help.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.ZeroDayProtection -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.ZeroDayProtection -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosZeroDayProtectionSettings   # read-only

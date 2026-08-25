@@ -4,11 +4,15 @@
 
 > **Risk:** Enabling support access lets Sophos support connect to the firewall without needing the administrator's own credentials, for as long as the chosen duration runs - switch it off explicitly when the work is done.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Diagnostics -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Diagnostics -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosSupportAccess   # read-only
@@ -105,7 +109,7 @@ Export-SfosLog -Category firewall -MaxRecords 5000 -Path 'C:\Captures\firewall.s
 
 ## Requirements
 
-- `SophosFirewall.Core` 1.4.0 or later (installed automatically as a dependency)
+- `SophosFirewall.Core` (installed automatically as a dependency)
 - PowerShell 5.1 or 7.x
 - HTTPS access to the firewall's management API
 - A firewall account with administrative permission

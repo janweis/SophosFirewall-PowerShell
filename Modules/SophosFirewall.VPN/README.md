@@ -4,11 +4,15 @@
 
 > **Risk:** Every write here affects live tunnel traffic immediately; `-Member` on `New-`/`Set-SfosSSLVPNPolicy` also changes the referenced user group's own SSL VPN policy assignment as a side effect.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.VPN -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.VPN -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosIPsecConnection -NameLike 'BranchTunnel'   # read-only

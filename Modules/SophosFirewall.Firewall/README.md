@@ -4,11 +4,15 @@
 
 > **Risk:** Changes take effect on live traffic immediately; run `-WhatIf` before any call touching `-Position`, `-After` or `-Before`.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Firewall -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Firewall -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosFirewallRule | Format-Table Name, Status, Position, PolicyType   # read-only

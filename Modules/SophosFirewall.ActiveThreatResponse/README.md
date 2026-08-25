@@ -4,11 +4,15 @@
 
 > **Risk:** The NDR/MDR cmdlets and `Sync-SfosThirdPartyFeed` reach the appliance through an undocumented web admin interface that can change or break on a firmware update without notice.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.ActiveThreatResponse -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.ActiveThreatResponse -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosATPSettings   # read-only

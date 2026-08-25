@@ -4,11 +4,15 @@
 
 > **Risk:** Removing a host, group or service object that is still referenced by a firewall rule, NAT rule or another group can break that rule silently.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosIPHost -NameLike 'WebServer'   # read-only

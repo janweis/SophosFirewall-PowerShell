@@ -4,11 +4,15 @@
 
 > **Risk:** An application filter policy applies to live traffic the moment it is assigned to a rule.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Applications -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Applications -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosApplicationFilterPolicy | Format-Table Name, DefaultAction, Description   # read-only

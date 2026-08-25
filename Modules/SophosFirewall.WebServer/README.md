@@ -4,11 +4,15 @@
 
 > **Risk:** Publishing a web server exposes it directly to inbound traffic from outside as soon as the object exists.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.WebServer -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.WebServer -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosWebServer   # read-only
@@ -75,7 +79,7 @@ New-SfosWebServer -Name 'IntranetServer' -HostName 'IntranetServerHost' -PortNum
 
 ## Requirements
 
-- `SophosFirewall.Core` 1.3.5 or later (installed automatically as a dependency)
+- `SophosFirewall.Core` (installed automatically as a dependency)
 - PowerShell 5.1 or 7.x
 - HTTPS access to the firewall's management API
 - A firewall account with administrative permission

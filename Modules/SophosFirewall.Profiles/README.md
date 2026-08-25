@@ -4,11 +4,15 @@
 
 > **Risk:** An administration profile is a role, not a per-account setting; it affects every administrator account it is currently assigned to.
 
+## Install from the PowerShell Gallery
+
+```powershell
+Install-Module SophosFirewall.Profiles -Repository PSGallery -Scope CurrentUser   # SophosFirewall.Core comes with it
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.Profiles -Repository PSGallery -Scope CurrentUser
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosSchedule   # read-only
