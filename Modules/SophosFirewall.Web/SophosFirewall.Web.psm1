@@ -6236,11 +6236,14 @@ function New-SfosWebFilterPolicyCategory {
 
         .PARAMETER HTTPAction
         Optional. Action for HTTP traffic matching this rule's categories. Valid values:
-        Deny, Allow, Warn, Quota. Default: Deny.
+        Deny, Allow, Warn, Quota. Default: Deny. The vendor documentation also lists Log,
+        but the firmware rejects it with an empty 501 on every casing and combination
+        tested (measured on SFOS 22.0), so it is not offered here.
 
         .PARAMETER HTTPSAction
         Optional. Action for HTTPS traffic matching this rule's categories. Valid values:
-        Deny, Allow, Warn, Quota. Default: Deny.
+        Deny, Allow, Warn, Quota. Default: Deny. Log is documented but rejected by the
+        firmware the same way as HTTPAction; see the note there.
 
         .PARAMETER FollowHTTPAction
         Optional. Whether HTTPSAction follows HTTPAction. Valid values: 0, 1. Default: 0.
