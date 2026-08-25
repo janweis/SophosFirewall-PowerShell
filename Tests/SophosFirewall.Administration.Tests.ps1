@@ -9,14 +9,15 @@
     Tests cmdlet structure and, above all, the XML actually sent to the firewall.
     Invoke-SfosApi is always mocked; no test touches a real firewall.
 
-    Coverage: module loading/manifest agreement and existence of all 44 exported
+    Coverage: module loading/manifest agreement and existence of all 46 exported
     functions; New-SfosSNMPCommunity XML generation; New-SfosLocalServiceACL XML
     generation; the Name/Location/ContactPerson mandatory-field guard on
     Set-SfosSNMPAgentConfiguration; the partial (single-field) update shape of
     Set-SfosMessages; Get-/Set-SfosNetFlowConfiguration (parallel-array parsing,
     read-modify-write, the single repeating <Server> wrapper, clearing the list,
     the array-length guard); Set-SfosAdminPassword XML generation and its error
-    path; the shared status-parsing error paths (5xx throws, login failure throws,
+    path; Enable-/Disable-SfosLoginDisclaimer delegating to Set-SfosLoginDisclaimer
+    with the correct toggle value; the shared status-parsing error paths (5xx throws, login failure throws,
     "No. of records Zero." yields @()); the -Session parameter against a
     named, non-default session; Restart-SfosFirewall/Stop-SfosFirewall (web
     admin console mode 193 with the reboot flag - Connect-SfosWebAdmin/Invoke-SfosWebAdminRequest
@@ -85,7 +86,8 @@ Describe 'Module Loading' {
 
     It 'Every documented function exists' {
         $expected = @(
-            'Add-SfosAPIAccessAllowedHost', 'Disable-SfosAPIAccess', 'Enable-SfosAPIAccess',
+            'Add-SfosAPIAccessAllowedHost', 'Disable-SfosAPIAccess', 'Disable-SfosLoginDisclaimer',
+            'Enable-SfosAPIAccess', 'Enable-SfosLoginDisclaimer',
             'Get-SfosAdminSettings', 'Get-SfosAPIAccess', 'Get-SfosApplianceAccess',
             'Get-SfosApplianceInfo', 'Get-SfosHostname', 'Get-SfosLocalServiceACL',
             'Get-SfosMessages', 'Get-SfosNetFlowConfiguration', 'Get-SfosNotification',
@@ -429,6 +431,55 @@ Describe 'Set-SfosAdminPassword' {
 
         { Set-SfosAdminPassword -CurrentPassword $currentPw -NewPassword $newPw @conn -Confirm:$false } |
             Should -Throw '*510*'
+    }
+}
+
+Describe 'Enable-SfosLoginDisclaimer / Disable-SfosLoginDisclaimer' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+    }
+
+    It 'Enable-SfosLoginDisclaimer sends LoginDisclaimer Enable through Set-SfosLoginDisclaimer' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><LoginDisclaimer><Status code="200">Configuration applied successfully.</Status></LoginDisclaimer></Response>' }
+        }
+
+        Enable-SfosLoginDisclaimer @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<Set operation="update">' -and
+            $InnerXml -match '<LoginDisclaimer>Enable</LoginDisclaimer>'
+        }
+    }
+
+    It 'Disable-SfosLoginDisclaimer sends LoginDisclaimer Disable through Set-SfosLoginDisclaimer' {
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -MockWith {
+            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><LoginDisclaimer><Status code="200">Configuration applied successfully.</Status></LoginDisclaimer></Response>' }
+        }
+
+        Disable-SfosLoginDisclaimer @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<Set operation="update">' -and
+            $InnerXml -match '<LoginDisclaimer>Disable</LoginDisclaimer>'
+        }
+    }
+
+    It 'Disable-SfosLoginDisclaimer has ConfirmImpact High, Enable-SfosLoginDisclaimer does not' {
+        $enableCmd = Get-Command Enable-SfosLoginDisclaimer -Module SophosFirewall.Administration
+        $disableCmd = Get-Command Disable-SfosLoginDisclaimer -Module SophosFirewall.Administration
+
+        $disableAttr = $disableCmd.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] }
+        $enableAttr = $enableCmd.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] }
+
+        $disableAttr.ConfirmImpact | Should -Be 'High'
+        $enableAttr.ConfirmImpact | Should -Not -Be 'High'
     }
 }
 

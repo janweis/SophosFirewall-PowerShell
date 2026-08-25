@@ -76,6 +76,8 @@ Set-SfosApplianceAccess -Ping 'LAN', 'WiFi', 'DMZ' -WhatIf
 | `Get-SfosUserPasswordComplexity` | Reads the password complexity policy for user accounts (web admin console, not the XML API). |
 | `Set-SfosUserPasswordComplexity` | Updates the password complexity policy for user accounts (web admin console, not the XML API). |
 | `Set-SfosLoginDisclaimer` | Updates the admin login disclaimer toggle. |
+| `Enable-SfosLoginDisclaimer` | Turns on the admin login disclaimer banner. |
+| `Disable-SfosLoginDisclaimer` | Turns off the admin login disclaimer banner. |
 | `Get-SfosHostname` | Reads the appliance host name and description. |
 | `Set-SfosHostname` | Updates the appliance host name and description. |
 | `Get-SfosApplianceInfo` | Reads the appliance's host name, model, serial number and firmware version (partly web admin interface, not the XML API). |

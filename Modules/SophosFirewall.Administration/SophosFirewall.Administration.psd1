@@ -17,7 +17,9 @@
     FunctionsToExport    = @(
         'Add-SfosAPIAccessAllowedHost',
         'Disable-SfosAPIAccess',
+        'Disable-SfosLoginDisclaimer',
         'Enable-SfosAPIAccess',
+        'Enable-SfosLoginDisclaimer',
         'Get-SfosAdminSettings',
         'Get-SfosAPIAccess',
         'Get-SfosApplianceAccess',

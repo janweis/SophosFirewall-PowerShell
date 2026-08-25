@@ -15,7 +15,7 @@
     admin console, and appliance identity (host name, model, serial number, firmware
     version).
 
-    Total Functions: 47 (44 exported, 3 internal helpers) - see README.md for the full
+    Total Functions: 49 (46 exported, 3 internal helpers) - see README.md for the full
     cmdlet table.
 
     Requires SophosFirewall.Core (>= 1.4.1) for transport, session state, status
@@ -4523,6 +4523,12 @@ function Set-SfosAdminPasswordComplexity {
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
 .LINK
+    Enable-SfosLoginDisclaimer
+
+.LINK
+    Disable-SfosLoginDisclaimer
+
+.LINK
     Get-SfosAdminSettings
 #>
 function Set-SfosLoginDisclaimer {
@@ -4570,6 +4576,208 @@ function Set-SfosLoginDisclaimer {
     # Status lands flat at /Response/LoginDisclaimer/Status, not nested under AdminSettings -
     # see the region header.
     Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'LoginDisclaimer' -Action 'update'
+}
+
+<#
+.SYNOPSIS
+    Turns on the admin login disclaimer banner on a Sophos Firewall.
+
+.DESCRIPTION
+    Sets the LoginDisclaimer field of the AdminSettings singleton to Enable, so a disclaimer
+    and warning banner is shown to every administrator at login (System > Administration >
+    Settings > Login Disclaimer). This is a clearer form of Set-SfosLoginDisclaimer
+    -LoginDisclaimer 'Enable' and sends the same request through it. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+    and an account with administrative permission.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs administrative permission. If
+    omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the
+    update.
+
+.EXAMPLE
+    Enable-SfosLoginDisclaimer -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Enable-SfosLoginDisclaimer
+
+    Turns on the admin login disclaimer banner. The cmdlet asks for confirmation before it
+    writes.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosLoginDisclaimer
+
+.LINK
+    Disable-SfosLoginDisclaimer
+
+.LINK
+    Get-SfosAdminSettings
+#>
+function Enable-SfosLoginDisclaimer {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("AdminSettings LoginDisclaimer on $($params.Firewall)", 'Enable')) {
+        return
+    }
+
+    try {
+        Set-SfosLoginDisclaimer -LoginDisclaimer 'Enable' `
+            -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to enable AdminSettings LoginDisclaimer: $($_.Exception.Message)"
+    }
+}
+
+<#
+.SYNOPSIS
+    Turns off the admin login disclaimer banner on a Sophos Firewall.
+
+.DESCRIPTION
+    Sets the LoginDisclaimer field of the AdminSettings singleton to Disable, so the
+    disclaimer and warning banner is no longer shown to administrators at login (System >
+    Administration > Settings > Login Disclaimer). This is a clearer form of
+    Set-SfosLoginDisclaimer -LoginDisclaimer 'Disable' and sends the same request through
+    it. Where the disclaimer is used to record acceptance of an acceptable-use or compliance
+    notice, turning it off removes that record for every login until it is turned back on.
+    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with administrative permission.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs administrative permission. If
+    omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the
+    update.
+
+.NOTES
+    Turning off the login disclaimer removes a banner that administrators otherwise see and
+    implicitly acknowledge at every login. Confirm this is intended before disabling it on a
+    production appliance.
+
+.EXAMPLE
+    Disable-SfosLoginDisclaimer -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Disable-SfosLoginDisclaimer -Confirm:$false
+
+    Turns off the admin login disclaimer banner without asking for confirmation.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosLoginDisclaimer
+
+.LINK
+    Enable-SfosLoginDisclaimer
+
+.LINK
+    Get-SfosAdminSettings
+#>
+function Disable-SfosLoginDisclaimer {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("AdminSettings LoginDisclaimer on $($params.Firewall)", 'Disable')) {
+        return
+    }
+
+    try {
+        Set-SfosLoginDisclaimer -LoginDisclaimer 'Disable' `
+            -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to disable AdminSettings LoginDisclaimer: $($_.Exception.Message)"
+    }
 }
 
 <#
