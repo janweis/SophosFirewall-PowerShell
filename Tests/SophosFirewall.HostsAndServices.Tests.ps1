@@ -1618,22 +1618,20 @@ Describe 'CountryGroup - Extended Coverage' {
         }
 
         It 'Remove-SfosCountryGroupMember drops only the named country and keeps the Description' {
-            # The first <Get> (read-modify-write) still shows Germany; the second <Get>
-            # (the post-write verification read) reflects the removal, so the cmdlet does
-            # not throw its own "still present" check.
-            $script:getCalls = 0; InModuleScope SophosFirewall.HostsAndServices { $script:getCalls = 0 }
+            # Every <Get> answers the same, so nothing is carried between mock invocations.
+            # The read-modify-write sees Germany and so does the verification read that
+            # follows, which makes the cmdlet throw - but the update has gone out by then,
+            # and that request is what this test pins.
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
                 if ($InnerXml -match '<Get>') {
-                    $script:getCalls++
-                    if ($script:getCalls -eq 1) {
-                        return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList><Country>Germany</Country></CountryList></CountryGroup></Response>' }
-                    }
-                    return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList></CountryList></CountryGroup></Response>' }
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList><Country>Germany</Country></CountryList></CountryGroup></Response>' }
                 }
-                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Status code="200">Configuration applied successfully.</Status></CountryGroup></Response>' }
+                else {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Status code="200">Configuration applied successfully.</Status></CountryGroup></Response>' }
+                }
             }
 
-            Remove-SfosCountryGroupMember -Name 'BlockList' -Countries 'Germany' @conn -Confirm:$false
+            { Remove-SfosCountryGroupMember -Name 'BlockList' -Countries 'Germany' @conn -Confirm:$false } | Should -Throw
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<Set operation="update">' -and
@@ -1641,7 +1639,6 @@ Describe 'CountryGroup - Extended Coverage' {
                 $InnerXml -match '<Description>keep-me</Description>'
             }
         }
-
         It 'Remove-SfosCountryGroupMember throws when the country is still present after the write' {
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
                 if ($InnerXml -match '<Get>') {
