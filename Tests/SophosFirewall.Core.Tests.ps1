@@ -665,9 +665,12 @@ Describe 'Assert-SfosApiReturnSuccess - Fail-open guard for a status at an unexp
         { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'SomeOtherEntity' -Action 'get' -ErrorAction Stop } | Should -Not -Throw
     }
 
-    It 'Should still behave exactly as before when there is no status anywhere in the response' {
+    It 'Should not invent a status when there is none anywhere in the response' {
+        # The fallback search must find nothing here rather than fabricate a status. A read
+        # therefore still returns quietly; the writing case is a failure of its own and is
+        # covered by 'Assert-SfosApiReturnSuccess - No status node at all'.
         $xml = [xml]'<Response APIVersion="2200.1"><Login><status>Authentication Successful</status></Login></Response>'
-        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'IPHost' -Action 'create' -Target 'Web01' -ErrorAction Stop } | Should -Not -Throw
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'IPHost' -Action 'get' -Target 'Web01' -ErrorAction Stop } | Should -Not -Throw
     }
 
     It 'Should behave exactly as before when the status sits at the correct -ObjectName path' {
@@ -1769,5 +1772,103 @@ Describe 'Disconnect-SfosCliConsole - Closing an already-gone session' {
         Should -Invoke -CommandName Invoke-WebRequest -ModuleName SophosFirewall.Core -Times 1 -Exactly -ParameterFilter {
             $Uri -like '*/webconsole/servlet/TelnetServlet' -and $Body -like '*cmdType=CLOSE*'
         }
+    }
+}
+
+Describe 'Assert-SfosApiReturnSuccess - Code 528 on a delete' {
+
+    # Removing an object that does not exist is answered with 528 'Trying to update default
+    # entities which are not editable'. Nothing is updated and no default entity is
+    # involved, but the same code does arrive for a genuinely undeletable built-in object,
+    # so the message names both readings and keeps the firewall's own wording.
+
+    BeforeAll {
+        $script:Xml528 = '<Response><Login><status>Authentication Successful</status></Login><IPHost><Status code="528">Trying to update default entities which are not editable</Status></IPHost></Response>'
+    }
+
+    It 'Should name both readings when the action deletes' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:Xml528) -ObjectName 'IPHost' -Action 'remove' -Target 'ZZNoSuchHost' } |
+            Should -Throw '*the object does not exist, or it is a built-in entity that cannot be deleted*'
+    }
+
+    It 'Should keep the original firewall wording in the message' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:Xml528) -ObjectName 'IPHost' -Action 'delete' -Target 'ZZNoSuchHost' } |
+            Should -Throw '*Trying to update default entities which are not editable*'
+    }
+
+    It 'Should still throw, unchanged, for a non-deleting action' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:Xml528) -ObjectName 'IPHost' -Action 'update' -Target 'ZZHost' } |
+            Should -Throw '*Code 528 - Trying to update default entities which are not editable*'
+    }
+}
+
+Describe 'Assert-SfosApiReturnSuccess - Status code attribute present but empty' {
+
+    # <Status code="">Operation could not be performed on Entity.</Status> is a third case
+    # next to "has a code" and "has no code attribute". Measured on a Remove of
+    # WirelessNetworks addressed by <Name>; the same removal by <HardwareName> answers 200.
+
+    It 'Should report an empty code as its own case' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><WirelessNetworks><Status code="">Operation could not be performed on Entity.</Status></WirelessNetworks></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'WirelessNetworks' -Action 'remove' -Target 'ZZNoSuchSSID' } |
+            Should -Throw '*empty status code*'
+    }
+
+    It 'Should still report a status that carries no code attribute at all' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><ContentConditionList><Status>Transaction fail</Status></ContentConditionList></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'ContentConditionList' -Action 'get' } |
+            Should -Throw '*without a code*'
+    }
+
+    It 'Should still treat the empty-result wording as success' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><IPHost><Status>No. of records Zero.</Status></IPHost></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'IPHost' -Action 'get' } | Should -Not -Throw
+    }
+
+    It 'Should expose HasCode so the two cases can be told apart' {
+        $withEmpty = [xml]'<Response><IPHost><Status code="">Operation could not be performed on Entity.</Status></IPHost></Response>'
+        $without = [xml]'<Response><IPHost><Status>No. of records Zero.</Status></IPHost></Response>'
+
+        (Get-SfosApiStatus -Xml $withEmpty -ObjectName 'IPHost').HasCode | Should -BeTrue
+        (Get-SfosApiStatus -Xml $without -ObjectName 'IPHost').HasCode | Should -BeFalse
+    }
+}
+
+Describe 'Assert-SfosApiReturnSuccess - No status node at all' {
+
+    # For a read this is the shape of an empty result; for a write it is the firewall
+    # having done nothing while the cmdlet reports success - the silent no-op.
+
+    BeforeAll {
+        $script:XmlNoStatus = '<Response APIVersion="2200.1"><Login><status>Authentication Successful</status></Login></Response>'
+    }
+
+    It 'Should throw for a writing action' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:XmlNoStatus) -ObjectName 'VPNFailoverGroup' -Action 'remove' -Target 'ZZGroup' } |
+            Should -Throw '*no status at all*'
+    }
+
+    It 'Should throw for a writing action given without an object name' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:XmlNoStatus) -Action 'update' } |
+            Should -Throw '*no status at all*'
+    }
+
+    It 'Should return quietly for a reading action' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:XmlNoStatus) -ObjectName 'AdminAuthentication' -Action 'get' } |
+            Should -Not -Throw
+    }
+
+    It 'Should return quietly when no action was passed' {
+        { Assert-SfosApiReturnSuccess -Xml ([xml]$script:XmlNoStatus) -ObjectName 'AdminAuthentication' } |
+            Should -Not -Throw
+    }
+
+    It 'Should leave a write that does carry a status untouched' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><IPHost><Status code="200">Configuration applied successfully.</Status></IPHost></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'IPHost' -Action 'remove' -Target 'ZZHost' } | Should -Not -Throw
     }
 }

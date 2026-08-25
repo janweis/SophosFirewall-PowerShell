@@ -598,8 +598,9 @@ function Invoke-SfosApi {
 
 .OUTPUTS
     System.Management.Automation.PSCustomObject. One object per status found, with the
-    properties Code, Message and XPathHint. Returns nothing when the response carries no
-    status at all.
+    properties Code, HasCode, Message and XPathHint. HasCode tells a missing code attribute
+    apart from one that is present but empty, both of which leave Code empty. Returns
+    nothing when the response carries no status at all.
 
 .EXAMPLE
     Get-SfosApiStatus -Xml $response -ObjectName 'Zone'
@@ -656,10 +657,15 @@ function Get-SfosApiStatus {
         return
     }
 
-    # One object per status node, so a caller can tell which entity failed
+    # One object per status node, so a caller can tell which entity failed.
+    #
+    # HasCode is reported separately because GetAttribute returns an empty string for both
+    # a missing 'code' attribute and one that is present but empty - two different answers
+    # from the firewall that need different handling.
     foreach ($statusNode in $statusNodes) {
         [PSCustomObject]@{
             Code      = [string]$statusNode.GetAttribute('code')
+            HasCode   = $statusNode.HasAttribute('code')
             Message   = [string]$statusNode.InnerText
             XPathHint = $hint
         }
@@ -687,7 +693,12 @@ function Get-SfosApiStatus {
 
 .PARAMETER Action
     Optional. Short description of the action being performed, used in the error message,
-    for example 'create'. Default 'execute request'.
+    for example 'create'. Default 'execute request'. The leading verb also selects how two
+    ambiguous answers are treated: a writing verb (create, update, set, edit, add, remove,
+    delete, replace, upload, activate, deactivate, batch update) makes a response without
+    any status a failure, and a deleting verb (remove, delete) replaces the firewall's
+    misleading wording for code 528. Any other value, and an omitted -Action, keeps the
+    lenient handling a read needs.
 
 .PARAMETER Target
     Optional. Name of the target object, used in the error message.
@@ -706,8 +717,13 @@ function Get-SfosApiStatus {
 
     When the fallback search finds a status outside the expected path, it still throws on a
     failure code and still succeeds - with a warning naming the actual path, so -ObjectName
-    can be corrected for that operation - on a success code. A response with genuinely no
-    status anywhere is unaffected.
+    can be corrected for that operation - on a success code.
+
+    A response carrying no status anywhere is an empty result for a read and an unconfirmed
+    write for a writing action; it is therefore reported only in the second case. A status
+    whose code attribute is present but empty is a failure of its own kind - the firewall
+    refused the request in the form it was sent - and is named as such rather than as a
+    status without a code.
 
 .EXAMPLE
     Assert-SfosApiReturnSuccess -Xml $response -ObjectName 'Zone' -Action 'create' -Target 'DMZ'
@@ -735,6 +751,13 @@ function Assert-SfosApiReturnSuccess {
     
     $actionPart = if ($Action) { $Action } else { 'execute request' }
     $targetPart = if ($Target) { " for '$Target'" } else { '' }
+
+    # -Action is free text, but every value the modules pass leads with its verb, so the
+    # verb is what the two checks below key on. Writing verbs are listed explicitly rather
+    # than derived from "not a read": an -Action nobody classified, or none at all, has to
+    # keep the lenient behaviour instead of turning into a new failure.
+    $isWritingAction = $Action -match '^\s*(activate|add|batch update|create|deactivate|delete|edit|remove|replace|set|update|upload)\b'
+    $isDeletingAction = $Action -match '^\s*(delete|remove)\b'
 
     # Authentication is reported outside the entity status and would otherwise slip past
     # every code check below. Invoke-SfosApi already catches this for live calls; the check
@@ -778,6 +801,7 @@ function Assert-SfosApiReturnSuccess {
                     $actualPath = '/' + ($pathParts -join '/')
                     [PSCustomObject]@{
                         Code      = [string]$_.GetAttribute('code')
+                        HasCode   = $_.HasAttribute('code')
                         Message   = [string]$_.InnerText
                         XPathHint = "$actualPath (found outside the expected path for -ObjectName '$ObjectName' - measure and correct -ObjectName for this operation)"
                     }
@@ -786,6 +810,16 @@ function Assert-SfosApiReturnSuccess {
     }
 
     if (-not $statusList.Count) {
+        # A response carrying no status anywhere is ambiguous, and the two readings pull in
+        # opposite directions: for a read it is the normal shape of an empty result, for a
+        # write it is "the firewall did nothing" - which used to be reported as success and
+        # let a silent no-op through. So reads keep returning quietly and writes throw. An
+        # entity that legitimately answers a write without any status needs a named
+        # exception at its own call site, not a softer rule here.
+        if ($isWritingAction) {
+            throw "Sophos API returned no status at all while trying to $actionPart$targetPart. The firewall accepted the request but confirmed no effect, so the change cannot be assumed to have been applied - verify it on the firewall."
+        }
+
         return
     }
 
@@ -801,6 +835,16 @@ function Assert-SfosApiReturnSuccess {
         if (-not $status.Code) {
             if ($status.Message -match 'records\s+Zero') {
                 continue
+            }
+
+            # A code attribute that is there but empty is a third case and says something
+            # different: the request reached the entity and was refused in the form it was
+            # sent. Measured on a Remove of WirelessNetworks addressed by <Name>, which
+            # answers code="" while the same removal addressed by <HardwareName> answers
+            # 200. Still a failure - only the message differs, because "without a code"
+            # points the reader at the wrong thing.
+            if ($status.HasCode) {
+                throw "Sophos API returned an empty status code while trying to $actionPart$targetPart. The firewall refused the request in the form it was sent rather than failing on its content - check which identifying element this operation expects. '$($status.Message)' (StatusPath=$($status.XPathHint))"
             }
 
             throw "Sophos API returned a status without a code while trying to $actionPart$targetPart. '$($status.Message)' (StatusPath=$($status.XPathHint))"
@@ -837,6 +881,15 @@ function Assert-SfosApiReturnSuccess {
         if ($code -eq 217 -or $code -eq 222) {
             Write-Warning "Sophos API returned code $code while trying to $actionPart$targetPart, which the published status table does not describe. The operation is expected to have succeeded, but verify the result on the firewall. $($status.Message)"
             continue
+        }
+
+        # 528 on a delete is answered with 'Trying to update default entities which are not
+        # editable', and for a missing object every word of that is wrong - nothing is being
+        # updated and no default entity is involved. The firewall uses the same code for a
+        # genuinely undeletable built-in object, and the two cannot be told apart without an
+        # extra read, so the message names both and keeps the original wording.
+        if ($code -eq 528 -and $isDeletingAction) {
+            throw "Sophos API error while trying to $actionPart$targetPart. Code 528 - the object does not exist, or it is a built-in entity that cannot be deleted; the firewall reports both cases with this code and its own wording covers only the second: '$($status.Message)' (StatusPath=$($status.XPathHint))"
         }
 
         throw "Sophos API error while trying to $actionPart$targetPart. Code $code - $($status.Message) (StatusPath=$($status.XPathHint))"
