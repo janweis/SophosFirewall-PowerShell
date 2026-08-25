@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 #requires -Modules Pester
 
 <#
@@ -1621,7 +1621,7 @@ Describe 'CountryGroup - Extended Coverage' {
             # The first <Get> (read-modify-write) still shows Germany; the second <Get>
             # (the post-write verification read) reflects the removal, so the cmdlet does
             # not throw its own "still present" check.
-            $script:getCalls = 0
+            $script:getCalls = 0; InModuleScope SophosFirewall.HostsAndServices { $script:getCalls = 0 }
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
                 if ($InnerXml -match '<Get>') {
                     $script:getCalls++

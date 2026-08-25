@@ -502,7 +502,7 @@ Describe 'Remove-SfosIPSPolicyRule' {
     }
 
     It 'removes the rule at the given index and resends the remaining rule, confirmed by the follow-up Get' {
-        $script:getCalls = 0
+        $script:getCalls = 0; InModuleScope SophosFirewall.IntrusionPrevention { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.IntrusionPrevention -MockWith {
             if ($InnerXml -match '<Get>') {
                 $script:getCalls++

@@ -262,7 +262,7 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'sends all four fields on the wire even when only one is passed, keeping the other three from the existing object' {
-        $script:getCalls = 0
+        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
                 $script:getCalls++
@@ -290,7 +290,7 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'throws naming field, requested and actual value when the firewall reports success but the read-back shows the old value' {
-        $script:getCalls = 0
+        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
                 $script:getCalls++
@@ -318,7 +318,7 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'warns instead of throwing when the read-back value is WaitingForApproval' {
-        $script:getCalls = 0
+        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
                 $script:getCalls++
@@ -342,7 +342,7 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'a 501 on the update itself throws naming the code' {
-        $script:getCalls = 0
+        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
                 [PSCustomObject]@{ Content = $script:BeforeState }
