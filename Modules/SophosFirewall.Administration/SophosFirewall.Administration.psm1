@@ -8,13 +8,13 @@
     XML API: mail server notification settings, SNMP agent configuration, system date/time,
     SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access
     (zones per management service), the admin settings singleton (hostname, web admin ports,
-    login security, password complexity, login disclaimer, factory reset), the
-    Local Service ACL rule list (management access control by zone/source host), the API
+    login security, admin and User account password complexity, login disclaimer, factory
+    reset), the Local Service ACL rule list (management access control by zone/source host), the API
     access allow list, restart/shutdown of the appliance through the undocumented web
     admin console, and appliance identity (host name, model, serial number, firmware
     version).
 
-    Total Functions: 43 (41 exported, 2 internal helpers) - see README.md for the full
+    Total Functions: 44 (42 exported, 2 internal helpers) - see README.md for the full
     cmdlet table.
 
     Requires SophosFirewall.Core (>= 1.4.1) for transport, session state, status
@@ -45,6 +45,16 @@
 # -SmtpPort, -SmtpUsername and -SmtpPassword on Set-SfosNotification are the entity's own
 # Port, Username and Password fields, renamed to avoid a name clash with the connection
 # parameters of the same names. Get-SfosNotification keeps the API's own field names.
+#
+# Sending the test mail is not part of the XML API at all, despite the vendor documentation
+# describing "Test Notification Mail" on the same operation page as the Set used here - that
+# page has no dedicated tag and no operation="test"; a <Set operation="update"> carrying
+# <Subject>/<MailBody> only stores those two fields and sends nothing [measured]. The actual
+# send goes through the web admin console the same way Restart-SfosFirewall and
+# Stop-SfosFirewall do: a POST to the console's own Controller with mode 616
+# (Modes.TEST_NOTIFICATIONMAIL, read from javascript/validation/JavaConstants.js) and a JSON
+# body, found in javascript/validation/MailServerSetting.js's showTestMailForm()/responseForTestMail().
+# See Send-SfosNotificationTestMail below for the field mapping.
 
 <#
 .SYNOPSIS
@@ -392,6 +402,222 @@ function Set-SfosNotification {
 
     $XmlResponse = [xml]$response.Content
     Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Notification' -Action 'update'
+}
+
+<#
+.SYNOPSIS
+    Sends a test e-mail through the mail server notification settings of a Sophos Firewall.
+
+.DESCRIPTION
+    Sends a test notification e-mail using the mail server currently configured under System
+    > Administration > Notification Settings (Get-SfosNotification), the same action the "Send
+    Test Mail" button performs in the web admin console. The cmdlet reads the current mail
+    server, sender and recipient from the firewall and sends them unchanged; only the subject
+    and body of the test message can be overridden. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account that
+    can also sign in to the web admin console.
+
+    This path is undocumented and can change or break on a firmware update without notice: the
+    Sophos Firewall XML API has no operation that actually sends mail, so this cmdlet reaches
+    the appliance through its web admin console instead, the same access path
+    Restart-SfosFirewall and Stop-SfosFirewall use. See .NOTES for what this cmdlet cannot
+    reproduce from the stored configuration.
+
+.PARAMETER Subject
+    Optional. Subject line of the test e-mail. If omitted, a default subject identifying it as
+    a Sophos Firewall notification test is used. Maximum 100 characters.
+
+.PARAMETER Body
+    Optional. Body text of the test e-mail. If omitted, a default body text is used. Maximum
+    1000 characters.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name used to read the notification settings and to sign in to the web admin
+    console. The account needs read permission for the notification settings and needs to be
+    able to sign in to the web admin console. If omitted, the value from the current connection
+    is used.
+
+.PARAMETER Password
+    Optional. Password for -Username, as a SecureString. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still takes
+    precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the account
+    signing in to the web admin console. Without this switch, this cmdlet fails on an appliance
+    that shows a login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall reports the test mail
+    as failed.
+
+.NOTES
+    Undocumented, firmware-dependent access path: this cmdlet sends the test mail through the
+    web admin console (mode 616 of its Controller), not the documented XML management API,
+    because the XML API has no operation that actually sends mail - a <Set operation="update">
+    on Notification carrying <Subject>/<MailBody> only stores those two fields and sends
+    nothing, even though the vendor documentation describes "Test Notification Mail" on the
+    same operation page. This access path can change or break on any firmware update without
+    notice.
+
+    Two fields of the stored configuration cannot be reproduced from Get-SfosNotification and
+    are therefore not sent: the TLS certificate used for STARTTLS/SSL-TLS connections, and the
+    mail server account password, which the firewall never returns. Where the mail server
+    requires authentication, sending is likely to fail with a delivery status for that reason
+    alone, not because of a defect in this cmdlet. The mapping from the stored
+    ConnectionSecurity/AuthenticationRequired values to the web console's own field values is
+    confirmed only for the combination measured live: ConnectionSecurity blank (mapped to
+    "None") and AuthenticationRequired "Disable".
+
+    A successful send answers with status 200 and the message "Message.TestMailSuccess". The
+    vendor documentation's status range for this operation (541-547) covers delivery failures
+    such as an unreachable mail server; those are reported as thrown errors carrying the
+    firewall's own status code and message.
+
+.EXAMPLE
+    Send-SfosNotificationTestMail -WhatIf
+
+    Shows what the call would send without sending it to the firewall.
+
+.EXAMPLE
+    Send-SfosNotificationTestMail
+
+    Sends a test e-mail through the currently configured mail server, sender and recipient. The
+    cmdlet asks for confirmation before it sends.
+
+.EXAMPLE
+    Send-SfosNotificationTestMail -Subject 'SFOS lab mail test' -Confirm:$false
+
+    Sends a test e-mail with a custom subject, without asking for confirmation, for use in
+    scripts.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosNotification
+#>
+function Send-SfosNotificationTestMail {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [ValidateLength(1, 100)]
+        [string]$Subject = 'Sophos Firewall Notification Test',
+
+        [ValidateLength(1, 1000)]
+        [string]$Body = 'This is a test message sent by Send-SfosNotificationTestMail to verify the mail server notification settings.',
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $existing = Get-SfosNotification -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck
+
+    if (-not $PSCmdlet.ShouldProcess("Notification test mail on $($params.Firewall)", 'Send')) {
+        return
+    }
+
+    # The web console's own select box for ConnectionSecurity uses "SSL/TLS" (with a slash);
+    # the XML API uses "SSLTLS". A blank ConnectionSecurity - the value measured live on a
+    # firewall that has never had this field set explicitly - maps to "None", the console's
+    # own default. Only the None/blank case has been confirmed against a live send.
+    $connectionSecurityMap = @{
+        'None'     = 'None'
+        'STARTTLS' = 'STARTTLS'
+        'SSLTLS'   = 'SSL/TLS'
+    }
+    $targetSecurity = if ($connectionSecurityMap.ContainsKey($existing.ConnectionSecurity)) {
+        $connectionSecurityMap[$existing.ConnectionSecurity]
+    }
+    else {
+        'None'
+    }
+
+    # The console's authentication select box carries its selection as an index (0/1/2), not
+    # the XML API's Disable/Enable/Oauth2 vocabulary. Only "Disable" -> 0 has been confirmed
+    # against a live send; Enable -> 1 and Oauth2 -> 2 follow the option order in
+    # MailServerSetting.js and are not independently verified.
+    $authFlagMap = @{
+        'Enable' = '1'
+        'Oauth2' = '2'
+    }
+    $targetAuthFlag = if ($authFlagMap.ContainsKey($existing.AuthenticationRequired)) {
+        $authFlagMap[$existing.AuthenticationRequired]
+    }
+    else {
+        '0'
+    }
+
+    # smtpcertificate is always sent empty: Get-SfosNotification does not expose the stored
+    # certificate name, so it cannot be reproduced here. mailserverpassword is omitted for the
+    # same reason - the firewall never returns the stored password.
+    $payload = [ordered]@{
+        smtpsecurity       = $targetSecurity
+        smtpcertificate    = ''
+        smtpauthflag       = $targetAuthFlag
+        mailserverip       = $existing.MailServer
+        mailserverport     = [string]$existing.Port
+        mailserverusername = $existing.Username
+        fromemailaddress   = $existing.SenderAddress
+        adminemailaddress  = $existing.Recepient
+        subject            = $Subject
+        mailbody           = $Body
+    } | ConvertTo-Json -Compress
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 616 -Json $payload -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to send the notification test mail on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    $statusCode = $null
+    if ($response.PSObject.Properties.Match('status').Count -gt 0) {
+        $statusCode = [string]$response.status
+    }
+
+    if ($statusCode -ne '200') {
+        $detail = if ($response.PSObject.Properties.Match('message').Count -gt 0) { [string]$response.message } else { 'no message reported' }
+        throw "The firewall reported the notification test mail on $($params.Firewall) as failed (status '$statusCode': $detail)."
+    }
 }
 
 #endregion
@@ -3459,13 +3685,20 @@ function Set-SfosApplianceAccess {
 #endregion
 
 #region AdminSettings
-# The AdminSettings singleton (SYSTEM > Administration > Settings) bundles six otherwise
+# The AdminSettings singleton (SYSTEM > Administration > Settings) bundles seven otherwise
 # unrelated blocks: HostnameSettings, WebAdminSettings, LoginSecurity,
-# PasswordComplexitySettings, LoginDisclaimer and DefaultConfigurationLanguage. The wire root
-# is <AdminSettings>, with no <Name> child.
+# PasswordComplexitySettings, UserPasswordComplexitySettings, LoginDisclaimer and
+# DefaultConfigurationLanguage. The wire root is <AdminSettings>, with no <Name> child.
+#
+# PasswordComplexitySettings governs the built-in administrator accounts; the console lists
+# it under Settings > Password as "Admin Password Complexity Settings". A second, separate
+# block on the same page, "User Password Complexity Settings", governs the password policy
+# for ordinary User accounts (SophosFirewall.Authentication's Get-/New-/Set-SfosUser) and
+# wires to a different element, <UserPasswordComplexitySettings>, with an identical shape.
+# The two are easy to conflate; do not send one block's values into the other.
 #
 # Unlike the rest of this API family, AdminSettings is not full-replace: a write carries only
-# the one block being changed, and the other five are left untouched. Every Set-* below
+# the one block being changed, and the other blocks are left untouched. Every Set-* below
 # therefore emits only its own block; read-modify-write still applies, but only within that
 # block, to preserve sibling fields the caller did not bind (for example HostNameDesc when
 # only -HostName is given). A block with a single field (LoginDisclaimer,
@@ -3475,8 +3708,15 @@ function Set-SfosApplianceAccess {
 # The status of an update does not land nested under AdminSettings. It lands flat and
 # separately per block: /Response/HostnameSettings/Status, /Response/WebAdminSettings/Status,
 # /Response/LoginSecurity/Status, /Response/PasswordComplexitySettings/Status,
-# /Response/LoginDisclaimer/Status, /Response/DefaultConfigurationLanguage/Status. Every
-# Set-* below asserts against its own block's flat path, not against 'AdminSettings'.
+# /Response/UserPasswordComplexitySettings/Status, /Response/LoginDisclaimer/Status,
+# /Response/DefaultConfigurationLanguage/Status. Every Set-* below asserts against its own
+# block's flat path, not against 'AdminSettings'.
+#
+# UserPasswordComplexitySettings is omitted from a <Get> entirely on an appliance where it
+# has never been written - not an empty element, no element at all - the same behaviour
+# already measured for NetFlowConfiguration. Get-SfosAdminSettings reads it back as $null in
+# that case; Set-SfosUserPasswordComplexity still works, since a caller who supplies every
+# parameter needs nothing from the read side.
 #
 # DefaultConfigurationLanguage looks like a language setting but is a factory reset trigger;
 # see Reset-SfosToFactoryDefaults.
@@ -3488,11 +3728,12 @@ function Set-SfosApplianceAccess {
 .DESCRIPTION
     Returns the AdminSettings singleton (System > Administration > Settings): the appliance
     host name, the web admin and portal HTTPS ports and certificate, admin login security
-    (session timeout, login-attempt blocking), the admin password complexity policy, and the
-    admin login disclaimer toggle. Use this cmdlet to review the current configuration
-    before changing one block with the matching Set-* cmdlet. The cmdlet only reads; nothing
-    on the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly.
+    (session timeout, login-attempt blocking), the admin password complexity policy, the
+    password complexity policy for ordinary User accounts, and the admin login disclaimer
+    toggle. Use this cmdlet to review the current configuration before changing one block
+    with the matching Set-* cmdlet. The cmdlet only reads; nothing on the firewall is
+    changed. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -3533,10 +3774,12 @@ function Set-SfosApplianceAccess {
     LoginDisclaimer, DefaultConfigurationLanguage, and the nested sub-objects
     WebAdminSettings (Certificate, HTTPSport, UserPortalHTTPSPort, VPNPortalHTTPSPort,
     PortalRedirectMode, PortalCustomHostname), LoginSecurity (LogoutSession, BlockLogin,
-    UnsucccessfulAttempt, Duration, ForMinutes) and PasswordComplexitySettings
-    (PasswordComplexityCheck, MinimumPasswordLength, IncludeAlphabeticCharacters,
-    IncludeNumericCharacter, IncludeSpecialCharacter, MinimumPasswordLengthValue). Returns
-    System.Xml.XmlElement when -AsXml is used.
+    UnsucccessfulAttempt, Duration, ForMinutes), PasswordComplexitySettings and
+    UserPasswordComplexitySettings (both: PasswordComplexityCheck, MinimumPasswordLength,
+    IncludeAlphabeticCharacters, IncludeNumericCharacter, IncludeSpecialCharacter,
+    MinimumPasswordLengthValue). UserPasswordComplexitySettings is $null on an appliance
+    where nobody has ever written it - the firewall omits the element entirely rather than
+    returning it empty. Returns System.Xml.XmlElement when -AsXml is used.
 
 .EXAMPLE
     Get-SfosAdminSettings
@@ -3546,7 +3789,12 @@ function Set-SfosApplianceAccess {
 .EXAMPLE
     (Get-SfosAdminSettings).PasswordComplexitySettings
 
-    Shows only the password complexity policy.
+    Shows only the administrator password complexity policy.
+
+.EXAMPLE
+    (Get-SfosAdminSettings).UserPasswordComplexitySettings
+
+    Shows only the User account password complexity policy.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3559,6 +3807,9 @@ function Set-SfosApplianceAccess {
 
 .LINK
     Set-SfosAdminPasswordComplexity
+
+.LINK
+    Set-SfosUserPasswordComplexity
 
 .LINK
     Set-SfosLoginDisclaimer
@@ -3640,6 +3891,18 @@ function Get-SfosAdminSettings {
             IncludeNumericCharacter     = [string]$node.PasswordComplexitySettings.PasswordComplexity.IncludeNumericCharacter
             IncludeSpecialCharacter     = [string]$node.PasswordComplexitySettings.PasswordComplexity.IncludeSpecialCharacter
             MinimumPasswordLengthValue  = [string]$node.PasswordComplexitySettings.PasswordComplexity.MinimumPasswordLengthValue
+        }
+        UserPasswordComplexitySettings = if ($node.UserPasswordComplexitySettings) {
+            [PSCustomObject]@{
+                PasswordComplexityCheck     = [string]$node.UserPasswordComplexitySettings.PasswordComplexityCheck
+                MinimumPasswordLength       = [string]$node.UserPasswordComplexitySettings.PasswordComplexity.MinimumPasswordLength
+                IncludeAlphabeticCharacters = [string]$node.UserPasswordComplexitySettings.PasswordComplexity.IncludeAlphabeticCharacters
+                IncludeNumericCharacter     = [string]$node.UserPasswordComplexitySettings.PasswordComplexity.IncludeNumericCharacter
+                IncludeSpecialCharacter     = [string]$node.UserPasswordComplexitySettings.PasswordComplexity.IncludeSpecialCharacter
+                MinimumPasswordLengthValue  = [string]$node.UserPasswordComplexitySettings.PasswordComplexity.MinimumPasswordLengthValue
+            }
+        } else {
+            $null
         }
         LoginDisclaimer              = [string]$node.LoginDisclaimer
         DefaultConfigurationLanguage = [string]$node.DefaultConfigurationLanguage
@@ -4167,6 +4430,8 @@ function Set-SfosAdminPasswordComplexity {
     # AdminSettings - see the region header.
     Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'PasswordComplexitySettings' -Action 'update'
 }
+
+
 
 <#
 .SYNOPSIS

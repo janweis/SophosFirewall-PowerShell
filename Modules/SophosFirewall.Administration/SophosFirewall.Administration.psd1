@@ -3,7 +3,7 @@
     ModuleVersion        = '1.4.1'
     GUID                 = 'ee6ef0e0-5bdf-4032-a8c8-70e5dfa72200'
     Author               = 'Jan Weis'
-    Description          = 'PowerShell module for managing System > Administration settings on Sophos XGS / SFOS 22.0 firewalls via API: mail server notification settings, SNMP agent configuration, system date/time, SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access, admin settings (hostname, web admin, login security, password complexity, login disclaimer, factory reset), Local Service ACL rules, and restart/shutdown of the appliance through the web admin console.'
+    Description          = 'PowerShell module for managing System > Administration settings on Sophos XGS / SFOS 22.0 firewalls via API: mail server notification settings, SNMP agent configuration, system date/time, SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access, admin settings (hostname, web admin, login security, admin and User account password complexity, login disclaimer, factory reset), Local Service ACL rules, and restart/shutdown of the appliance through the web admin console.'
 
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
@@ -49,6 +49,7 @@
         'Set-SfosLoginDisclaimer',
         'Set-SfosLoginSecurity',
         'Set-SfosMessages',
+        'Send-SfosNotificationTestMail',
         'Set-SfosNotification',
         'Set-SfosSNMPAgentConfiguration',
         'Set-SfosSNMPCommunity',

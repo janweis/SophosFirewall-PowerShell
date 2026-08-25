@@ -1,6 +1,6 @@
 # SophosFirewall.Administration
 
-`SophosFirewall.Administration` manages the SYSTEM > Administration area of a Sophos Firewall: notification, SNMP, system time, end-user messages, appliance access, admin settings, Local Service ACL, XML API access, appliance identity, and restart/shutdown/factory reset.
+`SophosFirewall.Administration` manages the SYSTEM > Administration area of a Sophos Firewall: notification, SNMP, system time, end-user messages, appliance access, admin settings (including the separate password complexity policies for administrator and User accounts), Local Service ACL, XML API access, appliance identity, and restart/shutdown/factory reset.
 
 > **Risk:** Several cmdlets can end the current session with no way back through this API - `Reset-SfosToFactoryDefaults` wipes the appliance to factory defaults, and `Disable-SfosAPIAccess` turns the API off for everyone.
 
@@ -47,6 +47,7 @@ Set-SfosApplianceAccess -Ping 'LAN', 'WiFi', 'DMZ' -WhatIf
 | Cmdlet | Purpose |
 |---|---|
 | `Get-SfosNotification` | Reads the mail server notification settings. |
+| `Send-SfosNotificationTestMail` | Sends a test message using the stored notification mail settings. |
 | `Set-SfosNotification` | Updates the mail server notification settings. |
 | `Get-SfosSNMPAgentConfiguration` | Reads the SNMP agent configuration. |
 | `Set-SfosSNMPAgentConfiguration` | Updates the SNMP agent configuration. |
@@ -97,6 +98,7 @@ Set-SfosApplianceAccess -Ping 'LAN', 'WiFi', 'DMZ' -WhatIf
 | `New-`/`Set-`/`Remove-SfosLocalServiceACL` | Control which zones and source hosts may reach the appliance's management services. | A rule that excludes your own zone/host, or an `Action drop` rule placed ahead of your own access, can cut off the path used to fix it - verify placement before applying. |
 | `Reset-SfosToFactoryDefaults` | Wipes the appliance configuration back to factory defaults. This is the API's `DefaultConfigurationLanguage` field; the name suggests a language setting, but the effect is a full reset. | The cmdlet prompts for confirmation unless `-Confirm:$false` is passed - do not pass that switch without meaning it. |
 | `Set-SfosAdminPassword` | Changes the password of the built-in `admin` account, not the account the module uses to sign in to the API - normally two different accounts. A wrong current password is rejected but reported as an error about a deleted object, unrelated to the actual problem. | Read that error as "current password incorrect" and retry with the correct value. |
+| `Send-SfosNotificationTestMail` | Sends a test message using the stored notification mail settings. |
 | `Set-SfosNotification` | Cannot change `SmtpPort`, `NotificationServer` or `ManagementInterface` on this firmware - the request succeeds but the values stay unchanged. | Do not rely on those three fields being updated; verify with `Get-SfosNotification`. |
 | `Set-SfosSNMPAgentConfiguration` | Requires both `Location` and `Name` on every update, even when only one field is being changed. | Always pass non-empty values for both `-Location` and `-Name`. |
 | `Set-SfosSNMPv3User` | Requires `-AuthenticationPassword` and `-EncryptionPassword` on every update. There is no way to keep the stored secrets while changing another field. | Always supply both passwords on every update. |

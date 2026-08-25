@@ -92,6 +92,7 @@ Describe 'Module Loading' {
             'Remove-SfosAPIAccessAllowedHost', 'Remove-SfosLocalServiceACL', 'Remove-SfosSNMPCommunity',
             'Remove-SfosSNMPv3User', 'Reset-SfosToFactoryDefaults',
             'Restart-SfosFirewall',
+            'Send-SfosNotificationTestMail',
             'Set-SfosAdminPassword',
             'Set-SfosAdminPasswordComplexity', 'Set-SfosApplianceAccess',
             'Set-SfosHostname', 'Set-SfosLocalServiceACL',
@@ -467,7 +468,8 @@ Describe 'Restart-SfosFirewall / Stop-SfosFirewall' {
             Session              = [object]
         }
 
-        foreach ($function in 'Restart-SfosFirewall', 'Stop-SfosFirewall') {
+        foreach ($function in 'Restart-SfosFirewall',
+            'Stop-SfosFirewall') {
             $cmd = Get-Command $function -Module SophosFirewall.Administration
             $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
             $connKeys | Should -Be @($expectedTypes.Keys) -Because "$function should keep the fixed connection parameter order"
@@ -479,7 +481,8 @@ Describe 'Restart-SfosFirewall / Stop-SfosFirewall' {
     }
 
     It 'both cmdlets declare ConfirmImpact High' {
-        foreach ($function in 'Restart-SfosFirewall', 'Stop-SfosFirewall') {
+        foreach ($function in 'Restart-SfosFirewall',
+            'Stop-SfosFirewall') {
             $cmd = Get-Command $function -Module SophosFirewall.Administration
             $attr = $cmd.ScriptBlock.Attributes | Where-Object { $_ -is [System.Management.Automation.CmdletBindingAttribute] }
             $attr.ConfirmImpact | Should -Be ([System.Management.Automation.ConfirmImpact]::High)
@@ -942,3 +945,4 @@ Describe 'Session parameter (multi-session support)' {
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Administration -Times 0 -Exactly
     }
 }
+
