@@ -196,8 +196,26 @@ Describe 'New-Sfos*AuthenticationServer - field names measured live, not the doc
     }
 
     BeforeEach {
+        # A <Set operation="add"> on these five types answers with a flat /Response/<Type>/Status,
+        # while <Get> and <Remove> report nested under AuthenticationServer/<Type>. The mock keys
+        # off the type in the request so each It gets the shape its own cmdlet expects. A type not
+        # listed here yields no status and so fails loudly rather than borrowing another's path.
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Authentication -MockWith {
-            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login></Response>' }
+            $entity = $null
+            foreach ($candidate in 'ActiveDirectory', 'LDAPServer', 'RADIUSServer', 'TACACSServer', 'EDirectory') {
+                if ($InnerXml -match "<$candidate>") {
+                    $entity = $candidate
+                    break
+                }
+            }
+
+            $content = '<Response><Login><status>Authentication Successful</status></Login>'
+            if ($entity) {
+                $content += "<$entity><Status code=""200"">Configuration applied successfully.</Status></$entity>"
+            }
+            $content += '</Response>'
+
+            [PSCustomObject]@{ Content = $content }
         }
     }
 
@@ -639,8 +657,9 @@ Describe 'LDAPServer - New/Set mandatory-Administrator client-side check, Remove
 
     Context 'Remove-SfosLDAPServer' {
         It 'Should send Remove/AuthenticationServer/LDAPServer/ServerName' {
+            # Remove reports its status nested, unlike the flat status a Set answers with.
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Authentication -MockWith {
-                [PSCustomObject]@{ Content = '<Response><LDAPServer><Status code="200">Configuration applied successfully.</Status></LDAPServer></Response>' }
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><AuthenticationServer><LDAPServer><Status code="200">Configuration applied successfully.</Status></LDAPServer></AuthenticationServer></Response>' }
             }
 
             Remove-SfosLDAPServer -ServerName 'CorpLDAP' @conn -Confirm:$false
@@ -872,8 +891,13 @@ Describe 'UserGroup - Set Read-Modify-Write, Remove with read-back' {
                 elseif ($InnerXml -match '<Get>\s*<User>') {
                     [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><User transactionid=""><Status>No. of records Zero.</Status></User></Response>' }
                 }
+                elseif ($InnerXml -match '<Set operation="update">') {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></Response>' }
+                }
                 else {
-                    [PSCustomObject]@{ Content = '<Response><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></Response>' }
+                    # Unrecognised request: no status, so it fails loudly rather than
+                    # inheriting another entity's status path.
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login></Response>' }
                 }
             }
         }
@@ -3548,12 +3572,21 @@ Describe 'Session parameter (multi-session support)' {
     }
 
     It 'Resolves a session object on the begin-block pipeline path (Set-SfosUserGroup)' {
+        # Set-SfosUserGroup sends three requests: Get UserGroup, Get User, then the update.
+        # Each branch answers in that request's own shape; an unrecognised request yields no
+        # status, so it fails loudly instead of inheriting another entity's status path.
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Authentication -MockWith {
             if ($InnerXml -match '<Get>\s*<UserGroup>') {
                 [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><UserGroup><GroupDetail><Name>Sales</Name><GroupType>Normal</GroupType><SurfingQuotaPolicy>Unlimited</SurfingQuotaPolicy><AccessTimePolicy>AllowedAllTheTime</AccessTimePolicy><QoSPolicy>None</QoSPolicy><QuarantineDigest>Enable</QuarantineDigest><LoginRestriction>AnyNode</LoginRestriction></GroupDetail></UserGroup></Response>' }
             }
+            elseif ($InnerXml -match '<Get>\s*<User>') {
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><User transactionid=""><Status>No. of records Zero.</Status></User></Response>' }
+            }
+            elseif ($InnerXml -match '<Set operation="update">') {
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></Response>' }
+            }
             else {
-                [PSCustomObject]@{ Content = '<Response><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></Response>' }
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login></Response>' }
             }
         }
 

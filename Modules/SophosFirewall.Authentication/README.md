@@ -191,7 +191,7 @@ Get-SfosGuestUser -NameLike 'visitor1' | Remove-SfosGuestUser
 | `Get-SfosChromebookSSO` | Reads the Chromebook single sign-on (SSO) settings. |
 | `Set-SfosChromebookSSO` | Updates the Chromebook single sign-on (SSO) settings. |
 | `Get-SfosSTAS` | Reads the STAS configuration. |
-| `Set-SfosSTAS` | Enables or disables STAS. |
+| `Set-SfosSTAS` | Sets the STAS state and its identity probe settings. |
 | `Get-SfosLiveUser` | Retrieves currently logged-in live users. |
 | `Connect-SfosLiveUser` | Logs an end user in at the firewall's live user tracking. |
 | `Disconnect-SfosLiveUser` | Logs an end user out of the firewall's live user tracking. |
@@ -207,7 +207,9 @@ Get-SfosGuestUser -NameLike 'visitor1' | Remove-SfosGuestUser
 | `Connect-SfosLiveUser` | Creates a permanent user account as a side effect of the login; `Disconnect-SfosLiveUser` ends only the live session and does not remove that account. | Remove the account with `Remove-SfosUser` if it is not wanted. |
 | `Set-SfosDirectWebProxyAuthentication -PerConnectionAuth Enable`, `Set-SfosWebAuthenticationSettings -OpenWebpageInNewWindow Disable` | Both are rejected by this firmware. | Do not set these combinations. |
 | Authentication server list (firewall, VPN, SSL VPN authentication) | Cannot be made empty; removing the last entry is rejected. | Keep at least one server configured at all times. |
-| `Set-SfosSTAS` | Only switches STAS on or off; the `Collector`, `Settings` and `VpnZone` sub-blocks `Get-SfosSTAS` returns once STAS is enabled have no matching write cmdlet in this module. | Change those sub-blocks through the web admin console. |
+| `Set-SfosSTAS` | Covers `EnableDisable` and `Settings`. The firewall ignores a `Collector` write (no status node, nothing stored) and refuses a `VpnZone` write with `546` even while STAS is enabled. | Configure the collector and the VPN zone in the web admin console. |
+| `Set-SfosSTAS` settings | Settings can only be changed while STAS is enabled - the firewall returns none while it is off, so the cmdlet refuses rather than clearing what it cannot read. | Pass `-ACTION Enable` in the same call. |
+| `Get-SfosSTAS` `UserInactivity` | Reads back as `0.0` when the check was never configured, and `0.0` is refused on write. | Pass `Disable`; `Set-SfosSTAS` maps it for you. |
 | `Remove-*` (any cmdlet in this module) | Removing a non-existent object answers success on some entities and a not-found-style error on others; none of the `Remove-*` cmdlets here check existence first. | Confirm the object exists with the matching `Get-*` first if the outcome must be certain. |
 
 ## Requirements

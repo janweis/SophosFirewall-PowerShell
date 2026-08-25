@@ -16966,28 +16966,36 @@ function Set-SfosChromebookSSO {
 # the Sophos API documentation page title ("Update STAS") - but the wire element is
 # <AuthCTA> (Cyberoam-era naming: "Client Transparent Authentication").
 #
-# The status path is operation-dependent:
-#   <Get><AuthCTA/></Get>            success -> no <Status> node at all (lenient Get)
-#   <Set operation="update">          -> /Response/EnableDisable/Status - not nested under
-#                                     AuthCTA, and not named 'AuthCTA' either
-# Get-SfosSTAS therefore asserts with -ObjectName 'AuthCTA' (matches the lenient-Get
-# pattern, tolerates zero Status nodes); Set-SfosSTAS asserts with -ObjectName
-# 'EnableDisable'.
+# The status path is operation-dependent, and on Set it is named after the sub-block that
+# was sent - never after AuthCTA:
+#   <Get><AuthCTA/></Get>   success -> no <Status> node at all (lenient Get)
+#   <EnableDisable>         -> /Response/EnableDisable/Status
+#   <Settings>              -> /Response/Settings/Status
+# Get-SfosSTAS asserts with -ObjectName 'AuthCTA' (lenient-Get pattern, tolerates zero
+# Status nodes). Set-SfosSTAS sends at most one sub-block per API call and asserts each at
+# its own name, because a combined request answers with one Status node per sub-block while
+# Assert-SfosApiReturnSuccess checks exactly one -ObjectName per call.
 #
 # The baseline shape is <AuthCTA><EnableDisable><ACTION>Disable</ACTION></EnableDisable>
-# </AuthCTA>, with no Settings, Collector or VpnZone sub-blocks. Enabling STAS
-# (ACTION=Enable) makes a Settings sub-block appear on the next Get, populated with
-# firewall defaults (IdentityProbeTimeout 120, RestrictClientTraffic Yes, UserInactivity
-# Disable) that were never sent in the request. Reverting to Disable makes the Settings
-# block disappear again from Get.
+# </AuthCTA>, with no Settings, Collector or VpnZone sub-blocks. Enabling STAS makes the
+# Settings sub-block appear on the next Get; reverting to Disable hides it again.
 #
-# Collector/Settings/VpnZone are not implemented on Set-SfosSTAS: a combined update of an
-# unchanged ACTION with a changed Settings field answers with two independent Status nodes
-# in one response (/Response/EnableDisable/Status and /Response/Settings/Status), and
-# Assert-SfosApiReturnSuccess checks exactly one -ObjectName per call. Extending
-# Set-SfosSTAS to these sub-blocks would need per-sub-block status handling that is not
-# implemented, so they are left out rather than shipped half-checked. Get-SfosSTAS still
-# exposes whatever Settings/Collector/VpnZone fields are present on a given Get.
+# Each sub-block was written on its own and read back. Settings is writable and is the only
+# one implemented. Collector is inert: the request answers with no Status node at all,
+# nothing is stored, and even an invalid CollectorIp draws no validation error. VpnZone is
+# parsed and its values are validated (a non-contiguous VPNSourceMask answers 500), but the
+# write is then refused - 546 with VPNSourceIP present, 545 without it - and 546 is the
+# operation page's "STAS is disabled" message even while ACTION is Enable. Neither is built;
+# Get-SfosSTAS still exposes whatever the firewall returns for them.
+#
+# Sub-blocks are independent of one another - a request carrying only <Settings> leaves
+# <EnableDisable> alone - but within Settings the usual full replace applies: a field the
+# request omits is cleared and the answer is still 200. Hence read-modify-write.
+#
+# Two traps inside Settings. While STAS is disabled a write answers 200 and the value does
+# survive, but Get returns no Settings block, so nothing can be preserved - Set-SfosSTAS
+# refuses the change in that state. And UserInactivity is asymmetric: a field that was never
+# set reads back as 0.0, which is rejected on write with 501, so the merge maps it to Disable.
 #
 # Code 502 on this operation means "STAS is already in that state", per the STAS operation
 # page's own Status Message Information table - not a defect.
@@ -17004,7 +17012,9 @@ function Set-SfosChromebookSSO {
         parameters supplied directly.
 
         The collector, settings and VPN zone properties are populated only once STAS is
-        enabled; they read as empty strings otherwise.
+        enabled; they read as empty strings otherwise. UserInactivity reads back as 0.0 while
+        the inactivity check has never been configured, and the firewall returns
+        InactivityTimer and DataTransferThreshold only while that check is on.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -17118,20 +17128,56 @@ function Get-SfosSTAS {
 
 <#
         .SYNOPSIS
-        Enables or disables STAS on a Sophos Firewall.
+        Updates the STAS state and identity probe settings on a Sophos Firewall.
 
         .DESCRIPTION
-        Switches STAS (Single Agent Transparent Authentication Suite) on or off. Only the
-        enable/disable state is implemented; the collector, settings and VPN zone sub-blocks
-        are not writable through this cmdlet. It needs an open connection from
+        Switches STAS (Single Agent Transparent Authentication Suite) on or off and changes its
+        identity probe and user inactivity settings. Supply -ACTION, one or more settings
+        parameters, or both; the cmdlet sends the enable/disable state and the settings as two
+        separate requests and checks each answer on its own. It needs an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with permission to update STAS settings.
+
+        The settings are read back from the firewall before they are written, and every field
+        is resent, because an update replaces the settings block as a whole: a field the
+        request omits is cleared while the firewall still answers success. Settings can only be
+        changed while STAS is enabled, because the firewall does not return them otherwise and
+        the omitted fields could not be preserved.
+
+        The collector and the VPN zone are not writable through this cmdlet. The firewall
+        ignores the collector block entirely, and it refuses the VPN zone block even while STAS
+        is enabled, so both must be configured in the web admin console.
 
         Sending the state STAS is already in is rejected by the firewall; toggle only when you
         are changing the state.
 
         .PARAMETER ACTION
-        Required. Whether to enable or disable STAS. Valid values: Enable, Disable.
+        Optional. Whether to enable or disable STAS. Valid values: Enable, Disable. If omitted,
+        the state is left unchanged and at least one settings parameter must be supplied.
+
+        .PARAMETER IdentityProbeTimeout
+        Optional. Seconds the firewall waits for the identity probe to answer, 1 to 120. If
+        omitted, the value on the firewall is kept.
+
+        .PARAMETER RestrictClientTraffic
+        Optional. Whether client traffic is blocked while the identity probe runs. Valid
+        values: Yes, No. If omitted, the value on the firewall is kept.
+
+        .PARAMETER UserInactivity
+        Optional. Whether users are signed out after a period of inactivity. Valid values:
+        Enable, Disable. Setting it to Enable requires InactivityTimer and
+        DataTransferThreshold to be supplied or already set on the firewall. If omitted, the
+        value on the firewall is kept.
+
+        .PARAMETER InactivityTimer
+        Optional. Minutes of inactivity after which a user is signed out, 3 to 1440. The
+        firewall stores it only while UserInactivity is Enable. If omitted, the value on the
+        firewall is kept.
+
+        .PARAMETER DataTransferThreshold
+        Optional. Bytes a user must transfer within the inactivity period to count as active,
+        1 to 4294967295. The firewall stores it only while UserInactivity is Enable. If
+        omitted, the value on the firewall is kept.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -17177,6 +17223,17 @@ function Get-SfosSTAS {
 
         Enables STAS.
 
+        .EXAMPLE
+        Set-SfosSTAS -IdentityProbeTimeout 60 -RestrictClientTraffic No
+
+        Shortens the identity probe timeout and lets client traffic pass while the probe runs.
+        The remaining settings are read back from the firewall and resent unchanged.
+
+        .EXAMPLE
+        Set-SfosSTAS -UserInactivity Enable -InactivityTimer 30 -DataTransferThreshold 1024
+
+        Signs users out after 30 minutes in which they transferred less than 1024 bytes.
+
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -17186,9 +17243,23 @@ function Get-SfosSTAS {
 function Set-SfosSTAS {
     [CmdletBinding(SupportsShouldProcess)]
     param(
-        [Parameter(Mandatory)]
         [ValidateSet('Enable', 'Disable')]
         [string]$ACTION,
+
+        [ValidateRange(1, 120)]
+        [int]$IdentityProbeTimeout,
+
+        [ValidateSet('Yes', 'No')]
+        [string]$RestrictClientTraffic,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$UserInactivity,
+
+        [ValidateRange(3, 1440)]
+        [int]$InactivityTimer,
+
+        [ValidateRange(1, 4294967295)]
+        [long]$DataTransferThreshold,
 
         # Connection parameters (optional - use stored context if not provided)
         [string]$Firewall,
@@ -17202,11 +17273,24 @@ function Set-SfosSTAS {
 
     $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
 
-    if (-not $PSCmdlet.ShouldProcess("STAS (AuthCTA) on $($params.Firewall)", "Set ACTION to $ACTION")) {
+    $settingsFields = @('IdentityProbeTimeout', 'RestrictClientTraffic', 'UserInactivity',
+        'InactivityTimer', 'DataTransferThreshold')
+    $requestedSettings = @($settingsFields | Where-Object -FilterScript { $PSBoundParameters.ContainsKey($_) })
+
+    if (-not $PSBoundParameters.ContainsKey('ACTION') -and $requestedSettings.Count -eq 0) {
+        throw 'Nothing to update on STAS (AuthCTA): supply -ACTION, at least one settings parameter, or both.'
+    }
+
+    $changes = @()
+    if ($PSBoundParameters.ContainsKey('ACTION')) { $changes += "ACTION to $ACTION" }
+    foreach ($field in $requestedSettings) { $changes += "$field to $($PSBoundParameters[$field])" }
+
+    if (-not $PSCmdlet.ShouldProcess("STAS (AuthCTA) on $($params.Firewall)", "Set $($changes -join ', ')")) {
         return
     }
 
-    $inner = @"
+    if ($PSBoundParameters.ContainsKey('ACTION')) {
+        $inner = @"
 <Set operation="update">
   <AuthCTA>
     <EnableDisable>
@@ -17216,21 +17300,126 @@ function Set-SfosSTAS {
 </Set>
 "@
 
+        try {
+            $response = Invoke-SfosApi -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -InnerXml $inner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+        }
+        catch {
+            throw "Error updating STAS (AuthCTA) ACTION to '$ACTION': $($_.Exception.Message)"
+        }
+
+        $XmlResponse = [xml]$response.Content
+        # The Status for this Set lands at /Response/EnableDisable/Status - see the
+        # region header.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'EnableDisable' -Action 'update'
+    }
+
+    if ($requestedSettings.Count -eq 0) {
+        return
+    }
+
+    # Read-modify-write: the Settings sub-block is replaced as a whole, so every field has to
+    # be resent even when only one of them changes.
+    $current = Get-SfosSTAS -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck
+
+    if ([string]$current.ACTION -ne 'Enable') {
+        throw 'The STAS (AuthCTA) settings cannot be changed while STAS is disabled: the firewall returns no settings in that state, so the fields this request does not carry could not be preserved. Enable STAS first.'
+    }
+
+    $targetProbeTimeout = if ($PSBoundParameters.ContainsKey('IdentityProbeTimeout')) {
+        [string]$IdentityProbeTimeout
+    }
+    else {
+        [string]$current.IdentityProbeTimeout
+    }
+
+    $targetRestrictTraffic = if ($PSBoundParameters.ContainsKey('RestrictClientTraffic')) {
+        $RestrictClientTraffic
+    }
+    else {
+        [string]$current.RestrictClientTraffic
+    }
+
+    # A UserInactivity that was never set reads back as 0.0 and is refused on write - see the
+    # region header.
+    $targetUserInactivity = if ($PSBoundParameters.ContainsKey('UserInactivity')) {
+        $UserInactivity
+    }
+    elseif ([string]$current.UserInactivity -eq '0.0') {
+        'Disable'
+    }
+    else {
+        [string]$current.UserInactivity
+    }
+
+    $targetInactivityTimer = if ($PSBoundParameters.ContainsKey('InactivityTimer')) {
+        [string]$InactivityTimer
+    }
+    else {
+        [string]$current.InactivityTimer
+    }
+
+    $targetTransferThreshold = if ($PSBoundParameters.ContainsKey('DataTransferThreshold')) {
+        [string]$DataTransferThreshold
+    }
+    else {
+        [string]$current.DataTransferThreshold
+    }
+
+    if ([string]::IsNullOrWhiteSpace($targetProbeTimeout) -or
+        [string]::IsNullOrWhiteSpace($targetRestrictTraffic) -or
+        [string]::IsNullOrWhiteSpace($targetUserInactivity)) {
+        throw 'The current STAS (AuthCTA) settings could not be read back from the firewall, so the fields this request does not carry could not be preserved. No update was sent.'
+    }
+
+    $settingsXml = @(
+        "      <IdentityProbeTimeout>$(ConvertTo-SfosXmlEscaped -Text $targetProbeTimeout)</IdentityProbeTimeout>"
+        "      <RestrictClientTraffic>$(ConvertTo-SfosXmlEscaped -Text $targetRestrictTraffic)</RestrictClientTraffic>"
+        "      <UserInactivity>$(ConvertTo-SfosXmlEscaped -Text $targetUserInactivity)</UserInactivity>"
+    )
+
+    # The firewall keeps the two inactivity fields only while the check is on.
+    if ($targetUserInactivity -eq 'Enable') {
+        if ([string]::IsNullOrWhiteSpace($targetInactivityTimer) -or
+            [string]::IsNullOrWhiteSpace($targetTransferThreshold)) {
+            throw 'Turning on the STAS (AuthCTA) user inactivity check needs both -InactivityTimer and -DataTransferThreshold.'
+        }
+
+        $settingsXml += "      <InactivityTimer>$(ConvertTo-SfosXmlEscaped -Text $targetInactivityTimer)</InactivityTimer>"
+        $settingsXml += "      <DataTransferThreshold>$(ConvertTo-SfosXmlEscaped -Text $targetTransferThreshold)</DataTransferThreshold>"
+    }
+
+    $settingsInner = @"
+<Set operation="update">
+  <AuthCTA>
+    <Settings>
+$($settingsXml -join [Environment]::NewLine)
+    </Settings>
+  </AuthCTA>
+</Set>
+"@
+
     try {
-        $response = Invoke-SfosApi -Firewall $params.Firewall `
+        $settingsResponse = Invoke-SfosApi -Firewall $params.Firewall `
             -Port $params.Port `
             -Username $params.Username `
             -Password $params.Password `
-            -InnerXml $inner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+            -InnerXml $settingsInner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
     }
     catch {
-        throw "Error updating STAS (AuthCTA) ACTION to '$ACTION': $($_.Exception.Message)"
+        throw "Error updating STAS (AuthCTA) settings: $($_.Exception.Message)"
     }
 
-    $XmlResponse = [xml]$response.Content
-    # The Status for this Set lands at /Response/EnableDisable/Status - see the
-    # region header.
-    Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'EnableDisable' -Action 'update'
+    $settingsXmlResponse = [xml]$settingsResponse.Content
+    # The Status for this Set lands at /Response/Settings/Status - see the region header.
+    Assert-SfosApiReturnSuccess -Xml $settingsXmlResponse -ObjectName 'Settings' -Action 'update'
 }
 
 #endregion STAS
