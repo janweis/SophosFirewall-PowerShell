@@ -1908,3 +1908,43 @@ Describe 'Assert-SfosApiReturnSuccess - No status node at all' {
         { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'IPHost' -Action 'remove' -Target 'ZZHost' } | Should -Not -Throw
     }
 }
+
+Describe 'Assert-SfosApiReturnSuccess - InvalidParams block' {
+
+    # A rejection - measured on LocalServiceACL, code 501 - often carries the exact element
+    # path the firewall refused in a sibling <InvalidParams> block, undocumented by every
+    # other source. Assert-SfosApiReturnSuccess used to read and discard it.
+
+    It 'Should append every element path from a filled InvalidParams block to the thrown message' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><LocalServiceACL transactionid=""><Status code="501">Configuration parameters validation failed.</Status><InvalidParams><Params>/LocalServiceACL/Hosts/Host</Params></InvalidParams></LocalServiceACL></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'LocalServiceACL' -Action 'create' -Target 'ZZRule' } |
+            Should -Throw '*Invalid element(s): /LocalServiceACL/Hosts/Host.*'
+    }
+
+    It 'Should join more than one element path' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><LocalServiceACL><Status code="501">Configuration parameters validation failed.</Status><InvalidParams><Params>/LocalServiceACL/Position</Params><Params>/LocalServiceACL/Hosts/Host</Params></InvalidParams></LocalServiceACL></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'LocalServiceACL' -Action 'create' -Target 'ZZRule' } |
+            Should -Throw '*Invalid element(s): /LocalServiceACL/Position, /LocalServiceACL/Hosts/Host.*'
+    }
+
+    It 'Should leave the message unchanged for an empty InvalidParams block' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><LocalServiceACL><Status code="501">Configuration parameters validation failed.</Status><InvalidParams /></LocalServiceACL></Response>'
+
+        try {
+            Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'LocalServiceACL' -Action 'create' -Target 'ZZRule'
+            throw 'Assert-SfosApiReturnSuccess should have thrown'
+        }
+        catch {
+            $_.Exception.Message | Should -Not -Match 'Invalid element'
+            $_.Exception.Message | Should -Match 'Code 501'
+        }
+    }
+
+    It 'Should not change the success/failure decision itself' {
+        $xml = [xml]'<Response><Login><status>Authentication Successful</status></Login><LocalServiceACL><Status code="200">Configuration applied successfully.</Status></LocalServiceACL></Response>'
+
+        { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'LocalServiceACL' -Action 'create' -Target 'ZZRule' } | Should -Not -Throw
+    }
+}

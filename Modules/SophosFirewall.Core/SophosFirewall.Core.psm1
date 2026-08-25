@@ -725,10 +725,23 @@ function Get-SfosApiStatus {
     refused the request in the form it was sent - and is named as such rather than as a
     status without a code.
 
+    A rejection often carries a second block next to the status, <InvalidParams>, naming the
+    exact element the firewall refused - a field no documentation source lists. Where that
+    block carries at least one non-empty <Params> element, every such path is appended to the
+    thrown message. An empty <InvalidParams /> changes nothing.
+
 .EXAMPLE
     Assert-SfosApiReturnSuccess -Xml $response -ObjectName 'Zone' -Action 'create' -Target 'DMZ'
 
     Throws a descriptive error if creating the Zone 'DMZ' failed; otherwise returns nothing.
+
+.EXAMPLE
+    Assert-SfosApiReturnSuccess -Xml $response -ObjectName 'LocalServiceACL' -Action 'create' -Target 'ACL1'
+
+    When the firewall rejects the request and names the offending element(s) in an
+    InvalidParams block, the thrown message ends with "Invalid element(s): " followed by
+    every element path the firewall listed, for example
+    "Invalid element(s): /LocalServiceACL/Position.".
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -823,6 +836,19 @@ function Assert-SfosApiReturnSuccess {
         return
     }
 
+    # A rejection often names the exact element it refused in a sibling <InvalidParams> block
+    # - measured on LocalServiceACL, code 501, undocumented by every source that names the
+    # entity's shape (attribute table, sample XML, a fetched object). Collected once for the
+    # whole response rather than per status node: there is one such block per
+    # rejected request, and every throw below that reports an actual failure appends it.
+    # <InvalidParams /> with no <Params> child - the passing case - collects nothing here and
+    # leaves every message exactly as it was.
+    $invalidParamsHint = ''
+    $invalidParamPaths = @($Xml.SelectNodes('//InvalidParams/Params') | Where-Object { $_ -and [string]$_.InnerText })
+    if ($invalidParamPaths.Count) {
+        $invalidParamsHint = ' Invalid element(s): ' + (($invalidParamPaths | ForEach-Object { [string]$_.InnerText }) -join ', ') + '.'
+    }
+
     foreach ($status in $statusList) {
         # An empty result is reported as <Status>No. of records Zero.</Status> without a
         # code attribute. That is not a failure, so Get-* must not throw on it.
@@ -844,15 +870,15 @@ function Assert-SfosApiReturnSuccess {
             # 200. Still a failure - only the message differs, because "without a code"
             # points the reader at the wrong thing.
             if ($status.HasCode) {
-                throw "Sophos API returned an empty status code while trying to $actionPart$targetPart. The firewall refused the request in the form it was sent rather than failing on its content - check which identifying element this operation expects. '$($status.Message)' (StatusPath=$($status.XPathHint))"
+                throw "Sophos API returned an empty status code while trying to $actionPart$targetPart. The firewall refused the request in the form it was sent rather than failing on its content - check which identifying element this operation expects. '$($status.Message)' (StatusPath=$($status.XPathHint))$invalidParamsHint"
             }
 
-            throw "Sophos API returned a status without a code while trying to $actionPart$targetPart. '$($status.Message)' (StatusPath=$($status.XPathHint))"
+            throw "Sophos API returned a status without a code while trying to $actionPart$targetPart. '$($status.Message)' (StatusPath=$($status.XPathHint))$invalidParamsHint"
         }
 
         $code = 0
         if (-not [int]::TryParse($status.Code, [ref]$code)) {
-            throw "Sophos API returned an unreadable status code while trying to $actionPart$targetPart. Code '$($status.Code)' - $($status.Message) (StatusPath=$($status.XPathHint))"
+            throw "Sophos API returned an unreadable status code while trying to $actionPart$targetPart. Code '$($status.Code)' - $($status.Message) (StatusPath=$($status.XPathHint))$invalidParamsHint"
         }
 
         # Status codes per the table published by Sophos. The fallback-path warning is a
@@ -894,10 +920,10 @@ function Assert-SfosApiReturnSuccess {
         # genuinely undeletable built-in object, and the two cannot be told apart without an
         # extra read, so the message names both and keeps the original wording.
         if ($code -eq 528 -and $isDeletingAction) {
-            throw "Sophos API error while trying to $actionPart$targetPart. Code 528 - the object does not exist, or it is a built-in entity that cannot be deleted; the firewall reports both cases with this code and its own wording covers only the second: '$($status.Message)' (StatusPath=$($status.XPathHint))"
+            throw "Sophos API error while trying to $actionPart$targetPart. Code 528 - the object does not exist, or it is a built-in entity that cannot be deleted; the firewall reports both cases with this code and its own wording covers only the second: '$($status.Message)' (StatusPath=$($status.XPathHint))$invalidParamsHint"
         }
 
-        throw "Sophos API error while trying to $actionPart$targetPart. Code $code - $($status.Message) (StatusPath=$($status.XPathHint))"
+        throw "Sophos API error while trying to $actionPart$targetPart. Code $code - $($status.Message) (StatusPath=$($status.XPathHint))$invalidParamsHint"
     }
 }
 
