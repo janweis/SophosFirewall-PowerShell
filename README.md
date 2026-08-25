@@ -1,6 +1,6 @@
 # Sophos Firewall PowerShell Module Suite
 
-Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 713 cmdlets across twenty areas of the appliance configuration.
+Twenty-one PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 745 cmdlets across twenty-one areas of the appliance configuration.
 
 > **Risk:** Some cmdlets change settings the management session itself depends on - appliance access, admin authentication, interfaces and zones, spoof prevention, HA. Every write cmdlet supports `-WhatIf`; each module's README names the ones that can end the session.
 
@@ -99,6 +99,7 @@ Grouped the way the web admin menu and the API reference group them.
 | [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 1.4.2 | 23 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
 | [SophosFirewall.Applications](Modules/SophosFirewall.Applications/README.md) | 1.4.1 | 22 | Application filter policies and rules, application objects, categories, classification |
 | [SophosFirewall.WebServer](Modules/SophosFirewall.WebServer/README.md) | 1.4.0 | 18 | Web server publishing (WAF), protection policies, authentication policies and templates, slow HTTP protection |
+| [SophosFirewall.Wireless](Modules/SophosFirewall.Wireless/README.md) | 1.4.1 | 32 | Wireless networks and their enable switch, access point groups, hotspots, vouchers, walled garden, login page certificate |
 | [SophosFirewall.ActiveThreatResponse](Modules/SophosFirewall.ActiveThreatResponse/README.md) | 1.4.1 | 15 | ATP configuration and exceptions, third-party threat feeds, NDR and MDR settings |
 
 ### CONFIGURE

@@ -30,6 +30,7 @@ on:
           - SophosFirewall.Diagnostics
           - SophosFirewall.ZeroDayProtection
           - SophosFirewall.SophosCentral
+          - SophosFirewall.Wireless
       dryRun:
         description: 'Dry run (do not actually publish)'
         required: true
@@ -86,7 +87,8 @@ jobs:
               'SophosFirewall.Email',
               'SophosFirewall.Diagnostics',
               'SophosFirewall.ZeroDayProtection',
-              'SophosFirewall.SophosCentral'
+              'SophosFirewall.SophosCentral',
+              'SophosFirewall.Wireless'
             )
           } else {
             $order = @($selected)
