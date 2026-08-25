@@ -120,6 +120,7 @@ New-SfosDNSRequestRoute -DomainName 'internal.example.com' -TargetServer 'Intern
 | `New-SfosStaticARP` | Creates a static ARP entry. |
 | `Set-SfosStaticARP` | Updates a static ARP entry. |
 | `Remove-SfosStaticARP` | Removes a static ARP entry. |
+| `Clear-SfosARPCache` | Flushes the dynamic ARP cache entries. |
 | `Get-SfosRouterAdvertisement` | Retrieves router advertisement configurations. |
 | `New-SfosRouterAdvertisement` | Creates a router advertisement configuration. |
 | `Set-SfosRouterAdvertisement` | Updates a router advertisement configuration. |

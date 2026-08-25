@@ -17,6 +17,7 @@
     FunctionsToExport    = @(
         'Add-SfosDNSHostEntryMember',
         'Add-SfosDNSRequestRouteMember',
+        'Clear-SfosARPCache',
         'Get-SfosAlias',
         'Get-SfosARPConfiguration',
         'Get-SfosBridgePair',

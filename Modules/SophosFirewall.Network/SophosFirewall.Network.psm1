@@ -25,9 +25,10 @@
         Get-SfosInterfaceStatus complements Get-SfosInterface with the live link status the web
         admin console's dashboard shows - connected, speed, duplex, MAC address, MTU - for every
         interface, including virtual and internal ones the XML API's Interface object does not
-        cover.
+        cover. Clear-SfosARPCache reaches the same web admin console to flush the dynamic ARP
+        cache, an action the XML API does not expose.
 
-        Total Functions: 118 (101 exported, 17 internal helpers) - see README.md for the full
+        Total Functions: 119 (102 exported, 17 internal helpers) - see README.md for the full
         cmdlet table.
 
         All functions support pipeline input, filtering, and connection context management.
@@ -10760,6 +10761,152 @@ function Remove-SfosStaticARP {
 
         $XmlResponse = [xml]$response.Content
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'StaticARP' -Action 'delete' -Target $IPAddress
+    }
+}
+
+# --- Clear-SfosARPCache ---
+#
+# "Flush All Dynamic Entries" (operations/FlushAllDynamicEntries&GetDynamicNeighbourEntries.html)
+# is documented under the same ARP entity as StaticARP, but has no working path through the XML
+# management API on this firmware: <Get>/<Set>/<Remove> all answer
+# "529 Input request module is Invalid" for a module named ARP, DynamicARP or ARPNeighbour - the
+# StaticARP element itself only ever holds static entries. The flush is reached instead through
+# the undocumented web admin console transport (Connect-SfosWebAdmin/Invoke-SfosWebAdminRequest),
+# Controller mode 1370 - Modes.ARP_FLUSH, sourced from the console's own static
+# javascript/validation/JavaConstants.js, not inferred. -AjaxRequest is required; without it the
+# appliance answers 200 with an empty body, the same silent-failure shape already known from the
+# dashboard widgets in Core's own findings. A successful flush answers
+# {"status":200,"message":"Message.NeighbourFlushSuccess", ...}; 500 is documented as failure.
+# The documented "Only 'IPv4', 'IPv6' are allowed" restriction on IPFamily is not enforced by the
+# appliance - an arbitrary string in the ipfamily field still answers 200 - so this cmdlet
+# validates the value itself rather than relying on the firewall to reject it.
+
+<#
+.SYNOPSIS
+    Flushes the dynamic ARP cache entries of a Sophos Firewall.
+
+.DESCRIPTION
+    Clears the dynamic (learned) ARP neighbour entries from the firewall's ARP cache; the
+    entries are relearned automatically the next time traffic needs them. Static ARP entries
+    created with New-SfosStaticARP are not affected. This action has no equivalent in the XML
+    management API and is reached through the undocumented web admin console interface
+    instead, so it needs a web admin login (handled internally through
+    Connect-SfosWebAdmin) rather than only the XML API credentials, and an account with
+    administrative permission. Because the affected hosts are relearned through fresh ARP
+    requests, traffic to them can see a brief interruption immediately after the flush -
+    including, on the segment carrying the management interface, the administrator's own
+    session.
+
+.PARAMETER IPFamily
+    Optional. Restricts the flush to 'IPv4' or 'IPv6' dynamic entries. If omitted, entries of
+    both families are flushed.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs administrative permission. If
+    omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when you
+    work with more than one at a time. Any connection parameter you pass explicitly still
+    takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms an admin login disclaimer if the firewall is configured to show one on
+    login. Only needed when such a disclaimer is configured; see Connect-SfosWebAdmin.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and throws if the firewall does not confirm the flush.
+
+.NOTES
+    Reached through the undocumented web admin console interface (Controller mode 1370), not
+    the XML management API - the documented ARP entity has no working Get/Set/Remove path on
+    this firmware. Being undocumented, this path can change on a firmware update without
+    notice; re-verify against a test appliance after upgrading before relying on it in
+    production.
+
+.EXAMPLE
+    Clear-SfosARPCache -WhatIf
+
+    Shows that the dynamic ARP cache would be flushed, without sending the request.
+
+.EXAMPLE
+    Clear-SfosARPCache
+
+    Flushes every dynamic ARP entry, IPv4 and IPv6, on the firewall of the current connection.
+    The cmdlet asks for confirmation before it writes.
+
+.EXAMPLE
+    Clear-SfosARPCache -IPFamily IPv4 -Confirm:$false
+
+    Flushes only the IPv4 dynamic ARP entries, without prompting for confirmation.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/CONFIGURE/Network/ARP/operations/FlushAllDynamicEntries%26GetDynamicNeighbourEntries.html
+
+.LINK
+    Get-SfosStaticARP
+#>
+function Clear-SfosARPCache {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [ValidateSet('IPv4', 'IPv6')]
+        [string]$IPFamily,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+        [object]$Session,
+
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("Dynamic ARP cache on $($params.Firewall)", 'Flush')) {
+        return
+    }
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $json = '{}'
+    if ($IPFamily) {
+        $json = '{{"ipfamily":"{0}"}}' -f $IPFamily
+    }
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1370 -Json $json -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to flush the dynamic ARP cache on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('status').Count -eq 0 -or [int]$response.status -ne 200) {
+        throw "Failed to flush the dynamic ARP cache on $($params.Firewall): the web admin interface did not confirm the flush."
     }
 }
 
