@@ -122,10 +122,14 @@ Import-SfosIPHosts -FilePath 'C:\Backup\ip_hosts.csv'
 
 | Cmdlet | Purpose |
 |---|---|
-| `Get-SfosCountryGroup` | Retrieves country group objects. |
+| `Get-SfosCountryGroup` | Retrieves country group objects and their member countries. |
 | `New-SfosCountryGroup` | Creates a country group. |
 | `Set-SfosCountryGroup` | Updates a country group. |
 | `Remove-SfosCountryGroup` | Removes a country group. |
+| `Add-SfosCountryGroupMember` | Adds countries to a country group. |
+| `Remove-SfosCountryGroupMember` | Removes countries from a country group. |
+| `Export-SfosCountryGroups` | Exports country groups to a file. |
+| `Import-SfosCountryGroups` | Imports country groups from a file. |
 
 ### Services
 

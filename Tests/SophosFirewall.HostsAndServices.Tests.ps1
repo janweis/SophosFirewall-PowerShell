@@ -1586,6 +1586,110 @@ Describe 'CountryGroup - Extended Coverage' {
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -Times 0 -Exactly
         }
     }
+
+    Context 'Add-SfosCountryGroupMember / Remove-SfosCountryGroupMember - preservation' {
+
+        BeforeAll {
+            $conn = @{
+                Firewall = 'fw.example.test'
+                Port     = 4444
+                Username = 'apiuser'
+                Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+            }
+        }
+
+        It 'Add-SfosCountryGroupMember merges the new country and keeps the Description' {
+            Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
+                if ($InnerXml -match '<Get>') {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList><Country>Germany</Country></CountryList></CountryGroup></Response>' }
+                }
+                else {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Status code="200">Configuration applied successfully.</Status></CountryGroup></Response>' }
+                }
+            }
+
+            Add-SfosCountryGroupMember -Name 'BlockList' -Countries 'France' @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<Country>Germany</Country>' -and
+                $InnerXml -match '<Country>France</Country>' -and
+                $InnerXml -match '<Description>keep-me</Description>'
+            }
+        }
+
+        It 'Remove-SfosCountryGroupMember drops only the named country and keeps the Description' {
+            # The first <Get> (read-modify-write) still shows Germany; the second <Get>
+            # (the post-write verification read) reflects the removal, so the cmdlet does
+            # not throw its own "still present" check.
+            $script:getCalls = 0
+            Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
+                if ($InnerXml -match '<Get>') {
+                    $script:getCalls++
+                    if ($script:getCalls -eq 1) {
+                        return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList><Country>Germany</Country></CountryList></CountryGroup></Response>' }
+                    }
+                    return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList></CountryList></CountryGroup></Response>' }
+                }
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Status code="200">Configuration applied successfully.</Status></CountryGroup></Response>' }
+            }
+
+            Remove-SfosCountryGroupMember -Name 'BlockList' -Countries 'Germany' @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<Set operation="update">' -and
+                $InnerXml -notmatch '<Country>Germany</Country>' -and
+                $InnerXml -match '<Description>keep-me</Description>'
+            }
+        }
+
+        It 'Remove-SfosCountryGroupMember throws when the country is still present after the write' {
+            Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
+                if ($InnerXml -match '<Get>') {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>BlockList</Name><Description>keep-me</Description><CountryList><Country>Germany</Country></CountryList></CountryGroup></Response>' }
+                }
+                else {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Status code="200">Configuration applied successfully.</Status></CountryGroup></Response>' }
+                }
+            }
+
+            { Remove-SfosCountryGroupMember -Name 'BlockList' -Countries 'Germany' @conn -Confirm:$false } | Should -Throw
+        }
+    }
+
+    Context 'Export-SfosCountryGroups / Import-SfosCountryGroups - round trip' {
+
+        BeforeAll {
+            $conn = @{
+                Firewall = 'fw.example.test'
+                Port     = 4444
+                Username = 'apiuser'
+                Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+            }
+        }
+
+        BeforeEach {
+            Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -MockWith {
+                if ($InnerXml -match '<Get>') {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Name>ExportedGroup</Name><Description>d</Description><CountryList><Country>Germany</Country></CountryList></CountryGroup></Response>' }
+                }
+                else {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><CountryGroup><Status code="200">Configuration applied successfully.</Status></CountryGroup></Response>' }
+                }
+            }
+        }
+
+        It 'Exports and re-imports the same group' {
+            $csvPath = Join-Path $TestDrive 'countrygroups.csv'
+
+            Export-SfosCountryGroups -FilePath $csvPath @conn
+            $importResult = Import-SfosCountryGroups -FilePath $csvPath @conn
+            $importResult.SuccessItems | Should -Contain 'ExportedGroup'
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.HostsAndServices -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<Set operation="add">' -and $InnerXml -match '<Country>Germany</Country>'
+            }
+        }
+    }
 }
 
 Describe 'Service - Extended Coverage' {

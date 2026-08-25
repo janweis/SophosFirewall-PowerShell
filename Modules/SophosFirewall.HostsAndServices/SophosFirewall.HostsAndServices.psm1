@@ -11,7 +11,7 @@
         cmdlets, and every group or list-based type also has Export/Import and, where it has
         members, Add-/Remove-Member cmdlets.
 
-        Total Functions: 53 (53 exported, 0 internal helpers) - see README.md for the full
+        Total Functions: 57 (57 exported, 0 internal helpers) - see README.md for the full
         cmdlet table.
 
         Connect once with Connect-SfosFirewall, then call the cmdlets in this module without
@@ -7040,6 +7040,722 @@ function Remove-SfosCountryGroup {
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'CountryGroup' -Action 'remove' -Target $Name
     }
     end {
+    }
+}
+
+<#
+        .SYNOPSIS
+        Adds countries to a country group on a Sophos Firewall.
+
+        .DESCRIPTION
+        Adds one or more countries to an existing country group, keeping the countries that
+        are already there. The cmdlet reads the current group first and sends back the
+        combined member list, together with the current description. It needs an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with administrative permission.
+
+        .PARAMETER Name
+        Required. Name of the group to add countries to. Accepts pipeline input by value or
+        by property name.
+
+        .PARAMETER countries
+        Required. Country names as the firewall spells them, for example 'Germany' or
+        'United Kingdom' - the full name, not the ISO code. Use Get-SfosCountryGroup on an
+        existing group to see the exact spelling the firewall expects.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs administrative permission.
+        If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection is
+        used.
+
+        .INPUTS
+        System.String or System.Management.Automation.PSCustomObject. Accepts the Name of a
+        country group object such as the ones returned by Get-SfosCountryGroup.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and throws an error if the firewall rejects the
+        update.
+
+        .EXAMPLE
+        Add-SfosCountryGroupMember -Name 'EU-Countries' -countries 'Poland' -WhatIf
+
+        Shows what the call would change without sending it to the firewall.
+
+        .EXAMPLE
+        Add-SfosCountryGroupMember -Name 'EU-Countries' -countries 'Poland', 'Austria'
+
+        Adds two countries to the group.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosCountryGroup
+
+        .LINK
+        Remove-SfosCountryGroupMember
+#>
+function Add-SfosCountryGroupMember {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateLength(1, 50)]
+        [ValidatePattern('^[^,]+$')]
+        [string]$Name,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$countries,
+
+        # Connection parameters (optional - use stored context if not provided)
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        $nameEsc = ConvertTo-SfosXmlEscaped -Text $Name
+
+        # SFOS applies the country list as a whole - a <Set> replaces it instead of
+        # appending - so the current members are read first and written back together
+        # with the new ones. -NameLike is a substring match, hence the exact-name filter.
+        $countryGroup = @(Get-SfosCountryGroup -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -NameLike $Name `
+                -SkipCertificateCheck:$params.SkipCertificateCheck |
+                Where-Object -FilterScript { $_.Name -eq $Name })
+
+        if ($countryGroup.Count -eq 0) {
+            throw "The CountryGroup object '$Name' was not found."
+        }
+
+        $targetCountries = @(@($countryGroup[0].Countries) + @($countries) |
+                Where-Object -FilterScript { $_ } |
+                Select-Object -Unique)
+
+        $countriesXml = ''
+        foreach ($country in $targetCountries) {
+            if (-not $country) {
+                continue
+            }
+            $cEsc = ConvertTo-SfosXmlEscaped -Text $country
+            $countriesXml += "<Country>$cEsc</Country>"
+        }
+
+        $xmlCountriesList = @"
+<CountryList>
+    $countriesXml
+</CountryList>
+"@
+
+        # SFOS replaces the whole entity on update - an element that is not sent is
+        # cleared on the firewall. Without carrying the description over, changing the
+        # member list silently wiped it.
+        $descriptionXml = ''
+        if ($countryGroup[0].Description) {
+            $descriptionXml = "<Description>$(ConvertTo-SfosXmlEscaped -Text $countryGroup[0].Description)</Description>"
+        }
+
+        $inner = @"
+<Set operation="update">
+  <CountryGroup>
+    <Name>$nameEsc</Name>
+    $descriptionXml
+    $xmlCountriesList
+  </CountryGroup>
+</Set>
+"@
+
+        if (-not $PSCmdlet.ShouldProcess("CountryGroup '$($Name)' on $($params.Firewall)", 'Add members')) {
+            return
+        }
+
+        try {
+            $response = Invoke-SfosApi -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -InnerXml $inner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+        }
+        catch {
+            throw "Error adding members to CountryGroup '$Name': $($_.Exception.Message)"
+        }
+
+        $XmlResponse = [xml]$response.Content
+
+        # Check login status
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'CountryGroup' -Action 'add members' -Target $Name
+    }
+}
+
+<#
+        .SYNOPSIS
+        Removes countries from a country group on a Sophos Firewall.
+
+        .DESCRIPTION
+        Removes one or more countries from an existing country group, keeping every other
+        member. The cmdlet reads the current group first and sends back the reduced member
+        list, together with the current description, then reads the group back again to
+        confirm the removed countries are actually gone. Names that are not currently members
+        are ignored. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and an account with administrative permission.
+
+        .PARAMETER Name
+        Required. Name of the group to remove countries from. Accepts pipeline input by value
+        or by property name.
+
+        .PARAMETER countries
+        Required. Country names as the firewall spells them, for example 'Germany' or
+        'United Kingdom' - the full name, not the ISO code.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs administrative permission.
+        If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection is
+        used.
+
+        .INPUTS
+        System.String or System.Management.Automation.PSCustomObject. Accepts the Name of a
+        country group object such as the ones returned by Get-SfosCountryGroup.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and throws an error if the firewall rejects the
+        update, or if the named countries are still present after the update.
+
+        .EXAMPLE
+        Remove-SfosCountryGroupMember -Name 'EU-Countries' -countries 'Poland' -WhatIf
+
+        Shows what the call would change without sending it to the firewall.
+
+        .EXAMPLE
+        Remove-SfosCountryGroupMember -Name 'EU-Countries' -countries 'Poland', 'Austria'
+
+        Removes two countries from the group.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosCountryGroup
+
+        .LINK
+        Add-SfosCountryGroupMember
+#>
+function Remove-SfosCountryGroupMember {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [ValidateLength(1, 50)]
+        [ValidatePattern('^[^,]+$')]
+        [string]$Name,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$countries,
+
+        # Connection parameters (optional - use stored context if not provided)
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        $nameEsc = ConvertTo-SfosXmlEscaped -Text $Name
+
+        # SFOS replaces the member list with whatever is sent, so removal means writing
+        # back the remaining members - a <Set operation="remove"> carrying the members to
+        # drop would keep exactly those and discard the rest.
+        $countryGroup = @(Get-SfosCountryGroup -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -NameLike $Name `
+                -SkipCertificateCheck:$params.SkipCertificateCheck |
+                Where-Object -FilterScript { $_.Name -eq $Name })
+
+        if ($countryGroup.Count -eq 0) {
+            throw "The CountryGroup object '$Name' was not found."
+        }
+
+        $currentCountries = @($countryGroup[0].Countries)
+        if ($currentCountries.Count -eq 0) {
+            # Nothing to remove
+            return
+        }
+
+        $targetCountries = @($currentCountries | Where-Object -FilterScript { $countries -notcontains $_ })
+
+        $countriesXml = ''
+        foreach ($country in $targetCountries) {
+            if (-not $country) {
+                continue
+            }
+            $cEsc = ConvertTo-SfosXmlEscaped -Text $country
+            $countriesXml += "<Country>$cEsc</Country>"
+        }
+
+        $xmlCountriesList = @"
+<CountryList>
+    $countriesXml
+</CountryList>
+"@
+
+        # SFOS replaces the whole entity on update - an element that is not sent is
+        # cleared on the firewall. Without carrying the description over, changing the
+        # member list silently wiped it.
+        $descriptionXml = ''
+        if ($countryGroup[0].Description) {
+            $descriptionXml = "<Description>$(ConvertTo-SfosXmlEscaped -Text $countryGroup[0].Description)</Description>"
+        }
+
+        $inner = @"
+<Set operation="update">
+  <CountryGroup>
+    <Name>$nameEsc</Name>
+    $descriptionXml
+    $xmlCountriesList
+  </CountryGroup>
+</Set>
+"@
+
+        if (-not $PSCmdlet.ShouldProcess("CountryGroup '$($Name)' on $($params.Firewall)", 'Remove members')) {
+            return
+        }
+
+        try {
+            $response = Invoke-SfosApi -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -InnerXml $inner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+        }
+        catch {
+            throw "Error removing members from CountryGroup '$Name': $($_.Exception.Message)"
+        }
+
+        $XmlResponse = [xml]$response.Content
+
+        # Check login status
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'CountryGroup' -Action 'remove members' -Target $Name
+
+        # A write that answers success and changes nothing is the worst outcome available -
+        # read the group back and throw if a country this call was supposed to drop is
+        # still there.
+        $after = @(Get-SfosCountryGroup -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -NameLike $Name `
+                -SkipCertificateCheck:$params.SkipCertificateCheck |
+                Where-Object -FilterScript { $_.Name -eq $Name })
+
+        if ($after.Count -gt 0) {
+            $stillPresent = @($after[0].Countries | Where-Object -FilterScript { $countries -contains $_ })
+            if ($stillPresent.Count -gt 0) {
+                throw "CountryGroup '$Name' still contains: $($stillPresent -join ', ')."
+            }
+        }
+    }
+}
+
+<#
+        .SYNOPSIS
+        Exports country group objects from a Sophos Firewall to a file.
+
+        .DESCRIPTION
+        Retrieves every country group from the firewall and writes it to a CSV or JSON file,
+        with the member list flattened to a comma-separated string. Use this cmdlet for
+        backup, documentation, or as input for Import-SfosCountryGroups on the same or a
+        different firewall. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly.
+
+        .PARAMETER FilePath
+        Required. Full path of the file to write.
+
+        .PARAMETER Format
+        Optional. File format, AsCSV or AsJSON. Defaults to AsCSV.
+
+        .PARAMETER Overwrite
+        Optional. Overwrites the file if it already exists. If omitted, the cmdlet throws an
+        error when the file exists.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs read permission for the
+        country group objects. If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection is
+        used.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        System.Management.Automation.PSCustomObject. A summary with the properties
+        Operation, ObjectType, Total, Success, Failed, SuccessItems and FailedItems. The
+        cmdlet also throws an error if the export itself fails.
+
+        .EXAMPLE
+        Export-SfosCountryGroups -FilePath 'C:\Exports\CountryGroups.csv'
+
+        Exports every country group to a CSV file.
+
+        .EXAMPLE
+        Export-SfosCountryGroups -FilePath 'C:\Exports\CountryGroups.json' -Format AsJSON -Overwrite
+
+        Exports the groups to a JSON file, replacing a file left over from a previous run.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        Get-SfosCountryGroup
+
+        .LINK
+        Import-SfosCountryGroups
+#>
+function Export-SfosCountryGroups {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FilePath,
+
+        [ValidateSet('AsCSV', 'AsJSON')]
+        [ValidateNotNullOrEmpty()]
+        [string]$Format = 'AsCSV',
+
+        [switch]$Overwrite,
+
+        # Connection parameters (optional - use stored context if not provided)
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    # Check if file exists
+    if (Test-Path -Path $FilePath) {
+        if ($Overwrite) {
+            Remove-Item -Path $FilePath -Force
+        }
+        else {
+            throw "File '$FilePath' already exists. Provide a different file name or use -Overwrite."
+        }
+    }
+
+    # Resolve connection parameters
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    # Retrieve country groups
+    try {
+        $countryGroups = Get-SfosCountryGroup -Firewall $params.Firewall `
+            -Port $params.Port `
+            -Username $params.Username `
+            -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck
+    }
+    catch {
+        throw "Error retrieving country groups: $($_.Exception.Message)"
+    }
+
+    # Convert member arrays to JSON strings for proper serialization
+    try {
+        $groupsToExport = @()
+        foreach ($group in $countryGroups) {
+            $groupObj = $group | Select-Object * -ExcludeProperty Countries
+            if ($group.Countries) {
+                $groupObj | Add-Member -NotePropertyName Countries -NotePropertyValue ($group.Countries | ConvertTo-Json -Compress)
+            }
+            else {
+                $groupObj | Add-Member -NotePropertyName Countries -NotePropertyValue ''
+            }
+            $groupsToExport += $groupObj
+        }
+
+        if ($Format -eq 'AsCSV') {
+            $groupsToExport | Export-Csv -Path $FilePath -NoTypeInformation -Encoding UTF8
+        }
+        else {
+            $countryGroups | ConvertTo-Json | Out-File -FilePath $FilePath -Encoding UTF8
+        }
+
+        Write-Information "Export of country groups to '$FilePath' successful." -InformationAction Continue
+
+        # Return summary object
+        return [PSCustomObject]@{
+            Operation    = 'Export'
+            ObjectType   = 'CountryGroup'
+            Total        = $countryGroups.Count
+            Success      = $countryGroups.Count
+            Failed       = 0
+            SuccessItems = @($countryGroups.Name)
+            FailedItems  = @()
+        }
+    }
+    catch {
+        throw "Error exporting country groups to '$FilePath': $($_.Exception.Message)"
+    }
+}
+
+<#
+        .SYNOPSIS
+        Imports country group objects from a file onto a Sophos Firewall.
+
+        .DESCRIPTION
+        Reads a CSV or JSON file written by Export-SfosCountryGroups, or one with matching
+        structure, and creates a country group for each row through New-SfosCountryGroup. In
+        a CSV file, the member list is a JSON array, for example
+        ["Germany","France"]. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly, and an account with administrative
+        permission.
+
+        .PARAMETER FilePath
+        Required. Full path of the file to read.
+
+        .PARAMETER Format
+        Optional. File format, AsCSV or AsJSON. Must match the file. Defaults to AsCSV.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs administrative permission.
+        If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific
+        firewall when you work with more than one at a time. Any connection parameter you
+        pass explicitly still takes precedence. If omitted, the stored default connection is
+        used.
+
+        .INPUTS
+        None. This cmdlet does not accept pipeline input.
+
+        .OUTPUTS
+        System.Management.Automation.PSCustomObject. A summary with the properties
+        Operation, ObjectType, Total, Success, Failed, SuccessItems and FailedItems. Each
+        entry in FailedItems carries the object Name and the error message.
+
+        .EXAMPLE
+        Import-SfosCountryGroups -FilePath 'C:\Imports\CountryGroups.csv'
+
+        Creates a country group for every row in the file.
+
+        .EXAMPLE
+        $result = Import-SfosCountryGroups -FilePath 'C:\Imports\CountryGroups.json' -Format AsJSON
+        $result | Format-Table
+
+        Imports from a JSON file and shows the summary.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+        .LINK
+        New-SfosCountryGroup
+
+        .LINK
+        Export-SfosCountryGroups
+#>
+function Import-SfosCountryGroups {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FilePath,
+
+        [ValidateSet('AsCSV', 'AsJSON')]
+        [ValidateNotNullOrEmpty()]
+        [string]$Format = 'AsCSV',
+
+        # Connection parameters (optional - use stored context if not provided)
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    # Check if file exists
+    if (-not (Test-Path -Path $FilePath)) {
+        throw "File '$FilePath' was not found."
+    }
+
+    # Resolve connection parameters
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    # Import data from CSV or JSON
+    try {
+        if ($Format -eq 'AsCSV') {
+            $countryGroups = Import-Csv -Path $FilePath -Encoding UTF8
+        }
+        else {
+            $countryGroups = Get-Content -Path $FilePath -Raw | ConvertFrom-Json
+        }
+    }
+    catch {
+        throw "Error importing country groups from '$FilePath': $($_.Exception.Message)"
+    }
+
+    # Ensure countryGroups is an array
+    if ($countryGroups -isnot [array]) {
+        $countryGroups = @($countryGroups)
+    }
+
+    # Track success and failures
+    $successItems = @()
+    $failedItems = @()
+
+    # Create country groups on the Sophos Firewall
+    foreach ($group in $countryGroups) {
+        if (-not $PSCmdlet.ShouldProcess("CountryGroup '$($group.Name)' on $($params.Firewall)", 'Create')) {
+            continue
+        }
+
+        try {
+            # Parse member list from JSON string if present
+            $countries = @()
+            if ($group.Countries) {
+                try {
+                    $countries = $group.Countries | ConvertFrom-Json
+                }
+                catch {
+                    # If JSON parsing fails, treat as empty
+                    $countries = @()
+                }
+            }
+
+            New-SfosCountryGroup -Name $group.Name `
+                -Description $group.Description `
+                -countries $countries `
+                -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -SkipCertificateCheck:$params.SkipCertificateCheck
+
+            $successItems += $group.Name
+            Write-Information "Imported: $($group.Name)" -InformationAction Continue
+        }
+        catch {
+            $failedItems += [PSCustomObject]@{
+                Name  = $group.Name
+                Error = $_.Exception.Message
+            }
+            Write-Information "Error importing '$($group.Name)': $($_.Exception.Message)" -InformationAction Continue
+        }
+    }
+
+    # Return summary object
+    return [PSCustomObject]@{
+        Operation    = 'Import'
+        ObjectType   = 'CountryGroup'
+        Total        = $countryGroups.Count
+        Success      = $successItems.Count
+        Failed       = $failedItems.Count
+        SuccessItems = $successItems
+        FailedItems  = $failedItems
     }
 }
 
