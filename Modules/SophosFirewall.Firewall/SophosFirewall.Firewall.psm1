@@ -3030,8 +3030,12 @@ function Remove-SfosFirewallRuleGroupMember {
         System.Management.Automation.PSCustomObject. One object per NAT rule, with the
         properties Name, Description, IPFamily, Status, Position, After, Before,
         LinkedFirewallrule, TranslatedSource, TranslatedDestination, TranslatedService,
-        OverrideInterfaceNATPolicy, InboundInterfaces and OutboundInterfaces. Returns
-        System.Xml.XmlElement when -AsXml is used, and an empty array when no rule matches.
+        OverrideInterfaceNATPolicy, InboundInterfaces, OutboundInterfaces,
+        OriginalSourceNetworks, OriginalDestinationNetworks, OriginalServices, NATMethod,
+        HealthCheck, ProbeMethod, ProbePort, ProbeInterval, ResponseTimeOut,
+        DeactivateHostAfter and InterfaceNATPolicyList (objects with Interface and
+        TranslatedSource). Returns System.Xml.XmlElement when -AsXml is used, and an empty
+        array when no rule matches.
 
         .NOTES
         The Status property is the rule's own Enable/Disable flag, not an indicator of API
@@ -3039,6 +3043,16 @@ function Remove-SfosFirewallRuleGroupMember {
 
         The firewall itself evaluates at most one of several filters server-side; every
         filter passed here is re-applied on the client so the result matches all of them.
+
+        OriginalSourceNetworks, OriginalDestinationNetworks and OriginalServices come back
+        empty for a rule that matches Any; the firewall only returns these elements once real
+        values are set. NATMethod, HealthCheck and the ProbeMethod/ProbePort/ProbeInterval/
+        ResponseTimeOut/DeactivateHostAfter load-balancing fields come back empty unless the
+        rule's TranslatedDestination is an address range or list.
+
+        NATMethod comes back as its named value (for example Round-robin) on a rule set
+        through the XML API, but as a plain digit (for example 0) on a rule the web admin
+        console created; this cmdlet passes either representation through unchanged.
 
         .EXAMPLE
         Get-SfosNATRule
@@ -3144,6 +3158,19 @@ function Get-SfosNATRule {
             $beforeName = $node.Before.Name
         }
 
+        # See Get-SfosFirewallRuleGroup: a bare cast of the missing wrapper turns into
+        # @(''), not @().
+        $interfaceNatPolicyList = @()
+        foreach ($override in @($node.InterfaceNATPolicyList.Override)) {
+            if (-not $override) {
+                continue
+            }
+            $interfaceNatPolicyList += [PSCustomObject]@{
+                Interface        = [string]$override.specific_interface
+                TranslatedSource = [string]$override.specific_translatedsourceid
+            }
+        }
+
         $natRuleObjects += [PSCustomObject]@{
             Name                        = $node.Name
             Description                 = $node.Description
@@ -3157,14 +3184,179 @@ function Get-SfosNATRule {
             TranslatedDestination       = $node.TranslatedDestination
             TranslatedService           = $node.TranslatedService
             OverrideInterfaceNATPolicy  = $node.OverrideInterfaceNATPolicy
-            # See Get-SfosFirewallRuleGroup: a bare cast of the missing wrapper turns into
-            # @(''), not @().
             InboundInterfaces           = [string[]]@($node.InboundInterfaces | Select-Object -ExpandProperty Interface -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_ })
             OutboundInterfaces          = [string[]]@($node.OutboundInterfaces | Select-Object -ExpandProperty Interface -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_ })
+            OriginalSourceNetworks      = [string[]]@($node.OriginalSourceNetworks | Select-Object -ExpandProperty Network -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_ })
+            OriginalDestinationNetworks = [string[]]@($node.OriginalDestinationNetworks | Select-Object -ExpandProperty Network -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_ })
+            OriginalServices            = [string[]]@($node.OriginalServices | Select-Object -ExpandProperty Service -ErrorAction SilentlyContinue | Where-Object -FilterScript { $_ })
+            NATMethod                   = [string]$node.NATMethod
+            HealthCheck                 = [string]$node.HealthCheck
+            ProbeMethod                 = [string]$node.LoadBalance.ProbeMethod
+            ProbePort                   = [string]$node.LoadBalance.Port
+            ProbeInterval               = [string]$node.LoadBalance.ProbeInterval
+            ResponseTimeOut             = [string]$node.LoadBalance.ResponseTimeOut
+            DeactivateHostAfter         = [string]$node.LoadBalance.DeactivateHostAfter
+            InterfaceNATPolicyList      = [PSCustomObject[]]@($interfaceNatPolicyList)
         }
     }
 
     return $natRuleObjects
+}
+
+<#
+.SYNOPSIS
+    Builds the load-balancing and original-traffic XML for a NATRule. Internal helper, not
+    exported.
+
+.DESCRIPTION
+    Renders OriginalSourceNetworks, OriginalDestinationNetworks, OriginalServices, NATMethod,
+    HealthCheck, LoadBalance and InterfaceNATPolicyList as NATRule XML fragments, so New- and
+    Set-SfosNATRule send an identical shape. Every value is escaped here. Each list wrapper is
+    only emitted when the list is non-empty, and LoadBalance is only emitted when at least one
+    of its five fields carries a value; an empty or absent input therefore omits the element,
+    which is how the firewall clears an already-set field on update.
+
+.PARAMETER Name
+    Name of the NATRule, used only in the error message for a malformed
+    -InterfaceNATPolicyList entry.
+
+.PARAMETER OriginalSourceNetworks
+    Original source network or host object names, before translation.
+
+.PARAMETER OriginalDestinationNetworks
+    Original destination network or host object names, before translation.
+
+.PARAMETER OriginalServices
+    Original service object names, before translation.
+
+.PARAMETER NATMethod
+    Load-balancing method used when TranslatedDestination is an address range or list.
+
+.PARAMETER HealthCheck
+    Whether load-balancing health checks are enabled.
+
+.PARAMETER ProbeMethod
+    Health check probe protocol.
+
+.PARAMETER ProbePort
+    Health check probe TCP port, as a string.
+
+.PARAMETER ProbeInterval
+    Seconds between health check probes, as a string.
+
+.PARAMETER ResponseTimeOut
+    Seconds to wait for a health check response, as a string.
+
+.PARAMETER DeactivateHostAfter
+    Number of failed probes before a host is deactivated, as a string.
+
+.PARAMETER InterfaceNATPolicyList
+    Per-interface NAT overrides. Each entry must be a PSCustomObject or Hashtable carrying
+    Interface and TranslatedSource - the shape Get-SfosNATRule returns.
+#>
+function ConvertTo-SfosNATRuleAdvancedXml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [string[]]$OriginalSourceNetworks,
+        [string[]]$OriginalDestinationNetworks,
+        [string[]]$OriginalServices,
+        [string]$NATMethod,
+        [string]$HealthCheck,
+        [string]$ProbeMethod,
+        [string]$ProbePort,
+        [string]$ProbeInterval,
+        [string]$ResponseTimeOut,
+        [string]$DeactivateHostAfter,
+        [object[]]$InterfaceNATPolicyList
+    )
+
+    $origSourceXml = ''
+    $items = ''
+    foreach ($net in @($OriginalSourceNetworks)) {
+        if (-not $net) {
+            continue
+        }
+        $items += "<Network>$(ConvertTo-SfosXmlEscaped -Text $net)</Network>"
+    }
+    if ($items) {
+        $origSourceXml = "<OriginalSourceNetworks>$items</OriginalSourceNetworks>"
+    }
+
+    $origDestinationXml = ''
+    $items = ''
+    foreach ($net in @($OriginalDestinationNetworks)) {
+        if (-not $net) {
+            continue
+        }
+        $items += "<Network>$(ConvertTo-SfosXmlEscaped -Text $net)</Network>"
+    }
+    if ($items) {
+        $origDestinationXml = "<OriginalDestinationNetworks>$items</OriginalDestinationNetworks>"
+    }
+
+    $origServicesXml = ''
+    $items = ''
+    foreach ($svc in @($OriginalServices)) {
+        if (-not $svc) {
+            continue
+        }
+        $items += "<Service>$(ConvertTo-SfosXmlEscaped -Text $svc)</Service>"
+    }
+    if ($items) {
+        $origServicesXml = "<OriginalServices>$items</OriginalServices>"
+    }
+
+    $natMethodXml = ''
+    if ($NATMethod) {
+        $natMethodXml = "<NATMethod>$(ConvertTo-SfosXmlEscaped -Text $NATMethod)</NATMethod>"
+    }
+
+    $healthCheckXml = ''
+    if ($HealthCheck) {
+        $healthCheckXml = "<HealthCheck>$(ConvertTo-SfosXmlEscaped -Text $HealthCheck)</HealthCheck>"
+    }
+
+    $loadBalanceXml = ''
+    if ($ProbeMethod -or $ProbePort -or $ProbeInterval -or $ResponseTimeOut -or $DeactivateHostAfter) {
+        $probeMethodEsc = ConvertTo-SfosXmlEscaped -Text $ProbeMethod
+        $probePortEsc = ConvertTo-SfosXmlEscaped -Text $ProbePort
+        $probeIntervalEsc = ConvertTo-SfosXmlEscaped -Text $ProbeInterval
+        $responseTimeOutEsc = ConvertTo-SfosXmlEscaped -Text $ResponseTimeOut
+        $deactivateHostAfterEsc = ConvertTo-SfosXmlEscaped -Text $DeactivateHostAfter
+        $loadBalanceXml = "<LoadBalance><ProbeMethod>$probeMethodEsc</ProbeMethod><Port>$probePortEsc</Port><ProbeInterval>$probeIntervalEsc</ProbeInterval><ResponseTimeOut>$responseTimeOutEsc</ResponseTimeOut><DeactivateHostAfter>$deactivateHostAfterEsc</DeactivateHostAfter></LoadBalance>"
+    }
+
+    $interfacePolicyXml = ''
+    $overrideItems = ''
+    foreach ($entry in @($InterfaceNATPolicyList)) {
+        if (-not $entry) {
+            continue
+        }
+
+        if ($entry -is [System.Collections.IDictionary]) {
+            $interfaceValue = $entry['Interface']
+            $translatedSourceValue = $entry['TranslatedSource']
+        }
+        else {
+            $interfaceValue = $entry.Interface
+            $translatedSourceValue = $entry.TranslatedSource
+        }
+
+        if (-not $interfaceValue -or -not $translatedSourceValue) {
+            throw "NATRule '$Name': -InterfaceNATPolicyList entries need Interface and TranslatedSource keys."
+        }
+
+        $overrideItems += "<Override><specific_interface>$(ConvertTo-SfosXmlEscaped -Text ([string]$interfaceValue))</specific_interface><specific_translatedsourceid>$(ConvertTo-SfosXmlEscaped -Text ([string]$translatedSourceValue))</specific_translatedsourceid></Override>"
+    }
+    if ($overrideItems) {
+        $interfacePolicyXml = "<InterfaceNATPolicyList>$overrideItems</InterfaceNATPolicyList>"
+    }
+
+    return $origSourceXml + $origDestinationXml + $origServicesXml + $natMethodXml + $healthCheckXml + $loadBalanceXml + $interfacePolicyXml
 }
 
 <#
@@ -3175,6 +3367,9 @@ function Get-SfosNATRule {
         Creates a NAT rule that translates the source or destination address of matching
         traffic. It needs an open connection from Connect-SfosFirewall, or the connection
         parameters supplied directly, and an account with permission to change NAT rules.
+        -CreateLoopbackRule and -CreateReflexiveRule additionally create a second,
+        independent NAT rule each, mirroring the checkboxes the web admin console offers
+        next to the main rule; see .NOTES for how those rules are named and derived.
 
         .PARAMETER Name
         Required. Name of the NAT rule. 1 to 60 characters, no commas.
@@ -3205,11 +3400,15 @@ function Get-SfosNATRule {
         Optional. Name of the firewall rule this NAT rule is linked to.
 
         .PARAMETER TranslatedSource
-        Optional. Translated source: Original, MASQ, IPAddress or IPRange. Default: Original.
+        Optional. Translated source address: the keyword Original (no translation), the
+        keyword MASQ (masquerade behind the outbound interface), or the name of an existing
+        host object of type IPAddress or IPRange to translate to. Default: Original.
 
         .PARAMETER TranslatedDestination
-        Optional. Translated destination: Original, IPAddress, IPRange, IPList or FQDN.
-        Default: Original.
+        Optional. Translated destination address: the keyword Original (no translation), or
+        the name of an existing host object of type IPAddress, IPRange, IPList or FQDN to
+        translate to. An object of type IPRange or IPList requires -NATMethod. Default:
+        Original.
 
         .PARAMETER TranslatedService
         Optional. Translated service: Original or the name of a service object.
@@ -3224,6 +3423,71 @@ function Get-SfosNATRule {
 
         .PARAMETER OutboundInterfaces
         Optional. Outbound interface names.
+
+        .PARAMETER OriginalSourceNetworks
+        Optional. Source network or host object names to match before translation. If
+        omitted, the rule matches any source.
+
+        .PARAMETER OriginalDestinationNetworks
+        Optional. Destination network or host object names to match before translation. If
+        omitted, the rule matches any destination.
+
+        .PARAMETER OriginalServices
+        Optional. Service object names to match before translation. If omitted, the rule
+        matches any service.
+
+        .PARAMETER NATMethod
+        Optional. Load-balancing method across a translated address range or list:
+        Round-robin, First_alive, Random, StickyIP or OnetoOne. Required by the firewall when
+        -TranslatedDestination is IPRange or IPList; without it the create fails. Sending it
+        for any other -TranslatedDestination is accepted but silently discarded by the
+        firewall.
+
+        .PARAMETER HealthCheck
+        Optional. Whether load-balancing health checks are enabled: Enable or Disable. Only
+        meaningful together with -NATMethod.
+
+        .PARAMETER ProbeMethod
+        Optional. Health check probe protocol: TCP or ICMP. Maps to the LoadBalance/ProbeMethod
+        API field.
+
+        .PARAMETER ProbePort
+        Optional. Health check probe TCP port, 1 to 65535. Maps to the LoadBalance/Port API
+        field; the parameter is not named -Port to avoid colliding with the connection
+        parameter of the same name.
+
+        .PARAMETER ProbeInterval
+        Optional. Seconds between health check probes, 5 to 65535. Maps to the
+        LoadBalance/ProbeInterval API field.
+
+        .PARAMETER ResponseTimeOut
+        Optional. Seconds to wait for a health check response, 1 to 10. Maps to the
+        LoadBalance/ResponseTimeOut API field.
+
+        .PARAMETER DeactivateHostAfter
+        Optional. Number of failed probes before a host is deactivated, 1 to 10. Maps to the
+        LoadBalance/DeactivateHostAfter API field.
+
+        .PARAMETER InterfaceNATPolicyList
+        Optional. Per-interface NAT overrides. Each entry is a PSCustomObject or Hashtable
+        with Interface and TranslatedSource keys - the shape Get-SfosNATRule returns for this
+        property. Only takes effect while -OverrideInterfaceNATPolicy is Enable.
+
+        .PARAMETER CreateLoopbackRule
+        Optional. Also creates a second, independent NAT rule that lets internal clients
+        reach the translated destination using its externally translated address, the way
+        the "Create loopback rule" checkbox on the web admin console does. Requires
+        -TranslatedDestination to be set to something other than Original, -TranslatedSource
+        to be Original and -OriginalSourceNetworks to be empty. If the main rule is created
+        successfully but the loopback rule fails, the cmdlet throws without rolling back the
+        main rule.
+
+        .PARAMETER CreateReflexiveRule
+        Optional. Also creates a second, independent NAT rule for the return path of the
+        translated destination, the way the "Create reflexive rule" checkbox on the web admin
+        console does. Requires -TranslatedDestination to be set to something other than
+        Original. If the main rule is created successfully but the reflexive rule fails, the
+        cmdlet throws without rolling back the main rule.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -3259,6 +3523,25 @@ function Get-SfosNATRule {
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         create.
 
+        .NOTES
+        -TranslatedSource and -TranslatedDestination accept only the keywords documented
+        above or the name of an existing host object; the cmdlet does not check against the
+        firewall that a named object exists or is of the type -NATMethod assumes.
+
+        A -TranslatedDestination of IPRange or IPList requires -NATMethod; the firewall
+        answers 501 without it. -NATMethod is otherwise accepted but silently discarded.
+
+        -CreateLoopbackRule and -CreateReflexiveRule reproduce, through ordinary NATRule
+        create calls, what the web admin console does when its equivalent checkboxes are
+        ticked: the console itself does not send these as fields of the main rule, it issues
+        one additional create per checkbox through its own undocumented transport. The
+        resulting rules created here are named Loopback_NAT_<Name> and Reflexive_NAT_<Name>,
+        truncated to 50 characters. This omits the running rule number the console includes
+        (Loopback_NAT<id>_<Name>) because the XML API does not return an entity ID on create;
+        do not expect these names to match rules the console created for the same main rule.
+        Both are always appended at the bottom of the rule list; the console's own ordering
+        of the two relative to each other and to the main rule is not reproduced.
+
         .EXAMPLE
         New-SfosNATRule -Name "SNAT-LAN-to-WAN" -TranslatedSource "MASQ" -Status Disable -Position Bottom -WhatIf
 
@@ -3269,6 +3552,18 @@ function Get-SfosNATRule {
 
         Creates a disabled masquerade rule at the bottom of the rule list. The cmdlet asks
         for confirmation before it writes.
+
+        .EXAMPLE
+        New-SfosNATRule -Name "DNAT-Range" -TranslatedDestination IPRange -NATMethod Round-robin -HealthCheck Enable -ProbeMethod TCP -ProbePort 80 -ProbeInterval 30 -ResponseTimeOut 5 -DeactivateHostAfter 3 -Status Disable
+
+        Creates a disabled destination NAT rule that load-balances across an address range,
+        with TCP health checks on port 80.
+
+        .EXAMPLE
+        New-SfosNATRule -Name "DNAT-Web" -TranslatedDestination "Web-Server-01" -CreateLoopbackRule -CreateReflexiveRule
+
+        Creates a destination NAT rule and, in two further create calls, the matching
+        loopback and reflexive rules the web admin console would offer on the same screen.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3302,10 +3597,12 @@ function New-SfosNATRule {
 
         [string]$LinkedFirewallrule,
 
-        [ValidateSet('Original', 'MASQ', 'IPAddress', 'IPRange')]
+        [ValidateLength(1, 60)]
+        [ValidatePattern('^[^,]+$')]
         [string]$TranslatedSource = 'Original',
 
-        [ValidateSet('Original', 'IPAddress', 'IPRange', 'IPList', 'FQDN')]
+        [ValidateLength(1, 60)]
+        [ValidatePattern('^[^,]+$')]
         [string]$TranslatedDestination = 'Original',
 
         [string]$TranslatedService = 'Original',
@@ -3316,6 +3613,39 @@ function New-SfosNATRule {
         [string[]]$InboundInterfaces,
 
         [string[]]$OutboundInterfaces,
+
+        [string[]]$OriginalSourceNetworks,
+
+        [string[]]$OriginalDestinationNetworks,
+
+        [string[]]$OriginalServices,
+
+        [ValidateSet('Round-robin', 'First_alive', 'Random', 'StickyIP', 'OnetoOne')]
+        [string]$NATMethod,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$HealthCheck,
+
+        [ValidateSet('TCP', 'ICMP')]
+        [string]$ProbeMethod,
+
+        [ValidateRange(1, 65535)]
+        [int]$ProbePort,
+
+        [ValidateRange(5, 65535)]
+        [int]$ProbeInterval,
+
+        [ValidateRange(1, 10)]
+        [int]$ResponseTimeOut,
+
+        [ValidateRange(1, 10)]
+        [int]$DeactivateHostAfter,
+
+        [object[]]$InterfaceNATPolicyList,
+
+        [switch]$CreateLoopbackRule,
+
+        [switch]$CreateReflexiveRule,
 
         # Connection parameters (optional - use stored context if not provided)
         [string]$Firewall,
@@ -3332,6 +3662,16 @@ function New-SfosNATRule {
     }
     if ($Position -eq 'Before' -and -not $Before) {
         throw "NATRule '$Name': -Position 'Before' requires -Before to name the reference rule."
+    }
+
+    if (($CreateLoopbackRule -or $CreateReflexiveRule) -and $TranslatedDestination -eq 'Original') {
+        throw "NATRule '$Name': -CreateLoopbackRule and -CreateReflexiveRule require -TranslatedDestination to be set to something other than 'Original'."
+    }
+    if ($CreateLoopbackRule -and $OriginalSourceNetworks) {
+        throw "NATRule '$Name': -CreateLoopbackRule requires -OriginalSourceNetworks to be empty; the rule must match Any as its original source."
+    }
+    if ($CreateLoopbackRule -and $TranslatedSource -ne 'Original') {
+        throw "NATRule '$Name': -CreateLoopbackRule requires -TranslatedSource to be 'Original'."
     }
 
     $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
@@ -3380,6 +3720,27 @@ function New-SfosNATRule {
         $outboundXml = "<OutboundInterfaces>$interfaceXml</OutboundInterfaces>"
     }
 
+    # int parameters with no bound value default to 0, which stringifies to a truthy "0" -
+    # only convert to a string when the caller actually passed the parameter, so an unset
+    # probe field stays empty and LoadBalance is omitted rather than sent half-filled.
+    $probePortStr = if ($PSBoundParameters.ContainsKey('ProbePort')) { [string]$ProbePort } else { '' }
+    $probeIntervalStr = if ($PSBoundParameters.ContainsKey('ProbeInterval')) { [string]$ProbeInterval } else { '' }
+    $responseTimeOutStr = if ($PSBoundParameters.ContainsKey('ResponseTimeOut')) { [string]$ResponseTimeOut } else { '' }
+    $deactivateHostAfterStr = if ($PSBoundParameters.ContainsKey('DeactivateHostAfter')) { [string]$DeactivateHostAfter } else { '' }
+
+    $advancedXml = ConvertTo-SfosNATRuleAdvancedXml -Name $Name `
+        -OriginalSourceNetworks $OriginalSourceNetworks `
+        -OriginalDestinationNetworks $OriginalDestinationNetworks `
+        -OriginalServices $OriginalServices `
+        -NATMethod $NATMethod `
+        -HealthCheck $HealthCheck `
+        -ProbeMethod $ProbeMethod `
+        -ProbePort $probePortStr `
+        -ProbeInterval $probeIntervalStr `
+        -ResponseTimeOut $responseTimeOutStr `
+        -DeactivateHostAfter $deactivateHostAfterStr `
+        -InterfaceNATPolicyList $InterfaceNATPolicyList
+
     $inner = @"
 <Set operation="add">
   <NATRule>
@@ -3397,6 +3758,7 @@ function New-SfosNATRule {
     $inboundXml
     $outboundXml
     <OverrideInterfaceNATPolicy>$OverrideInterfaceNATPolicy</OverrideInterfaceNATPolicy>
+    $advancedXml
   </NATRule>
 </Set>
 "@
@@ -3418,6 +3780,130 @@ function New-SfosNATRule {
 
     $XmlResponse = [xml]$response.Content
     Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'NATRule' -Action 'create' -Target $Name
+
+    if ($CreateLoopbackRule) {
+        $loopbackName = "Loopback_NAT_$Name"
+        if ($loopbackName.Length -gt 50) {
+            $loopbackName = $loopbackName.Substring(0, 50)
+        }
+        $loopbackNameEsc = ConvertTo-SfosXmlEscaped -Text $loopbackName
+        $loopbackDescEsc = ConvertTo-SfosXmlEscaped -Text "Loopback rule for NAT rule $Name."
+
+        $loopbackInner = @"
+<Set operation="add">
+  <NATRule>
+    <Name>$loopbackNameEsc</Name>
+    <Description>$loopbackDescEsc</Description>
+    <IPFamily>$IPFamily</IPFamily>
+    <Status>$Status</Status>
+    <Position>Bottom</Position>
+    $linkedXml
+    <TranslatedSource>MASQ</TranslatedSource>
+    <TranslatedDestination>$translatedDestinationEsc</TranslatedDestination>
+    <TranslatedService>$translatedServiceEsc</TranslatedService>
+    $outboundXml
+    <OverrideInterfaceNATPolicy>$OverrideInterfaceNATPolicy</OverrideInterfaceNATPolicy>
+    $advancedXml
+  </NATRule>
+</Set>
+"@
+
+        if ($PSCmdlet.ShouldProcess("NATRule '$loopbackName' on $($params.Firewall)", 'Create')) {
+            try {
+                $response = Invoke-SfosApi -Firewall $params.Firewall `
+                    -Port $params.Port `
+                    -Username $params.Username `
+                    -Password $params.Password `
+                    -InnerXml $loopbackInner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+            }
+            catch {
+                throw "NATRule '$Name' was created, but creating its loopback rule '$loopbackName' failed: $($_.Exception.Message)"
+            }
+
+            $XmlResponse = [xml]$response.Content
+            try {
+                Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'NATRule' -Action 'create' -Target $loopbackName
+            }
+            catch {
+                throw "NATRule '$Name' was created, but creating its loopback rule '$loopbackName' failed: $($_.Exception.Message)"
+            }
+        }
+    }
+
+    if ($CreateReflexiveRule) {
+        $reflexiveName = "Reflexive_NAT_$Name"
+        if ($reflexiveName.Length -gt 50) {
+            $reflexiveName = $reflexiveName.Substring(0, 50)
+        }
+        $reflexiveNameEsc = ConvertTo-SfosXmlEscaped -Text $reflexiveName
+        $reflexiveDescEsc = ConvertTo-SfosXmlEscaped -Text "Reflexive rule for NAT rule $Name."
+
+        $reflexiveOutboundXml = ''
+        if ($InboundInterfaces) {
+            $interfaceXml = ''
+            foreach ($interfaceName in $InboundInterfaces) {
+                if (-not $interfaceName) {
+                    continue
+                }
+                $interfaceXml += "<Interface>$(ConvertTo-SfosXmlEscaped -Text $interfaceName)</Interface>"
+            }
+            $reflexiveOutboundXml = "<OutboundInterfaces>$interfaceXml</OutboundInterfaces>"
+        }
+
+        $reflexiveAdvancedXml = ConvertTo-SfosNATRuleAdvancedXml -Name $reflexiveName `
+            -OriginalSourceNetworks @($TranslatedDestination) `
+            -OriginalDestinationNetworks $OriginalDestinationNetworks `
+            -OriginalServices $OriginalServices `
+            -NATMethod $NATMethod `
+            -HealthCheck $HealthCheck `
+            -ProbeMethod $ProbeMethod `
+            -ProbePort $probePortStr `
+            -ProbeInterval $probeIntervalStr `
+            -ResponseTimeOut $responseTimeOutStr `
+            -DeactivateHostAfter $deactivateHostAfterStr `
+            -InterfaceNATPolicyList $InterfaceNATPolicyList
+
+        $reflexiveInner = @"
+<Set operation="add">
+  <NATRule>
+    <Name>$reflexiveNameEsc</Name>
+    <Description>$reflexiveDescEsc</Description>
+    <IPFamily>$IPFamily</IPFamily>
+    <Status>$Status</Status>
+    <Position>Bottom</Position>
+    $linkedXml
+    <TranslatedSource>MASQ</TranslatedSource>
+    <TranslatedDestination>Original</TranslatedDestination>
+    <TranslatedService>$translatedServiceEsc</TranslatedService>
+    $inboundXml
+    $reflexiveOutboundXml
+    <OverrideInterfaceNATPolicy>$OverrideInterfaceNATPolicy</OverrideInterfaceNATPolicy>
+    $reflexiveAdvancedXml
+  </NATRule>
+</Set>
+"@
+
+        if ($PSCmdlet.ShouldProcess("NATRule '$reflexiveName' on $($params.Firewall)", 'Create')) {
+            try {
+                $response = Invoke-SfosApi -Firewall $params.Firewall `
+                    -Port $params.Port `
+                    -Username $params.Username `
+                    -Password $params.Password `
+                    -InnerXml $reflexiveInner -SkipCertificateCheck:$params.SkipCertificateCheck -ErrorAction Stop
+            }
+            catch {
+                throw "NATRule '$Name' was created, but creating its reflexive rule '$reflexiveName' failed: $($_.Exception.Message)"
+            }
+
+            $XmlResponse = [xml]$response.Content
+            try {
+                Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'NATRule' -Action 'create' -Target $reflexiveName
+            }
+            catch {
+                throw "NATRule '$Name' was created, but creating its reflexive rule '$reflexiveName' failed: $($_.Exception.Message)"
+            }
+        }
+    }
 }
 
 <#
@@ -3460,12 +3946,16 @@ function New-SfosNATRule {
         existing value is kept.
 
         .PARAMETER TranslatedSource
-        Optional. Translated source: Original, MASQ, IPAddress or IPRange. If omitted, the
-        existing value is kept.
+        Optional. Translated source address: the keyword Original (no translation), the
+        keyword MASQ (masquerade behind the outbound interface), or the name of an existing
+        host object of type IPAddress or IPRange to translate to. If omitted, the existing
+        value is kept.
 
         .PARAMETER TranslatedDestination
-        Optional. Translated destination: Original, IPAddress, IPRange, IPList or FQDN. If
-        omitted, the existing value is kept.
+        Optional. Translated destination address: the keyword Original (no translation), or
+        the name of an existing host object of type IPAddress, IPRange, IPList or FQDN to
+        translate to. An object of type IPRange or IPList requires -NATMethod. If omitted,
+        the existing value is kept.
 
         .PARAMETER TranslatedService
         Optional. Translated service: Original or the name of a service object. If omitted,
@@ -3482,6 +3972,58 @@ function New-SfosNATRule {
         .PARAMETER OutboundInterfaces
         Optional. Outbound interface names, replacing the whole list. If omitted, the
         existing value is kept.
+
+        .PARAMETER OriginalSourceNetworks
+        Optional. Source network or host object names to match before translation, replacing
+        the whole list. Pass an empty array to clear it back to Any. If omitted, the existing
+        value is kept.
+
+        .PARAMETER OriginalDestinationNetworks
+        Optional. Destination network or host object names to match before translation,
+        replacing the whole list. Pass an empty array to clear it back to Any. If omitted, the
+        existing value is kept.
+
+        .PARAMETER OriginalServices
+        Optional. Service object names to match before translation, replacing the whole list.
+        Pass an empty array to clear it back to Any. If omitted, the existing value is kept.
+
+        .PARAMETER NATMethod
+        Optional. Load-balancing method across a translated address range or list:
+        Round-robin, First_alive, Random, StickyIP or OnetoOne. If omitted, the existing value
+        is kept. Required by the firewall when the effective -TranslatedDestination is IPRange
+        or IPList; without it the update fails. Sending it for any other
+        -TranslatedDestination is accepted but silently discarded by the firewall.
+
+        .PARAMETER HealthCheck
+        Optional. Whether load-balancing health checks are enabled: Enable or Disable. If
+        omitted, the existing value is kept.
+
+        .PARAMETER ProbeMethod
+        Optional. Health check probe protocol: TCP or ICMP. Maps to the LoadBalance/ProbeMethod
+        API field. If omitted, the existing value is kept.
+
+        .PARAMETER ProbePort
+        Optional. Health check probe TCP port, 1 to 65535. Maps to the LoadBalance/Port API
+        field; the parameter is not named -Port to avoid colliding with the connection
+        parameter of the same name. If omitted, the existing value is kept.
+
+        .PARAMETER ProbeInterval
+        Optional. Seconds between health check probes, 5 to 65535. Maps to the
+        LoadBalance/ProbeInterval API field. If omitted, the existing value is kept.
+
+        .PARAMETER ResponseTimeOut
+        Optional. Seconds to wait for a health check response, 1 to 10. Maps to the
+        LoadBalance/ResponseTimeOut API field. If omitted, the existing value is kept.
+
+        .PARAMETER DeactivateHostAfter
+        Optional. Number of failed probes before a host is deactivated, 1 to 10. Maps to the
+        LoadBalance/DeactivateHostAfter API field. If omitted, the existing value is kept.
+
+        .PARAMETER InterfaceNATPolicyList
+        Optional. Per-interface NAT overrides, replacing the whole list. Each entry is a
+        PSCustomObject or Hashtable with Interface and TranslatedSource keys - the shape
+        Get-SfosNATRule returns for this property. Only takes effect while
+        -OverrideInterfaceNATPolicy is Enable. If omitted, the existing value is kept.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -3525,9 +4067,12 @@ function New-SfosNATRule {
         moves the rule in the evaluation order. To clear a field, pass it explicitly with an
         empty value.
 
-        OriginalSourceNetworks, OriginalDestinationNetworks, OriginalServices, NATMethod,
-        HealthCheck, LoadBalance and InterfaceNATPolicyList are not exposed by this cmdlet;
-        updating a rule that uses any of them clears that field on the firewall.
+        -TranslatedSource and -TranslatedDestination accept only the keywords documented
+        above or the name of an existing host object; the cmdlet does not check against the
+        firewall that a named object exists or is of the type -NATMethod assumes.
+
+        A -TranslatedDestination of IPRange or IPList requires -NATMethod; the firewall
+        answers 501 without it. -NATMethod is otherwise accepted but silently discarded.
 
         .EXAMPLE
         Set-SfosNATRule -Name "SNAT-LAN-to-WAN" -Description "Updated description" -WhatIf
@@ -3537,13 +4082,19 @@ function New-SfosNATRule {
         .EXAMPLE
         Set-SfosNATRule -Name "SNAT-LAN-to-WAN" -Description "Updated description"
 
-        Changes only the description; the position and every other field are preserved. The
+        Changes only the description; the position and every other field, including
+        OriginalSourceNetworks, NATMethod and InterfaceNATPolicyList, are preserved. The
         cmdlet asks for confirmation before it writes.
 
         .EXAMPLE
         Get-SfosNATRule -NameLike "SNAT-LAN-to-WAN" | Set-SfosNATRule -Status Disable
 
         Disables the matching rules.
+
+        .EXAMPLE
+        Set-SfosNATRule -Name "DNAT-Range" -OriginalServices @()
+
+        Clears the OriginalServices list back to Any, leaving every other field unchanged.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3585,11 +4136,13 @@ function Set-SfosNATRule {
         [string]$LinkedFirewallrule,
 
         [Parameter(ValueFromPipelineByPropertyName)]
-        [ValidateSet('Original', 'MASQ', 'IPAddress', 'IPRange')]
+        [ValidateLength(1, 60)]
+        [ValidatePattern('^[^,]+$')]
         [string]$TranslatedSource,
 
         [Parameter(ValueFromPipelineByPropertyName)]
-        [ValidateSet('Original', 'IPAddress', 'IPRange', 'IPList', 'FQDN')]
+        [ValidateLength(1, 60)]
+        [ValidatePattern('^[^,]+$')]
         [string]$TranslatedDestination,
 
         [Parameter(ValueFromPipelineByPropertyName)]
@@ -3604,6 +4157,42 @@ function Set-SfosNATRule {
 
         [Parameter(ValueFromPipelineByPropertyName)]
         [string[]]$OutboundInterfaces,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [string[]]$OriginalSourceNetworks,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [string[]]$OriginalDestinationNetworks,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [string[]]$OriginalServices,
+
+        # No ValueFromPipelineByPropertyName: Get-SfosNATRule returns an empty string for a
+        # rule that does not use load balancing, and ValidateSet rejects that on automatic
+        # property binding, which would break a plain Get | Set pipeline for every such rule.
+        [ValidateSet('Round-robin', 'First_alive', 'Random', 'StickyIP', 'OnetoOne')]
+        [string]$NATMethod,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$HealthCheck,
+
+        [ValidateSet('TCP', 'ICMP')]
+        [string]$ProbeMethod,
+
+        [ValidateRange(1, 65535)]
+        [int]$ProbePort,
+
+        [ValidateRange(5, 65535)]
+        [int]$ProbeInterval,
+
+        [ValidateRange(1, 10)]
+        [int]$ResponseTimeOut,
+
+        [ValidateRange(1, 10)]
+        [int]$DeactivateHostAfter,
+
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [object[]]$InterfaceNATPolicyList,
 
         # Connection parameters (optional - use stored context if not provided)
         [string]$Firewall,
@@ -3653,6 +4242,17 @@ function Set-SfosNATRule {
         # scalar on assignment under PS 5.1.
         $targetInbound = @(if ($PSBoundParameters.ContainsKey('InboundInterfaces')) { $InboundInterfaces } else { $existing[0].InboundInterfaces })
         $targetOutbound = @(if ($PSBoundParameters.ContainsKey('OutboundInterfaces')) { $OutboundInterfaces } else { $existing[0].OutboundInterfaces })
+        $targetOriginalSourceNetworks = @(if ($PSBoundParameters.ContainsKey('OriginalSourceNetworks')) { $OriginalSourceNetworks } else { $existing[0].OriginalSourceNetworks })
+        $targetOriginalDestinationNetworks = @(if ($PSBoundParameters.ContainsKey('OriginalDestinationNetworks')) { $OriginalDestinationNetworks } else { $existing[0].OriginalDestinationNetworks })
+        $targetOriginalServices = @(if ($PSBoundParameters.ContainsKey('OriginalServices')) { $OriginalServices } else { $existing[0].OriginalServices })
+        $targetNATMethod = if ($PSBoundParameters.ContainsKey('NATMethod')) { $NATMethod } else { [string]$existing[0].NATMethod }
+        $targetHealthCheck = if ($PSBoundParameters.ContainsKey('HealthCheck')) { $HealthCheck } else { [string]$existing[0].HealthCheck }
+        $targetProbeMethod = if ($PSBoundParameters.ContainsKey('ProbeMethod')) { $ProbeMethod } else { [string]$existing[0].ProbeMethod }
+        $targetProbePort = if ($PSBoundParameters.ContainsKey('ProbePort')) { [string]$ProbePort } else { [string]$existing[0].ProbePort }
+        $targetProbeInterval = if ($PSBoundParameters.ContainsKey('ProbeInterval')) { [string]$ProbeInterval } else { [string]$existing[0].ProbeInterval }
+        $targetResponseTimeOut = if ($PSBoundParameters.ContainsKey('ResponseTimeOut')) { [string]$ResponseTimeOut } else { [string]$existing[0].ResponseTimeOut }
+        $targetDeactivateHostAfter = if ($PSBoundParameters.ContainsKey('DeactivateHostAfter')) { [string]$DeactivateHostAfter } else { [string]$existing[0].DeactivateHostAfter }
+        $targetInterfaceNATPolicyList = @(if ($PSBoundParameters.ContainsKey('InterfaceNATPolicyList')) { $InterfaceNATPolicyList } else { $existing[0].InterfaceNATPolicyList })
 
         if ($targetPosition -eq 'After' -and -not $targetAfter) {
             throw "NATRule '$Name': Position 'After' requires -After to name the reference rule."
@@ -3705,6 +4305,19 @@ function Set-SfosNATRule {
             $outboundXml = "<OutboundInterfaces>$interfaceXml</OutboundInterfaces>"
         }
 
+        $advancedXml = ConvertTo-SfosNATRuleAdvancedXml -Name $Name `
+            -OriginalSourceNetworks $targetOriginalSourceNetworks `
+            -OriginalDestinationNetworks $targetOriginalDestinationNetworks `
+            -OriginalServices $targetOriginalServices `
+            -NATMethod $targetNATMethod `
+            -HealthCheck $targetHealthCheck `
+            -ProbeMethod $targetProbeMethod `
+            -ProbePort $targetProbePort `
+            -ProbeInterval $targetProbeInterval `
+            -ResponseTimeOut $targetResponseTimeOut `
+            -DeactivateHostAfter $targetDeactivateHostAfter `
+            -InterfaceNATPolicyList $targetInterfaceNATPolicyList
+
         $inner = @"
 <Set operation="update">
   <NATRule>
@@ -3722,6 +4335,7 @@ function Set-SfosNATRule {
     $inboundXml
     $outboundXml
     <OverrideInterfaceNATPolicy>$targetOverride</OverrideInterfaceNATPolicy>
+    $advancedXml
   </NATRule>
 </Set>
 "@
