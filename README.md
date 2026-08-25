@@ -4,11 +4,20 @@ Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their X
 
 > **Risk:** Some cmdlets change settings the management session itself depends on - appliance access, admin authentication, interfaces and zones, spoof prevention, HA. Every write cmdlet supports `-WhatIf`; each module's README names the ones that can end the session.
 
+## Install from the PowerShell Gallery
+
+Every module is published on the [PowerShell Gallery](https://www.powershellgallery.com/packages/SophosFirewall.Core). Install only the area you need - `SophosFirewall.Core` comes with it as a dependency.
+
+```powershell
+Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser   # one area
+
+Find-Module SophosFirewall.* -Repository PSGallery | Install-Module -Scope CurrentUser     # all twenty
+Update-Module SophosFirewall.*                                                             # later, to upgrade
+```
+
 ## Run this first
 
 ```powershell
-Install-Module SophosFirewall.HostsAndServices -Repository PSGallery -Scope CurrentUser   # pulls in SophosFirewall.Core
-
 Connect-SfosFirewall -Firewall '192.0.2.10' -Port 4444 -Credential (Get-Credential) -SkipCertificateCheck   # lab only
 
 Get-SfosIPHost   # read-only
