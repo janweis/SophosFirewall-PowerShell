@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Core.psm1'
-    ModuleVersion        = '1.4.1'
+    ModuleVersion        = '1.4.2'
     GUID                 = 'cf0350d0-30af-4cd9-ae9e-8eb43356718d'
     Author               = 'Jan Weis'
     Description          = 'Core helper functions for Sophos Firewall API modules. Provides session management, API communication, XML escaping, and response validation.'
