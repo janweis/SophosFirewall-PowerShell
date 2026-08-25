@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Administration.psm1'
-    ModuleVersion        = '1.4.3'
+    ModuleVersion        = '1.4.4'
     GUID                 = 'ee6ef0e0-5bdf-4032-a8c8-70e5dfa72200'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing System > Administration settings on Sophos XGS / SFOS 22.0 firewalls via API: mail server notification settings, SNMP agent configuration, system date/time, SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access, admin settings (hostname, web admin, login security, admin and User account password complexity, login disclaimer, factory reset), Local Service ACL rules, and restart/shutdown of the appliance through the web admin console.'
@@ -72,7 +72,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Administration', 'Notification', 'SNMP', 'Time', 'ApplianceAccess', 'AdminSettings')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Administration/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Administration'
-            ReleaseNotes = '1.4.3: New-SfosLocalServiceACL now sends the rule position, which the appliance requires on create and no documentation source names - without it every create was refused. The cmdlet gained -Position, Get-SfosLocalServiceACL reports it, and Set-SfosLocalServiceACL deliberately has none, because an update accepts the field and ignores it. Fixed in the same pass: a call without -SourceHost sent an empty host element, which the appliance answers with success or with a validation error at random; both the create and the update path now omit the element instead. The examples no longer name the management service on the local zone.'
+            ReleaseNotes = '1.4.4: Enable-SfosLoginDisclaimer and Disable-SfosLoginDisclaimer are new. They switch the login disclaimer on and off through a verb; Set-SfosLoginDisclaimer keeps working unchanged and its help points at the pair. Disabling carries a high confirmation impact, because the disclaimer is an audit control users acknowledge at every login.'
         }
     }
 }
