@@ -15,8 +15,8 @@
     )
 
     FunctionsToExport    = @(
-        'Disable-SfosHealthCheckProfileStatus',
-        'Enable-SfosHealthCheckProfileStatus',
+        'Disable-SfosGatewayHealthCheck',
+        'Enable-SfosGatewayHealthCheck',
         'Get-SfosGatewayHost',
         'Get-SfosHealthCheckProfile',
         'Get-SfosHealthCheckProfileStatus',
@@ -60,7 +60,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Routing', 'SDWAN', 'Gateway', 'Multicast')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Routing/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Routing'
-            ReleaseNotes = '1.4.1: Adds Get-SfosSDWANPerformance, which reads the live connection count, data volume and load-balancing weight the firewall measures per SD-WAN profile and gateway. It reaches the web admin console rather than the XML API, an undocumented path that can change on a firmware update. This module now requires SophosFirewall.Core 1.4.1.'
+            ReleaseNotes = '1.4.2: Adds Enable-/Disable-SfosGatewayHealthCheck, which turn a gateway health check on or off by the gateway name instead of the internal HealthCheckObject_GW_<name> record name Set-SfosHealthCheckProfileStatus takes. Both also accept the full record name unchanged, so Get-SfosHealthCheckProfileStatus | Disable-SfosGatewayHealthCheck still works.'
         }
     }
 }

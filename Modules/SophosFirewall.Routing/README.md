@@ -64,9 +64,9 @@ Remove-SfosUnicastRoute -DestinationIP '203.0.113.0' -Netmask '255.255.255.0'
 | `Set-SfosHealthCheckProfile` | Updates a health check profile. |
 | `Remove-SfosHealthCheckProfile` | Removes a health check profile. |
 | `Get-SfosHealthCheckProfileStatus` | Reads the on/off state of a health check. |
-| `Set-SfosHealthCheckProfileStatus` | Switches a health check on or off. |
-| `Enable-SfosHealthCheckProfileStatus` | Switches a health check on. |
-| `Disable-SfosHealthCheckProfileStatus` | Switches a health check off. |
+| `Set-SfosHealthCheckProfileStatus` | Switches a health check on or off, by its internal record name. |
+| `Enable-SfosGatewayHealthCheck` | Switches a gateway's health check on, by the gateway name. |
+| `Disable-SfosGatewayHealthCheck` | Switches a gateway's health check off, by the gateway name. |
 | `Get-SfosSDWANProfile` | Retrieves SD-WAN profiles. |
 | `New-SfosSDWANProfile` | Creates an SD-WAN profile. |
 | `Set-SfosSDWANProfile` | Updates an SD-WAN profile. |
