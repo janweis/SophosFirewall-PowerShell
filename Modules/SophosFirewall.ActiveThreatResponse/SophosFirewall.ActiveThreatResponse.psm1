@@ -26,13 +26,11 @@
         Retrieves the ATP (Sophos X-Ops threat feeds) settings from the Sophos Firewall.
 
         .DESCRIPTION
-        Queries the Sophos Firewall XML API for the ATP singleton (PROTECT > Active threat
-        response > Sophos X-Ops threat feeds - the wire element and API documentation folder
-        are still named ATP, a naming leftover from the feature's former name "Advanced Threat
-        Protection"). There is exactly one instance of this element per firewall. By default
-        the cmdlet returns a PowerShell-friendly object. Use -AsXml to return the raw XML node.
-        The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly.
+        Retrieves the device-wide ATP settings (PROTECT > Active threat response > Sophos
+        X-Ops threat feeds), the single instance of this configuration on the firewall.
+        Returns a PowerShell-friendly object by default; use -AsXml for the raw XML node. The
+        cmdlet only reads and requires an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly.
 
         .PARAMETER Session
         Optional. A session object from Connect-SfosFirewall, or the name of a session that
@@ -73,6 +71,11 @@
         ThreatProtectionStatus, InspectContent, Policy, HostExceptionList and
         ThreatExceptionList. Returns System.Xml.XmlElement when -AsXml is used. The exception
         lists are always an array, empty when no exception is configured.
+
+        .NOTES
+        The wire element and the API documentation folder are still named ATP, a naming
+        leftover from the feature's former name "Advanced Threat Protection". The web console
+        itself labels this screen "Sophos X-Ops threat feeds".
 
         .EXAMPLE
         Get-SfosATPSettings
@@ -810,19 +813,11 @@ function Remove-SfosATPThreatException {
         Retrieves ThirdPartyFeed objects from the Sophos Firewall.
 
         .DESCRIPTION
-        Queries the Sophos Firewall XML API for ThirdPartyFeed objects (PROTECT > Active
-        threat response > Third party threat feed). A ThirdPartyFeed polls an external URL
-        for threat indicators and feeds them into the firewall's own enforcement. By default
-        the cmdlet returns PowerShell-friendly objects. Use -AsXml to return the raw XML
-        nodes. The cmdlet only reads; nothing on the firewall is changed. It needs an open
-        connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
-
-        Position is a write-only field and Get-SfosThirdPartyFeed never returns it, so
-        Set-SfosThirdPartyFeed has no -Position parameter.
+        Retrieves ThirdPartyFeed objects (PROTECT > Active threat response > Third party
+        threat feed), each polling an external URL for threat indicators that feed into the
+        firewall's own enforcement. Returns PowerShell-friendly objects by default; use
+        -AsXml for the raw XML nodes. The cmdlet only reads and requires an open connection
+        from Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -869,6 +864,12 @@ function Remove-SfosATPThreatException {
         Enabled. PasswordHash and ValueHash carry the firewall's hashed secret for
         troubleshooting only; they are never usable as a credential. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object matches.
+
+        .NOTES
+        Filters are combined client-side: the firewall itself evaluates only the first
+        filter you supply, so this cmdlet reapplies every filter locally and the result
+        matches all of them. Position is a write-only field; Get-SfosThirdPartyFeed never
+        returns it, so Set-SfosThirdPartyFeed has no -Position parameter.
 
         .EXAMPLE
         Get-SfosThirdPartyFeed
@@ -1238,14 +1239,11 @@ function New-SfosThirdPartyFeed {
         Updates an existing ThirdPartyFeed object on the Sophos Firewall.
 
         .DESCRIPTION
-        Updates a ThirdPartyFeed using the Sophos Firewall XML API. Reads the current object
-        first and resends every field, overriding only what the caller explicitly passed.
-        Fields left out keep their current value on the firewall.
-
-        Resending a password or API key value that was read back from Get-SfosThirdPartyFeed
-        makes the whole update fail; leaving the secret parameter out keeps the stored secret
-        unchanged. This cmdlet never resends the value Get-SfosThirdPartyFeed returns, so pass
-        -FeedPassword or -ApiKeyValue only when you want to set a new secret.
+        Updates an existing ThirdPartyFeed using the Sophos Firewall XML API. Reads the
+        current object first and resends every field, overriding only what the caller
+        explicitly passed; fields left out keep their current value on the firewall. Pass
+        -FeedPassword or -ApiKeyValue only when setting a new secret for that authentication
+        type.
 
         .PARAMETER Name
         Required. Name of the target feed. Accepts pipeline input by property name.
@@ -1337,6 +1335,11 @@ function New-SfosThirdPartyFeed {
 
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the update fails.
+
+        .NOTES
+        Resending a password or API key value that Get-SfosThirdPartyFeed returned makes the
+        whole update fail silently for the changed fields; this cmdlet never resends that
+        value itself, and omitting the secret parameter leaves the stored secret unchanged.
 
         .EXAMPLE
         Set-SfosThirdPartyFeed -Name 'AbuseChIPFeed' -Enabled 0 -WhatIf
@@ -1675,18 +1678,9 @@ function Remove-SfosThirdPartyFeed {
         .DESCRIPTION
         Makes the firewall poll a ThirdPartyFeed's -ExternalURL right away instead of waiting
         for the feed's own -PollingInterval. Use this after creating a feed or changing its
-        source or authentication, when waiting out the interval is not acceptable. The Sophos
-        Firewall XML API has no operation for this action; the cmdlet reaches it through the
-        appliance's undocumented web admin JSON REST interface, the same interface the web
-        console uses for the "Sync now" control on this screen. As an undocumented interface it
-        can change or break on a firmware update without notice.
-
-        Before sending anything, the cmdlet looks up the feed by name with
-        Get-SfosThirdPartyFeed and throws if no ThirdPartyFeed with that name exists: how the
-        interface behaves for a nonexistent feed name has not been established, and probing it
-        to find out would itself be a write against the appliance. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-        account with administrative permission.
+        source or authentication, when waiting out the interval is not acceptable. It needs
+        an open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly, and an account with administrative permission.
 
         .PARAMETER Name
         Required. Name of one or more existing ThirdPartyFeed objects to synchronize. Accepts
@@ -1731,6 +1725,15 @@ function Remove-SfosThirdPartyFeed {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the feed name does not exist
         or the firewall reports a failure for the synchronize request.
+
+        .NOTES
+        The Sophos Firewall XML API has no operation for this action; the cmdlet reaches it
+        through the appliance's undocumented web admin JSON REST interface, the same one the
+        web console uses for the "Sync now" control on this screen, and it can change or
+        break on a firmware update without notice. Before sending anything, the cmdlet looks
+        up the feed by name and throws if no ThirdPartyFeed with that name exists: how the
+        interface behaves for a nonexistent feed name has not been established, and probing
+        it to find out would itself be a write against the appliance.
 
         .EXAMPLE
         Sync-SfosThirdPartyFeed -Name 'AbuseChIPFeed' -WhatIf
@@ -1818,15 +1821,11 @@ function Sync-SfosThirdPartyFeed {
         Retrieves the NDR intrusion detection settings from the Sophos Firewall.
 
         .DESCRIPTION
-        Reads the device-wide Network Detection and Response (NDR) intrusion detection
-        settings (PROTECT > Active threat response > NDR - the alert severity threshold used
-        to raise intrusion detection alerts). This setting has no operation in the Sophos
-        Firewall XML API; it is read through the appliance's undocumented web admin JSON REST
-        interface, the same interface the web console itself uses for this screen. As an
-        undocumented interface it can change or break on a firmware update without notice.
-        The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-        account with administrative permission.
+        Reads the device-wide NDR (Network Detection and Response) intrusion detection
+        settings - the alert severity threshold used to raise intrusion detection alerts
+        (PROTECT > Active threat response > NDR). The cmdlet only reads and requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        with an account that has administrative permission.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -1869,6 +1868,12 @@ function Sync-SfosThirdPartyFeed {
         threshold) and UpdatedAt (when the setting was last changed on the appliance, in UTC).
         UpdatedAt is $null when the setting has never been written on this appliance - the
         firewall then reports the placeholder date 0001-01-01.
+
+        .NOTES
+        This setting has no operation in the Sophos Firewall XML API; the cmdlet reads it
+        through the appliance's undocumented web admin JSON REST interface, the same one the
+        web console itself uses for this screen. As an undocumented interface it can change
+        or break on a firmware update without notice.
 
         .EXAMPLE
         Get-SfosNDRSettings
@@ -1952,20 +1957,13 @@ function Get-SfosNDRSettings {
 
         .DESCRIPTION
         Updates the device-wide NDR intrusion detection settings (PROTECT > Active threat
-        response > NDR) through the appliance's undocumented web admin JSON REST interface, the
-        same interface the web console itself uses for this screen. Reads the current setting
-        first and resends both fields, overriding only what the caller explicitly passed. This
-        is a read-modify-write against a settings singleton, not a partial update. As an
-        undocumented interface it can change or break on a firmware update without notice. It
-        needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly, and an account with administrative permission.
-
-        NDR intrusion detection is a protective function of the firewall: it raises an alert
-        when network traffic matches an intrusion pattern, at or above the configured severity.
-        Setting -Enabled $false switches this detection off entirely, and every alert it would
-        otherwise have raised is lost while it stays off. Raising -Severity narrows detection to
-        more severe events only, which reduces alert volume but also means lower-severity
-        intrusion attempts are no longer reported.
+        response > NDR): whether intrusion detection is switched on, and the minimum
+        severity that raises an alert. Setting -Enabled $false switches detection off
+        entirely, and every alert it would otherwise raise is lost while it stays off;
+        raising -Severity narrows detection to more severe events only, so lower-severity
+        intrusion attempts go unreported. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and
+        administrative permission.
 
         .PARAMETER Enabled
         Optional. $true switches NDR intrusion detection on, $false switches it off. If
@@ -2014,6 +2012,13 @@ function Get-SfosNDRSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the update fails or the
         appliance reports a result that does not match what was requested.
+
+        .NOTES
+        This setting has no operation in the Sophos Firewall XML API; the cmdlet reaches it
+        through the appliance's undocumented web admin JSON REST interface, the same one the
+        web console itself uses for this screen, and it can change or break on a firmware
+        update without notice. The cmdlet reads the current setting first and resends both
+        fields - a read-modify-write against a settings singleton, not a partial update.
 
         .EXAMPLE
         Set-SfosNDRSettings -Severity critical -WhatIf
@@ -2108,15 +2113,11 @@ function Set-SfosNDRSettings {
         Retrieves the MDR threat feed settings from the Sophos Firewall.
 
         .DESCRIPTION
-        Reads the device-wide Managed Detection and Response (MDR) threat feed settings
-        (PROTECT > Active threat response > Xstream MDR response - how the firewall enforces
-        threat indicators that Sophos MDR pushes to it). This setting has no operation in the
-        Sophos Firewall XML API; it is read through the appliance's undocumented web admin
-        JSON REST interface, the same interface the web console itself uses for this screen. As
-        an undocumented interface it can change or break on a firmware update without notice.
-        The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-        account with administrative permission.
+        Reads the device-wide MDR (Managed Detection and Response) threat feed settings -
+        how the firewall enforces threat indicators that Sophos MDR pushes to it (PROTECT >
+        Active threat response > Xstream MDR response). The cmdlet only reads and requires an
+        open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly, with an account that has administrative permission.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -2157,6 +2158,12 @@ function Set-SfosNDRSettings {
         System.Management.Automation.PSCustomObject. One object with Enabled (whether MDR
         threat feed enforcement is switched on), Action (what the firewall does with matching
         traffic) and UpdatedAt (when the setting was last changed on the appliance, in UTC).
+
+        .NOTES
+        This setting has no operation in the Sophos Firewall XML API; the cmdlet reads it
+        through the appliance's undocumented web admin JSON REST interface, the same one the
+        web console itself uses for this screen. As an undocumented interface it can change
+        or break on a firmware update without notice.
 
         .EXAMPLE
         Get-SfosMDRThreatFeed
@@ -2230,18 +2237,12 @@ function Get-SfosMDRThreatFeed {
 
         .DESCRIPTION
         Updates the device-wide MDR threat feed settings (PROTECT > Active threat response >
-        Xstream MDR response) through the appliance's undocumented web admin JSON REST
-        interface, the same interface the web console itself uses for this screen. Reads the
-        current setting first and resends both fields, overriding only what the caller
-        explicitly passed. This is a read-modify-write against a settings singleton, not a
-        partial update. As an undocumented interface it can change or break on a firmware
-        update without notice. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with administrative permission.
-
-        The MDR threat feed is a protective function of the firewall: while it is on, traffic
-        that matches an indicator Sophos MDR has pushed is acted on according to -Action.
-        Setting -Enabled $false switches this enforcement off entirely, and matching traffic is
-        no longer acted on while it stays off.
+        Xstream MDR response): whether MDR threat feed enforcement is switched on, and the
+        action taken on matching traffic. Setting -Enabled $false switches enforcement off
+        entirely, and traffic matching an indicator Sophos MDR has pushed is no longer acted
+        on while it stays off. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly, and an account with administrative
+        permission.
 
         .PARAMETER Enabled
         Optional. $true switches MDR threat feed enforcement on, $false switches it off. If
@@ -2292,6 +2293,13 @@ function Get-SfosMDRThreatFeed {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the update fails or the
         appliance reports a result that does not match what was requested.
+
+        .NOTES
+        This setting has no operation in the Sophos Firewall XML API; the cmdlet reaches it
+        through the appliance's undocumented web admin JSON REST interface, the same one the
+        web console itself uses for this screen, and it can change or break on a firmware
+        update without notice. The cmdlet reads the current setting first and resends both
+        fields - a read-modify-write against a settings singleton, not a partial update.
 
         .EXAMPLE
         Set-SfosMDRThreatFeed -Action logAndDrop -WhatIf

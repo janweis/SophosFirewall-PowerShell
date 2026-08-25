@@ -181,15 +181,12 @@ function ConvertTo-SfosQoSRuleListXml {
     Retrieves QoS policy objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the QoS (traffic shaping) policy objects that are defined on the firewall. A QoS
-    policy limits or guarantees bandwidth for traffic that matches an application, a user, a
-    firewall rule or a web category. Use this cmdlet to review the existing policies or to
-    feed them into another cmdlet through the pipeline. The cmdlet only reads; nothing on the
-    firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly.
-
-    The firewall ships with a set of default QoS policies in addition to any you create; this
-    cmdlet returns both.
+    Returns the QoS (traffic shaping) policy objects that are defined on the firewall,
+    including its default policies as well as any you create. A QoS policy limits or
+    guarantees bandwidth for traffic that matches an application, a user, a firewall rule or
+    a web category. The cmdlet only reads; nothing on the firewall is changed. It needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -358,15 +355,11 @@ function Get-SfosQoSPolicy {
 
 .DESCRIPTION
     Creates a QoS (traffic shaping) policy that limits or guarantees bandwidth for traffic
-    matching an application, a user, a firewall rule or a web category. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
-    an account with permission to create QoS policy objects.
-
-    Exactly one bandwidth field group must be supplied, selected by -ImplementationOn and
-    -PolicyType: Total and Strict need -TotalBandwidth; Total and Committed need
-    -GuaranteedBandwidth and -BurstableBandwidth; Individual and Strict need -UploadBandwidth
-    and -DownloadBandwidth; Individual and Committed need -GuaranteedUploadBandwidth,
-    -BurstableUploadBandwidth, -GuaranteedDownloadBandwidth and -BurstableDownloadBandwidth.
+    matching an application, a user, a firewall rule or a web category. Exactly one bandwidth
+    field group applies, selected by -ImplementationOn and -PolicyType; the fields required
+    for each combination are documented on the individual bandwidth parameters below. It
+    needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with permission to create QoS policy objects.
 
 .PARAMETER Name
     Required. Name of the new QoS policy. Maximum 50 characters, must not contain a comma.
@@ -598,14 +591,11 @@ function New-SfosQoSPolicy {
 .DESCRIPTION
     Reads the current QoS policy object, replaces the values you pass with your new ones, and
     writes the complete object back; every field you do not pass keeps its current value. Use
-    this cmdlet to change a bandwidth limit, priority or description of an existing policy. It
-    needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with permission to update QoS policy objects.
-
-    -ImplementationOn and -PolicyType are mandatory here, unlike on New-SfosQoSPolicy,
-    because the cmdlet accepts pipeline input and needs both values on every call to select
-    the right bandwidth fields. Pipe the object from Get-SfosQoSPolicy to supply them
-    unchanged.
+    this cmdlet to change a bandwidth limit, priority or description of an existing policy.
+    -ImplementationOn and -PolicyType are required on every call; pipe the object from
+    Get-SfosQoSPolicy to supply them unchanged. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and permission to
+    update QoS policy objects.
 
 .PARAMETER Name
     Required. Name of the QoS policy to update. Accepts pipeline input by value and by
@@ -695,6 +685,12 @@ function New-SfosQoSPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update
     or the object does not exist.
+
+.NOTES
+    Unlike New-SfosQoSPolicy, -ImplementationOn and -PolicyType are mandatory here because the
+    cmdlet accepts pipeline input: PowerShell fixes the parameter set before it binds pipeline
+    properties, so both values must be supplied on every call rather than read back from the
+    existing object.
 
 .EXAMPLE
     Set-SfosQoSPolicy -Name 'Branch Office Cap' -ImplementationOn Total -PolicyType Strict -TotalBandwidth 1024 -WhatIf
@@ -1068,9 +1064,6 @@ function ConvertTo-SfosLogSettingsXml {
     the pipeline. The cmdlet only reads; nothing on the firewall is changed. It needs an open
     connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
-    This entity has no working server-side name filter, so the cmdlet always retrieves the
-    full list and applies -NameLike on the client.
-
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
     substring match, not a wildcard pattern; the characters * and ? are treated as ordinary
@@ -1115,6 +1108,10 @@ function ConvertTo-SfosLogSettingsXml {
     properties Name, ServerAddress, Port, EnableSecureConnection, Facility, SeverityLevel,
     Format and LogSettings. Returns System.Xml.XmlElement when -AsXml is used, and an empty
     array when no object matches.
+
+.NOTES
+    This entity has no working server-side name filter: the cmdlet always retrieves the full
+    list from the firewall and applies -NameLike locally.
 
 .EXAMPLE
     Get-SfosSyslogServer
@@ -1691,10 +1688,6 @@ function Remove-SfosSyslogServer {
     needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
     directly.
 
-    Each daemon's Status value (for example RUNNING or STOPPED) is a data field, not a
-    request status; the cmdlet only treats a coded status directly under the response root as
-    an error.
-
 .PARAMETER NameLike
     Optional. Returns only services whose name contains the given text anywhere. This is a
     substring match, not a wildcard pattern; the characters * and ? are treated as ordinary
@@ -1737,6 +1730,11 @@ function Remove-SfosSyslogServer {
 .OUTPUTS
     System.Management.Automation.PSCustomObject. One object per daemon, with the properties
     Name, Action and Status. Returns System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    Each daemon's Status value (for example RUNNING or STOPPED) is a data field, not a
+    request status; only a coded status directly under the response root is treated as an
+    error.
 
 .EXAMPLE
     Get-SfosSystemServiceStatus
@@ -2134,24 +2132,15 @@ function Get-SfosHAConfiguration {
 
 .DESCRIPTION
     Puts an appliance into an HA cluster role and forms the cluster. This is not a passive
-    setting: applying it reboots the appliance and pairs it with its peer immediately. Once
-    the cluster has formed, undo it with Disable-SfosHAConfiguration, run from the primary
-    appliance. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with administrative permission.
-
-    Two request shapes are available. QuickHA (-Quick) lets the firewall auto-assign the HA
-    link IPs and monitored ports; only -Device, -NodeName, -DedicatedLink and -Passphrase
-    apply, and the dedicated link may be an unbound physical port. Interactive mode (the
-    default) takes the cluster ID, the peer HA link IP, keepalive values and optionally the
-    monitored ports and peer administration address; the dedicated link must be a DMZ, LAG or
-    VLAN interface that carries a subnet, because the peer HA link IP sits inside it.
-
-    Configure the auxiliary appliance first, with -Device Auxilliary, then the primary. Both
-    appliances must run the same firmware version, or the cluster does not form. For
-    interactive mode, the zone carrying the dedicated link must allow SSH in Appliance Access
-    on both appliances, or the HA link cannot synchronize.
-
-    This cmdlet does not accept pipeline input.
+    setting: applying it reboots the appliance and pairs it with its peer immediately, and if
+    the pairing does not complete cleanly the appliance can be left unreachable over the
+    network, requiring on-site recovery. Configure the auxiliary appliance first, with
+    -Device Auxilliary, then the primary; both appliances must run the same firmware version
+    and must allow SSH in Appliance Access on the zone carrying the dedicated link, or the
+    cluster does not form. Once the cluster has formed, undo it with
+    Disable-SfosHAConfiguration, run from the primary appliance. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with administrative permission.
 
 .PARAMETER Device
     Required. Role this appliance takes: Active_Active, Active_Passive (primary) or
@@ -2237,6 +2226,15 @@ function Get-SfosHAConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    Two request shapes are available. QuickHA (-Quick) lets the firewall auto-assign the HA
+    link IPs and monitored ports; only -Device, -NodeName, -DedicatedLink and -Passphrase
+    apply, and the dedicated link may be an unbound physical port. Interactive mode (the
+    default) additionally takes the cluster ID, the peer HA link IP, keepalive values, and
+    optionally the monitored ports and peer administration address; here the dedicated link
+    must be a DMZ, LAG or VLAN interface that carries a subnet, because the peer HA link IP
+    sits inside it.
 
 .EXAMPLE
     Initialize-SfosHAConfiguration -Device Active_Passive -NodeName node1 -ClusterID 1 -DedicatedLink Port1 -DedicatedLinkIPAddress '169.254.192.2' -Passphrase (Read-Host -AsSecureString) -WhatIf

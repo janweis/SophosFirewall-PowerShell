@@ -140,11 +140,8 @@
         Returns the ActiveDirectory servers configured as authentication sources on the
         firewall. Use this cmdlet to review the existing servers, or to feed them into
         Set-SfosActiveDirectoryServer through the pipeline. The cmdlet only reads; nothing on
-        the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+        the firewall is changed. Requires an open connection from Connect-SfosFirewall, or the
         connection parameters supplied directly.
-
-        The firewall does not filter this entity server-side. -ServerNameLike is always
-        evaluated on the client, as a substring match.
 
         .PARAMETER ServerNameLike
         Optional. Returns only servers whose name contains the given text anywhere. This is a
@@ -943,9 +940,6 @@ function Remove-SfosActiveDirectoryServer {
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
 
-        The firewall does not filter this entity server-side. -ServerNameLike is always
-        evaluated on the client, as a substring match.
-
         .PARAMETER ServerNameLike
         Optional. Returns only servers whose name contains the given text anywhere. This is a
         substring match, not a wildcard pattern; the characters * and ? are treated as ordinary
@@ -1382,14 +1376,9 @@ function New-SfosLDAPServer {
 
         .DESCRIPTION
         Changes an existing LDAP server. The cmdlet reads the current server first and writes
-        back a complete object: every field you pass replaces the current value, every field
-        you omit keeps it. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update
-        authentication servers.
-
-        If you omit -BindPassword, the firewall keeps the stored password unchanged; passing
-        -BindPassword replaces it. If the resulting -AnonymousLogin is Disable and no
-        Administrator value is available, the cmdlet throws before calling the firewall.
+        back a complete object, so any field you omit keeps its current value. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update authentication servers.
 
         .PARAMETER ServerName
         Required. Name of the server to update.
@@ -1495,6 +1484,11 @@ function New-SfosLDAPServer {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Omitting -BindPassword keeps the stored password unchanged. If the resulting
+        -AnonymousLogin is Disable and no Administrator value is available, neither passed nor
+        already stored, the cmdlet throws before calling the firewall.
 
         .EXAMPLE
         Set-SfosLDAPServer -ServerName 'CorpLDAP' -BaseDN 'dc=corp,dc=example,dc=com' -WhatIf
@@ -1828,9 +1822,6 @@ function Remove-SfosLDAPServer {
         through the pipeline. The cmdlet only reads; nothing on the firewall is changed. It
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
-
-        The firewall does not filter this entity server-side. -ServerNameLike is always
-        evaluated on the client, as a substring match.
 
         .PARAMETER ServerNameLike
         Optional. Returns only servers whose name contains the given text anywhere. This is a
@@ -2184,15 +2175,10 @@ function New-SfosRADIUSServer {
         Updates a RADIUS authentication server on a Sophos Firewall.
 
         .DESCRIPTION
-        Changes an existing RADIUS server. The cmdlet reads the current server first and
-        writes back a complete object: every field you pass replaces the current value, every
-        field you omit keeps it. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update
-        authentication servers.
-
-        If you omit -SharedSecret, the cmdlet resends the stored secret so it stays unchanged.
-        If no stored secret can be read back, the cmdlet throws and asks for -SharedSecret
-        explicitly.
+        Changes an existing RADIUS server. The cmdlet reads the current server first and writes
+        back a complete object, so any field you omit keeps its current value. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update authentication servers.
 
         .PARAMETER ServerName
         Required. Name of the server to update.
@@ -2258,6 +2244,10 @@ function New-SfosRADIUSServer {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Omitting -SharedSecret resends the stored secret hash so it stays unchanged. If no
+        stored secret can be read back, the cmdlet throws and asks for -SharedSecret explicitly.
 
         .EXAMPLE
         Set-SfosRADIUSServer -ServerName 'CorpRadius' -DomainName 'corp.example.com' -WhatIf
@@ -2557,9 +2547,6 @@ function Remove-SfosRADIUSServer {
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
 
-        The firewall does not filter this entity server-side. -ServerNameLike is always
-        evaluated on the client, as a substring match.
-
         .PARAMETER ServerNameLike
         Optional. Returns only servers whose name contains the given text anywhere. This is a
         substring match, not a wildcard pattern; the characters * and ? are treated as ordinary
@@ -2857,14 +2844,9 @@ function New-SfosTACACSServer {
 
         .DESCRIPTION
         Changes an existing TACACS+ server. The cmdlet reads the current server first and
-        writes back a complete object: every field you pass replaces the current value, every
-        field you omit keeps it. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update
-        authentication servers.
-
-        If you omit -SharedSecret, the cmdlet resends the stored secret so it stays unchanged.
-        If no stored secret can be read back, the cmdlet throws and asks for -SharedSecret
-        explicitly.
+        writes back a complete object, so any field you omit keeps its current value. Requires
+        an open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly, and an account with permission to update authentication servers.
 
         .PARAMETER ServerName
         Required. Name of the server to update.
@@ -2913,6 +2895,10 @@ function New-SfosTACACSServer {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Omitting -SharedSecret resends the stored secret hash so it stays unchanged. If no
+        stored secret can be read back, the cmdlet throws and asks for -SharedSecret explicitly.
 
         .EXAMPLE
         Set-SfosTACACSServer -ServerName 'CorpTacacs' -ServerAddress '203.0.113.21' -WhatIf
@@ -3176,9 +3162,6 @@ function Remove-SfosTACACSServer {
         Set-SfosEDirectoryServer through the pipeline. The cmdlet only reads; nothing on the
         firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
         connection parameters supplied directly.
-
-        The firewall does not filter this entity server-side. -ServerNameLike is always
-        evaluated on the client, as a substring match.
 
         .PARAMETER ServerNameLike
         Optional. Returns only servers whose name contains the given text anywhere. This is a
@@ -3910,12 +3893,8 @@ function Remove-SfosEDirectoryServer {
         Returns the local user accounts (administrator and standard user) defined on the
         firewall. Use this cmdlet to review the existing accounts, or to feed them into
         Set-SfosUser or Remove-SfosUser through the pipeline. The cmdlet only reads; nothing
-        on the firewall is changed. It needs an open connection from Connect-SfosFirewall, or
+        on the firewall is changed. Requires an open connection from Connect-SfosFirewall, or
         the connection parameters supplied directly.
-
-        You can combine both filters. -UsernameLike is also sent to the firewall as a
-        pre-filter; -NameLike is always evaluated on the client. The result matches both
-        filters you gave.
 
         .PARAMETER UsernameLike
         Optional. Returns only accounts whose user name contains the given text anywhere. This
@@ -3971,6 +3950,10 @@ function Remove-SfosEDirectoryServer {
         SimultaneousLoginsGlobal. Returns System.Xml.XmlElement when -AsXml is used, and an
         empty array when no account matches. The clear-text password is never included; the
         firewall does not return it, only PasswordHash.
+
+        .NOTES
+        -UsernameLike is also sent to the firewall as a pre-filter; -NameLike is always
+        evaluated on the client. Combining both filters matches accounts that satisfy both.
 
         .EXAMPLE
         Get-SfosUser
@@ -4505,16 +4488,11 @@ function New-SfosUser {
         Updates a user account on a Sophos Firewall.
 
         .DESCRIPTION
-        Changes an existing user or administrator account. The cmdlet reads the current
-        account first and writes back a complete object: every field you pass replaces the
-        current value, every field you omit keeps it. To clear a field, pass it explicitly
-        with an empty value. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update
-        users.
-
-        The firewall never returns the stored password or password hash, so this cmdlet
-        cannot read either back. If you omit -AccountPassword and -AccountPasswordHash, the
-        request is sent without a password element at all.
+        Changes an existing user or administrator account. The cmdlet reads the current account
+        first and writes back a complete object, so any field you omit keeps its current value;
+        to clear a field, pass it explicitly with an empty value. Requires an open connection
+        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+        account with permission to update users.
 
         .PARAMETER AccountName
         Required. User name of the account to update.
@@ -4646,6 +4624,12 @@ function New-SfosUser {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        The firewall never returns the stored password or password hash, so this cmdlet cannot
+        read either back. If you omit -AccountPassword and -AccountPasswordHash, the request is
+        sent without a password element at all; whether that keeps or clears the stored secret
+        is not established.
 
         .EXAMPLE
         Set-SfosUser -AccountName 'jdoe' -Description 'Updated via PowerShell' -WhatIf
@@ -5089,10 +5073,6 @@ function Remove-SfosUser {
         cmdlet only reads; nothing on the firewall is changed. It needs an open connection
         from Connect-SfosFirewall, or the connection parameters supplied directly.
 
-        The firewall does not filter this entity server-side. -NameLike is always evaluated
-        on the client, as a substring match. Group membership is derived by reading every user
-        account and matching its group field, which costs one extra API call.
-
         .PARAMETER NameLike
         Optional. Returns only groups whose name contains the given text anywhere. This is a
         substring match, not a wildcard pattern; the characters * and ? are treated as ordinary
@@ -5139,6 +5119,10 @@ function Remove-SfosUser {
         SophosConnectClient, LoginRestriction and UserList (the user names that currently
         belong to the group). Returns System.Xml.XmlElement when -AsXml is used, and an empty
         array when no group matches.
+
+        .NOTES
+        UserList is derived by reading every user account and matching its group field, which
+        costs one extra API call beyond the group read itself.
 
         .EXAMPLE
         Get-SfosUserGroup
@@ -5497,14 +5481,10 @@ function New-SfosUserGroup {
 
         .DESCRIPTION
         Changes an existing user group. The cmdlet reads the current group first and writes
-        back a complete object: every field you pass replaces the current value, every field
-        you omit keeps it. To clear a field, pass it explicitly with an empty value. It needs
-        an open connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly, and an account with permission to update user groups.
-
-        This cmdlet only changes the group's own fields; it never sends a membership list, so
-        membership set through Add-SfosUserGroupMember or Remove-SfosUserGroupMember is
-        unaffected by a plain call.
+        back a complete object, so any field you omit keeps its current value; to clear a
+        field, pass it explicitly with an empty value. Requires an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+        with permission to update user groups.
 
         .PARAMETER Name
         Required. Name of the group to update.
@@ -5593,6 +5573,11 @@ function New-SfosUserGroup {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        This cmdlet only changes the group's own fields; it never sends a membership list, so
+        membership set through Add-SfosUserGroupMember or Remove-SfosUserGroupMember is
+        unaffected by a plain call.
 
         .EXAMPLE
         Set-SfosUserGroup -Name 'Sales' -QoSPolicy 'Unlimited' -WhatIf
@@ -5927,11 +5912,10 @@ function Remove-SfosUserGroup {
 
         .DESCRIPTION
         Adds one or more existing user accounts to a user group. Membership is stored on each
-        user's own group field, so this cmdlet updates that field on every named user and
-        reads each one back afterwards to confirm. Because a user can belong to only one group
-        at a time, adding a user to this group removes it from whatever group it belonged to
-        before. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly, and an account with permission to update user objects.
+        user's own group field: because a user can belong to only one group at a time, adding
+        it to this group removes it from whatever group it belonged to before. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update user objects.
 
         .PARAMETER Name
         Required. Name of the group. Must already exist.
@@ -5974,6 +5958,10 @@ function Remove-SfosUserGroup {
         None. The cmdlet writes no output. It raises an error if the group or a named user
         does not exist, if the update fails, or if a member's group still does not match this
         group after the write.
+
+        .NOTES
+        The cmdlet updates the group field on every named user and reads each one back
+        afterwards to confirm the move.
 
         .EXAMPLE
         Add-SfosUserGroupMember -Name 'Sales' -Members 'jdoe', 'asmith' -WhatIf
@@ -6283,11 +6271,8 @@ function Remove-SfosUserGroupMember {
         .DESCRIPTION
         Returns the guest user accounts defined on the firewall. Use this cmdlet to review the
         existing guest accounts, or to feed them into Remove-SfosGuestUser through the
-        pipeline. The cmdlet only reads; nothing on the firewall is changed. It needs an open
+        pipeline. The cmdlet only reads; nothing on the firewall is changed. Requires an open
         connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        You can combine both filters. -NameLike is also sent to the firewall as a pre-filter;
-        -EmailLike is always evaluated on the client. The result matches both filters you gave.
 
         .PARAMETER NameLike
         Optional. Returns only guest users whose name contains the given text anywhere. This
@@ -6341,6 +6326,10 @@ function Remove-SfosUserGroupMember {
         ExpireDate, L2TP, PPTP, QuarantineDigest, MACBinding, LoginRestriction and
         ScheduleForApplianceAccess. Returns System.Xml.XmlElement when -AsXml is used, and an
         empty array when no guest user matches.
+
+        .NOTES
+        -NameLike is also sent to the firewall as a pre-filter; -EmailLike is always evaluated
+        on the client. Combining both filters matches guest users that satisfy both.
 
         .EXAMPLE
         Get-SfosGuestUser
@@ -6749,12 +6738,9 @@ function Remove-SfosGuestUser {
 
         .DESCRIPTION
         Returns the device-wide guest user settings. There is exactly one instance of this
-        object per firewall. The cmdlet only reads; nothing on the firewall is changed. It
-        needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly.
-
-        A write through Set-SfosGuestUserSettings can permanently break this cmdlet's own read
-        path, with no reboot recovery. See Set-SfosGuestUserSettings before calling it.
+        object per firewall. The cmdlet only reads; nothing on the firewall is changed. Requires
+        an open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -6795,6 +6781,10 @@ function Remove-SfosGuestUser {
         AllowGuestUserSettings, SMSGateway, GuestUserSettingsName, UserNamePrefix, Days,
         AutoPurgeOnExpiry, UserGroup, CountryCode, CAPTCHVerification, PasswordLength,
         PasswordComplexity and Disclaimer. Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        A write through Set-SfosGuestUserSettings can permanently break this cmdlet's own read
+        path, with no reboot recovery. See Set-SfosGuestUserSettings before calling it.
 
         .EXAMPLE
         Get-SfosGuestUserSettings
@@ -7143,16 +7133,12 @@ function ConvertTo-SfosClientlessUserSanitizedXml {
         Retrieves clientless user objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the clientless user accounts defined on the firewall. A clientless user
-        reaches the internet by IP address, without a client login. Use this cmdlet to review
-        the existing accounts, or to feed them into Set-SfosClientlessUser or
+        Returns the clientless user accounts defined on the firewall. A clientless user reaches
+        the internet by IP address, without a client login. Use this cmdlet to review the
+        existing accounts, or to feed them into Set-SfosClientlessUser or
         Remove-SfosClientlessUser through the pipeline. The cmdlet only reads; nothing on the
-        firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+        firewall is changed. Requires an open connection from Connect-SfosFirewall, or the
         connection parameters supplied directly.
-
-        You can combine all filters. -NameLike is also sent to the firewall as a pre-filter;
-        the others are always evaluated on the client. The result matches every filter you
-        gave.
 
         .PARAMETER NameLike
         Optional. Returns only accounts whose display name contains the given text anywhere.
@@ -7212,6 +7198,10 @@ function ConvertTo-SfosClientlessUserSanitizedXml {
         Set-SfosClientlessUser and Remove-SfosClientlessUser), Name, IPAddress,
         ClientLessGroup, Email, Description, QuarantineDigest, QoSPolicy and Status. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no account matches.
+
+        .NOTES
+        -NameLike is also sent to the firewall as a pre-filter; the other filters are always
+        evaluated on the client. Combining filters matches accounts that satisfy all of them.
 
         .EXAMPLE
         Get-SfosClientlessUser
@@ -8918,15 +8908,10 @@ function Get-SfosOTPSettings {
 
         .DESCRIPTION
         Changes the device-wide one-time password (OTP) configuration. The cmdlet reads the
-        current settings first and writes back a complete object: every field you pass
-        replaces the current value, every field you omit keeps it. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-        account with permission to update OTP settings.
-
-        Enabling OTP for the web admin console without a working token already configured for
-        the account you use can lock that account out of both the web admin console and the
-        API. Verify on a console or another out-of-band access path before setting
-        -OtpWebAdmin to '1'.
+        current settings first and writes back a complete object, so any field you omit keeps
+        its current value. Requires an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly, and an account with permission to update OTP
+        settings.
 
         .PARAMETER Otp
         Optional. Switches OTP on ('1') or off ('0') globally. If omitted, the current value is
@@ -8959,7 +8944,7 @@ function Get-SfosOTPSettings {
 
         .PARAMETER OtpWebAdmin
         Optional. Whether OTP is required for web admin sign-in ('1' or '0'). See the warning
-        in the description before setting this to '1'. If omitted, the current value is kept.
+        in the notes before setting this to '1'. If omitted, the current value is kept.
 
         .PARAMETER OtpIPsec
         Optional. Whether OTP is required for IPsec remote access ('1' or '0'). If omitted, the
@@ -9015,6 +9000,12 @@ function Get-SfosOTPSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Enabling OTP for the web admin console without a working token already configured for
+        the account you use can lock that account out of both the web admin console and the
+        API. Verify on a console or another out-of-band access path before setting
+        -OtpWebAdmin to '1'.
 
         .EXAMPLE
         Set-SfosOTPSettings -DefaultTimeStep 60 -WhatIf
@@ -9182,13 +9173,9 @@ function Set-SfosOTPSettings {
         .DESCRIPTION
         Adds one or more user names to the list of users required to use OTP when -AllUsers is
         '0' on the OTP settings. The cmdlet reads the current list first and merges the new
-        names into it, rather than replacing it. It needs an open connection from
+        names into it, rather than replacing it. Requires an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with permission to update OTP settings.
-
-        A user name that does not exist on the firewall is silently dropped from the list; the
-        call still answers success. This cmdlet does not check the user names against the
-        existing accounts first, so verify with Get-SfosOTPSettings afterward.
 
         .PARAMETER Members
         Required. One or more user names to add to the list. Duplicates are reduced to a
@@ -9227,6 +9214,11 @@ function Set-SfosOTPSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        A user name that does not exist on the firewall is silently dropped from the list; the
+        call still answers success. This cmdlet does not check the user names against the
+        existing accounts first, so verify with Get-SfosOTPSettings afterward.
 
         .EXAMPLE
         Add-SfosOTPSettingsMember -Members 'jdoe', 'asmith' -WhatIf
@@ -9343,14 +9335,10 @@ function Add-SfosOTPSettingsMember {
 
         .DESCRIPTION
         Removes one or more user names from the list of users required to use OTP on the OTP
-        settings. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly, and an account with permission to update OTP settings.
-
-        This list only accepts a full replacement, not a partial removal: the firewall accepts
-        a request that removes some names from a non-empty list without complaint, but leaves
-        the list unchanged. The only removal that takes effect is one that empties the list
-        completely. This cmdlet reads the list back after writing and throws if the requested
-        names are still present, instead of reporting a false success.
+        settings. The cmdlet reads the list back after writing and throws if the requested
+        names are still present, instead of reporting a false success. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update OTP settings.
 
         .PARAMETER Members
         Required. One or more user names to remove from the list.
@@ -9388,6 +9376,12 @@ function Add-SfosOTPSettingsMember {
         .OUTPUTS
         None. The cmdlet writes no output. It raises an error if the firewall rejects the
         update, or if the named users are still present in the list afterward.
+
+        .NOTES
+        This list only accepts a full replacement, not a partial removal: the firewall accepts
+        a request that removes some names from a non-empty list without complaint, but leaves
+        the list unchanged. The only removal that takes effect is one that empties the list
+        completely.
 
         .EXAMPLE
         Remove-SfosOTPSettingsMember -Members 'jdoe' -WhatIf
@@ -9546,12 +9540,8 @@ function Remove-SfosOTPSettingsMember {
         .DESCRIPTION
         Returns the OTP tokens defined on the firewall. Use this cmdlet to review the existing
         tokens, or to feed them into Set-SfosOTPTokens or Remove-SfosOTPTokens through the
-        pipeline. The cmdlet only reads; nothing on the firewall is changed. It needs an open
+        pipeline. The cmdlet only reads; nothing on the firewall is changed. Requires an open
         connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        You can combine both filters. -TokenIdLike is also sent to the firewall as a
-        pre-filter; -UserLike is always evaluated on the client. The result matches both
-        filters you gave.
 
         .PARAMETER TokenIdLike
         Optional. Returns only tokens whose token ID contains the given text anywhere. This is
@@ -9603,6 +9593,10 @@ function Remove-SfosOTPSettingsMember {
         ExtraCodes, Active, AutoCreated, User and Comment. The token secret is never included
         in the standard output; use -AsXml to see its hashed form. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no token matches.
+
+        .NOTES
+        -TokenIdLike is also sent to the firewall as a pre-filter; -UserLike is always evaluated
+        on the client. Combining both filters matches tokens that satisfy both.
 
         .EXAMPLE
         Get-SfosOTPTokens
@@ -10640,13 +10634,8 @@ function Set-SfosFirewallAuthenticationGlobalSettings {
         Returns the settings that control which authentication server or servers, and which
         default group, are used when an administrator or user logs in to the firewall itself.
         There is exactly one instance of this object per firewall. The cmdlet only reads;
-        nothing on the firewall is changed. It needs an open connection from
+        nothing on the firewall is changed. Requires an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        A wrong value in this block, written through Set-SfosFirewallAuthenticationMethods or
-        the related member cmdlets, can lock every account out of the firewall, including the
-        account this module uses. Read this object and understand the current configuration
-        before changing it.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -10686,6 +10675,12 @@ function Set-SfosFirewallAuthenticationGlobalSettings {
         System.Management.Automation.PSCustomObject. A single object with the properties
         DefaultGroup and AuthenticationServerList (the authentication servers in priority
         order). Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        A wrong value in this block, written through Set-SfosFirewallAuthenticationMethods or
+        the related member cmdlets, can lock every account out of the firewall, including the
+        account this module uses. Read this object and understand the current configuration
+        before changing it.
 
         .EXAMPLE
         Get-SfosFirewallAuthenticationMethods
@@ -10762,15 +10757,10 @@ function Get-SfosFirewallAuthenticationMethods {
         .DESCRIPTION
         Changes which authentication server or servers, and which default group, are used
         when an administrator or user logs in to the firewall itself. The cmdlet reads the
-        current settings first and writes back a complete object: every field you pass
-        replaces the current value, every field you omit keeps it. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-        account with permission to update firewall authentication settings.
-
-        Removing every server, or pointing the default group at a group that does not exist,
-        can lock every account out of the firewall, including the account this module uses.
-        Read the current configuration with Get-SfosFirewallAuthenticationMethods and use
-        -WhatIf before writing.
+        current settings first and writes back a complete object, so any field you omit keeps
+        its current value. Requires an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly, and an account with permission to update
+        firewall authentication settings.
 
         .PARAMETER DefaultGroup
         Optional. Default group assigned to users authenticated through this configuration. If
@@ -10815,6 +10805,12 @@ function Get-SfosFirewallAuthenticationMethods {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Removing every server, or pointing the default group at a group that does not exist,
+        can lock every account out of the firewall, including the account this module uses.
+        Read the current configuration with Get-SfosFirewallAuthenticationMethods and use
+        -WhatIf before writing.
 
         .EXAMPLE
         Set-SfosFirewallAuthenticationMethods -DefaultGroup 'Open Group' -WhatIf
@@ -12348,12 +12344,8 @@ function Set-SfosSSORadiusAccount {
         Returns the settings that control which authentication server or servers an
         administrator uses when logging in to the web admin console or the API. There is
         exactly one instance of this object per firewall. The cmdlet only reads; nothing on
-        the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+        the firewall is changed. Requires an open connection from Connect-SfosFirewall, or the
         connection parameters supplied directly.
-
-        This configuration governs the login path this module's own API session uses. Reading
-        it is safe; see Set-SfosAdminAuthentication and the member cmdlets before writing to
-        it.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -12393,6 +12385,10 @@ function Set-SfosSSORadiusAccount {
         System.Management.Automation.PSCustomObject. A single object with the properties
         AuthenticationMethods and AuthenticationServerList (the authentication servers in
         priority order). Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        This configuration governs the login path this module's own API session uses. Reading
+        it is safe; see Set-SfosAdminAuthentication and the member cmdlets before writing to it.
 
         .EXAMPLE
         Get-SfosAdminAuthentication
@@ -12466,14 +12462,10 @@ function Get-SfosAdminAuthentication {
         .DESCRIPTION
         Changes which authentication server or servers, and which method, an administrator
         uses to log in to the web admin console or the API. The cmdlet reads the current
-        configuration first and writes back a complete object: every field you pass replaces
-        the current value, every field you omit keeps it. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with permission to update admin authentication settings.
-
-        A wrong authentication method, or an emptied server list, can lock every administrator
-        out of the firewall, including the account this module uses. Read the current
-        configuration with Get-SfosAdminAuthentication and use -WhatIf before writing.
+        configuration first and writes back a complete object, so any field you omit keeps its
+        current value. Requires an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and an account with permission to update admin
+        authentication settings.
 
         .PARAMETER AuthenticationMethods
         Optional. Admin authentication method. If omitted, the current value is kept.
@@ -12517,6 +12509,11 @@ function Get-SfosAdminAuthentication {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        A wrong authentication method, or an emptied server list, can lock every administrator
+        out of the firewall, including the account this module uses. Read the current
+        configuration with Get-SfosAdminAuthentication and use -WhatIf before writing.
 
         .EXAMPLE
         Set-SfosAdminAuthentication -AuthenticationMethods 'Custom' -WhatIf
@@ -13196,12 +13193,9 @@ function Set-SfosVPNAuthentication {
 
         .DESCRIPTION
         Adds one or more authentication servers to the server list used for VPN logins,
-        keeping the existing servers and authentication method in place. Adding a server name
-        already on the list is harmless; the firewall keeps a single entry. Adding a name that
-        does not correspond to a configured authentication server is rejected and the list
-        stays unchanged. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update VPN
-        authentication settings.
+        keeping the existing servers and authentication method in place. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update VPN authentication settings.
 
         .PARAMETER Members
         Required. One or more authentication server names to add.
@@ -13239,6 +13233,11 @@ function Set-SfosVPNAuthentication {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Adding a server name already on the list is harmless; the firewall keeps a single
+        entry. Adding a name that does not correspond to a configured authentication server is
+        rejected and the list stays unchanged.
 
         .EXAMPLE
         Add-SfosVPNAuthenticationMember -Members 'RADIUS-Server1' -WhatIf
@@ -13760,12 +13759,9 @@ function Set-SfosSSLVPNAuthentication {
 
         .DESCRIPTION
         Adds one or more authentication servers to the server list used for SSL VPN logins,
-        keeping the existing servers and authentication method in place. Adding a server name
-        already on the list is harmless; the firewall keeps a single entry. Adding a name that
-        does not correspond to a configured authentication server is rejected and the list
-        stays unchanged. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update SSL
-        VPN authentication settings.
+        keeping the existing servers and authentication method in place. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update SSL VPN authentication settings.
 
         .PARAMETER Members
         Required. One or more authentication server names to add.
@@ -13803,6 +13799,11 @@ function Set-SfosSSLVPNAuthentication {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Adding a server name already on the list is harmless; the firewall keeps a single
+        entry. Adding a name that does not correspond to a configured authentication server is
+        rejected and the list stays unchanged.
 
         .EXAMPLE
         Add-SfosSSLVPNAuthenticationMember -Members 'RADIUS-Server1' -WhatIf
@@ -14183,19 +14184,12 @@ function Get-SfosWebAuthenticationSettings {
         Updates the web authentication settings on a Sophos Firewall.
 
         .DESCRIPTION
-        Changes the device-wide settings for the end-user captive portal login flow. The
-        cmdlet reads the current settings first and writes back a complete object: every field
-        you pass replaces the current value, every field you omit keeps it. It needs an open
-        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
-        and an account with permission to update web authentication settings.
-
-        These settings govern the end-user captive portal, not the web admin console or API
-        access this module itself uses. -UseHTTPS toggles HTTPS for the captive portal
-        service, unrelated to the management HTTPS port.
-
-        Setting -OpenWebpageInNewWindow to 'Disable' is rejected by the firewall, even though
-        every other field of this object accepts both Enable and Disable; the cause is not
-        established.
+        Changes the device-wide settings for the end-user captive portal login flow, not the
+        web admin console or API access this module itself uses. The cmdlet reads the current
+        settings first and writes back a complete object, so any field you omit keeps its
+        current value. Requires an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and an account with permission to update web
+        authentication settings.
 
         .PARAMETER DisplayCaptivePortalLink
         Optional. Whether a link to the captive portal is shown on the disconnected/block
@@ -14262,6 +14256,12 @@ function Get-SfosWebAuthenticationSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        -UseHTTPS toggles HTTPS for the captive portal service, unrelated to the management
+        HTTPS port. Setting -OpenWebpageInNewWindow to 'Disable' is rejected by the firewall,
+        even though every other field of this object accepts both Enable and Disable; the
+        cause is not established.
 
         .EXAMPLE
         Set-SfosWebAuthenticationSettings -DisplayUserPortalLink Disable -WhatIf
@@ -14400,12 +14400,8 @@ function Set-SfosWebAuthenticationSettings {
         .DESCRIPTION
         Returns the branding of the captive portal login page: logo, colours and field
         labels. There is exactly one instance of this object per firewall. The cmdlet only
-        reads; nothing on the firewall is changed. It needs an open connection from
+        reads; nothing on the firewall is changed. Requires an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        The object holds two sets of fields, one for the default layout and one for a custom
-        layout, selected by UseCustomLayout. Only the fields of the inactive layout read back
-        empty; both sets are always present on the returned object.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -14450,6 +14446,11 @@ function Set-SfosWebAuthenticationSettings {
         HeaderFooterFontColor, UserPortalLinkFontColor, UserDefinedTemplate and
         SystemGeneratedHtml. SystemGeneratedHtml is read-only; there is no way to set it.
         Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        The object holds two sets of fields, one for the default layout and one for a custom
+        layout, selected by UseCustomLayout. Only the fields of the inactive layout read back
+        empty; both sets are always present on the returned object.
 
         .EXAMPLE
         Get-SfosCaptivePortalAppearance
@@ -14540,17 +14541,11 @@ function Get-SfosCaptivePortalAppearance {
         Updates the captive portal appearance settings on a Sophos Firewall.
 
         .DESCRIPTION
-        Changes the branding of the captive portal login page: logo, colours and field
-        labels. The cmdlet reads the current settings first and writes back a complete object:
-        every field you pass replaces the current value, every field you omit keeps it. It
-        needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly, and an account with permission to update web authentication
-        settings.
-
-        This cmdlet always sends both the default-layout and the custom-layout fields,
-        regardless of which one -UseCustomLayout currently selects. -UserDefinedTemplate is
-        only actually stored while -UseCustomLayout is 'Enable'; sending it together with
-        'Disable' is accepted but discarded.
+        Changes the branding of the captive portal login page: logo, colours and field labels.
+        The cmdlet reads the current settings first and writes back a complete object, so any
+        field you omit keeps its current value. Requires an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+        with permission to update web authentication settings.
 
         .PARAMETER UseCustomLayout
         Optional. Whether a custom captive portal layout is used instead of the built-in
@@ -14656,6 +14651,12 @@ function Get-SfosCaptivePortalAppearance {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        This cmdlet always sends both the default-layout and the custom-layout fields,
+        regardless of which one -UseCustomLayout currently selects. -UserDefinedTemplate is
+        only actually stored while -UseCustomLayout is 'Enable'; sending it together with
+        'Disable' is accepted but discarded.
 
         .EXAMPLE
         Set-SfosCaptivePortalAppearance -UserPrompt 'Please sign in' -WhatIf
@@ -15347,15 +15348,9 @@ function Get-SfosDirectWebProxyAuthentication {
         .DESCRIPTION
         Changes the per-connection authentication setting for the direct web proxy and its
         multi-user host list. The cmdlet reads the current configuration first and writes back
-        a complete object: every field you pass replaces the current value, every field you
-        omit keeps it. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to update
-        direct web proxy authentication settings.
-
-        Setting -PerConnectionAuth to 'Enable' is rejected by the firewall; only 'Disable' and
-        an unchanged resend of the current value succeed. Use Add-SfosDirectWebProxyAuthenticationMember
-        or Remove-SfosDirectWebProxyAuthenticationMember to change the host list
-        incrementally instead of replacing it outright.
+        a complete object, so any field you omit keeps its current value. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+        and an account with permission to update direct web proxy authentication settings.
 
         .PARAMETER PerConnectionAuth
         Optional. Whether authentication is required for every connection through the direct
@@ -15401,6 +15396,12 @@ function Get-SfosDirectWebProxyAuthentication {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Setting -PerConnectionAuth to 'Enable' is rejected by the firewall; only 'Disable' and
+        an unchanged resend of the current value succeed. Use
+        Add-SfosDirectWebProxyAuthenticationMember or Remove-SfosDirectWebProxyAuthenticationMember
+        to change the host list incrementally instead of replacing it outright.
 
         .EXAMPLE
         Set-SfosDirectWebProxyAuthentication -PerConnectionAuth Disable -WhatIf
@@ -15850,9 +15851,6 @@ function Remove-SfosDirectWebProxyAuthenticationMember {
         through the pipeline. The cmdlet only reads; nothing on the firewall is changed. It
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
-
-        The firewall does not filter this entity server-side. -ServerNameLike is always
-        evaluated on the client, as a substring match.
 
         .PARAMETER ServerNameLike
         Optional. Returns only servers whose name contains the given text anywhere. This is a
@@ -16620,15 +16618,9 @@ function Remove-SfosAzureADSSO {
     Returns the Chromebook SSO settings used to authenticate Chrome OS devices managed
     through Google Workspace against this firewall: whether the service is on, the Google
     Workspace domain it serves, the TCP port it listens on, the certificate it presents to
-    those devices, and its log level.
-
-    This setting is not part of the documented XML management API. It is read through the
-    web admin interface's own JSON REST endpoint (/authentication/services/chromebook-sso),
-    the same call the web admin console itself makes. This interface is undocumented by the
-    vendor and can change or break on a firmware update without notice. The cmdlet needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission. It only reads; nothing on the
-    firewall is changed.
+    those devices, and its log level. The cmdlet only reads; nothing on the firewall is
+    changed. Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -16671,6 +16663,12 @@ function Remove-SfosAzureADSSO {
     matching the parameter name on Set-SfosChromebookSSO), ServerCertificateName (string -
     the name of the certificate object presented to Chromebook devices) and LogLevel (string
     - warn, info or debug), plus UpdatedAt (datetime, UTC).
+
+.NOTES
+    This setting is not part of the documented XML management API. It is read through the
+    web admin interface's own JSON REST endpoint (/authentication/services/chromebook-sso),
+    the same call the web admin console itself makes. This interface is undocumented by the
+    vendor and can change or break on a firmware update without notice.
 
 .EXAMPLE
     Get-SfosChromebookSSO
@@ -16761,29 +16759,12 @@ function Get-SfosChromebookSSO {
 
 .DESCRIPTION
     Changes the Chromebook SSO settings used to authenticate Chrome OS devices managed
-    through Google Workspace against this firewall. The cmdlet reads the current settings
-    first, to report an accurate result afterward, then sends only the field(s) you
-    explicitly pass - a field you do not pass keeps its current value and is not resent. At
-    least one functional parameter is required; the cmdlet throws without contacting the
-    firewall if none is supplied.
-
-    Unlike most settings updated through this module suite, this one does not tolerate a
-    full resend of every field: the firewall's own current Domain value is rejected by its
-    write-side validation when sent back unchanged on a firewall where Chromebook SSO has
-    never been configured. Sending only what changed avoids that.
-
-    Switching -Enabled to $true starts the service on the configured port and domain;
-    devices then authenticate against this firewall using the certificate named by
-    -ServerCertificateName. Switching it to $false stops the service; Chromebook devices
-    relying on it fall back to whatever other authentication the firewall offers them.
-
-    This setting is not part of the documented XML management API. It is written through the
-    web admin interface's own JSON REST endpoint (/authentication/services/chromebook-sso),
-    the same call the web admin console itself makes. This interface is undocumented by the
-    vendor and can change or break on a firmware update without notice. The cmdlet needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission. After the write, the cmdlet
-    reads the settings back and throws if a requested value did not take effect.
+    through Google Workspace against this firewall. Unlike most Set-* cmdlets in this module,
+    it sends only the field(s) you explicitly pass; a field you omit keeps its current value
+    and is not resent. At least one functional parameter is required, or the cmdlet throws
+    before contacting the firewall. Requires an open connection from Connect-SfosFirewall, or
+    the connection parameters supplied directly, and an account with administrative
+    permission.
 
 .PARAMETER Enabled
     Optional. Whether the Chromebook SSO service is on. If omitted, the current value is
@@ -16845,6 +16826,26 @@ function Get-SfosChromebookSSO {
 .OUTPUTS
     None. The cmdlet writes no output. It throws if the firewall rejects the update, and
     also if the firewall reports success but a requested value was not applied.
+
+.NOTES
+    This setting is not part of the documented XML management API. It is written through the
+    web admin interface's own JSON REST endpoint (/authentication/services/chromebook-sso),
+    the same call the web admin console itself makes; the interface is undocumented by the
+    vendor and can change or break on a firmware update without notice.
+
+    Unlike most settings updated through this module suite, this entity does not tolerate a
+    full resend of every field: the firewall's own current Domain value is rejected by its
+    write-side validation when sent back unchanged on a firewall where Chromebook SSO has
+    never been configured. Sending only what changed avoids that, which is why this cmdlet
+    sends a partial update instead of the read-modify-write pattern used elsewhere.
+
+    Switching -Enabled to $true starts the service on the configured port and domain; devices
+    then authenticate against this firewall using the certificate named by
+    -ServerCertificateName. Switching it to $false stops the service; Chromebook devices
+    relying on it fall back to whatever other authentication the firewall offers them.
+
+    After the write, the cmdlet reads the settings back and throws if a requested value did
+    not take effect.
 
 .EXAMPLE
     Set-SfosChromebookSSO -Enabled $true -WhatIf
@@ -17446,19 +17447,10 @@ function Get-SfosLiveUser {
 
         .DESCRIPTION
         Registers a user session in the firewall's "Live Users" tracking (Current Activities
-        in the web admin console). This is unrelated to Connect-SfosFirewall, which
-        establishes the API session this module itself uses; this cmdlet logs in an end user
-        of the firewall's network services, not the PowerShell session. It needs an open
+        in the web admin console), unrelated to Connect-SfosFirewall, which establishes the
+        API session this module itself uses. As a side effect, the call also creates a
+        persistent user account for the given name if none already exists. Requires an open
         connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        The call also creates a persistent user account for the given name if none already
-        exists. Disconnect-SfosLiveUser ends only the live session, never that account; remove
-        it separately with Remove-SfosUser if it is not wanted.
-
-        The request carries a second, in-payload set of credentials alongside the API
-        session's own login. By default this cmdlet reuses the resolved session credentials
-        for both, so the ordinary call needs no extra parameters; -AdminUsername and
-        -AdminPassword let the payload-level credentials be a different account.
 
         .PARAMETER LiveUserName
         Required. User name of the end user to log in.
@@ -17518,6 +17510,16 @@ function Get-SfosLiveUser {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         login or reports no status for it.
+
+        .NOTES
+        Disconnect-SfosLiveUser ends only the live session, never the persistent user account
+        this cmdlet may have created; remove it separately with Remove-SfosUser if it is not
+        wanted.
+
+        The request carries a second, in-payload set of credentials alongside the API
+        session's own login. By default this cmdlet reuses the resolved session credentials
+        for both, so the ordinary call needs no extra parameters; -AdminUsername and
+        -AdminPassword let the payload-level credentials be a different account.
 
         .EXAMPLE
         Connect-SfosLiveUser -LiveUserName 'jdoe' -IPAddress '10.0.0.55' -WhatIf
@@ -17669,17 +17671,10 @@ function Connect-SfosLiveUser {
 
         .DESCRIPTION
         Removes a user session from the firewall's "Live Users" tracking (Current Activities
-        in the web admin console). This is unrelated to Disconnect-SfosFirewall, which ends
-        the API session this module itself uses; this cmdlet logs out an end user of the
-        firewall's network services, not the PowerShell session. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly. On a shared
-        firewall, target only a session you can positively identify; the wrong IP address logs
-        out the wrong user.
-
-        The request carries a second, in-payload set of credentials alongside the API
-        session's own login. By default this cmdlet reuses the resolved session credentials
-        for both, so the ordinary call needs no extra parameters; -AdminUsername and
-        -AdminPassword let the payload-level credentials be a different account.
+        in the web admin console), unrelated to Disconnect-SfosFirewall, which ends the API
+        session this module itself uses. On a shared firewall, target only a session you can
+        positively identify; the wrong IP address logs out the wrong user. Requires an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER LiveUserName
         Required. User name of the end user to log out.
@@ -17729,6 +17724,12 @@ function Connect-SfosLiveUser {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         logout or reports no status for it.
+
+        .NOTES
+        The request carries a second, in-payload set of credentials alongside the API
+        session's own login. By default this cmdlet reuses the resolved session credentials
+        for both, so the ordinary call needs no extra parameters; -AdminUsername and
+        -AdminPassword let the payload-level credentials be a different account.
 
         .EXAMPLE
         Disconnect-SfosLiveUser -LiveUserName 'jdoe' -IPAddress '10.0.0.55' -WhatIf

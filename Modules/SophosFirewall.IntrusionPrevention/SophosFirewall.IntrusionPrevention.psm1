@@ -155,20 +155,9 @@ function ConvertTo-SfosIPSPolicyEntityXml {
         .DESCRIPTION
         Returns the intrusion prevention policies defined on the firewall. An IPS policy
         holds a list of rules that select which signatures apply, and is assigned to
-        firewall rules to inspect their traffic. Use this cmdlet to review existing
-        policies, to feed them into another cmdlet through the pipeline, or to copy them to
-        a second firewall. The cmdlet only reads; nothing on the firewall is changed. It
-        needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly.
-
-        Each rule in the returned RuleList has the same shape that New-SfosIPSPolicyRule
-        produces, so a rule read back here can be reused directly with
-        Add-SfosIPSPolicyRule or passed to Set-SfosIPSPolicy.
-
-        The factory-default IPS policies that ship with the firewall, for example
-        'WAN TO LAN' or 'lantowan_strict', are returned like any other object. Treat them
-        as read-only in your own scripts; Set-SfosIPSPolicy does not protect them from
-        being overwritten.
+        firewall rules to inspect their traffic. The cmdlet only reads; nothing on the
+        firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only policies whose name contains the given text anywhere. This
@@ -217,6 +206,16 @@ function ConvertTo-SfosIPSPolicyEntityXml {
         SignatureList, SmartFilter, RuleType and Action. A policy with no rules returns
         RuleList as an empty array. Returns System.Xml.XmlElement when -AsXml is used, and
         an empty array when no object matches.
+
+        .NOTES
+        Each rule in the returned RuleList has the same shape that New-SfosIPSPolicyRule
+        produces, so a rule read back here can be reused directly with
+        Add-SfosIPSPolicyRule or passed to Set-SfosIPSPolicy.
+
+        The factory-default IPS policies that ship with the firewall, for example
+        'WAN TO LAN' or 'lantowan_strict', are returned like any other object. Treat them
+        as read-only in your own scripts; Set-SfosIPSPolicy does not protect them from
+        being overwritten.
 
         .EXAMPLE
         Get-SfosIPSPolicy
@@ -497,10 +496,6 @@ function New-SfosIPSPolicy {
         parameters supplied directly, and an account with write permission for IPS
         policies.
 
-        The factory-default IPS policies that ship with the firewall carry no protection
-        flag. Updating one of them overwrites its rule list with no warning from the API;
-        check -Name before running this against a shared or production policy.
-
         .PARAMETER Name
         Required. Name of the policy to update.
 
@@ -550,6 +545,11 @@ function New-SfosIPSPolicy {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        The factory-default IPS policies that ship with the firewall carry no protection
+        flag. Updating one of them overwrites its rule list with no warning from the API;
+        check -Name before running this against a shared or production policy.
 
         .EXAMPLE
         Set-SfosIPSPolicy -Name 'BranchOfficeIPS' -Description 'Updated description' -WhatIf
@@ -1112,13 +1112,9 @@ function Add-SfosIPSPolicyRule {
 
         .DESCRIPTION
         Reads the current IPS policy, drops the rule at the given zero-based index from its
-        rule list, and writes the whole rule list back in one request. The cmdlet reads the
-        policy back afterwards and throws if the rule count on the firewall does not match
-        what was sent, rather than trusting a success status alone. It needs an open
+        rule list, and writes the whole rule list back in one request. It needs an open
         connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly, and an account with write permission for IPS policies. No write
-        protection exists for the factory-default IPS policies; check -Name before running
-        this against a shared or production policy.
+        directly, and an account with write permission for IPS policies.
 
         .PARAMETER Name
         Required. Name of the target policy.
@@ -1161,6 +1157,13 @@ function Add-SfosIPSPolicyRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update or the rule was not actually removed.
+
+        .NOTES
+        The cmdlet reads the policy back afterwards and throws if the rule count on the
+        firewall does not match what was sent, rather than trusting a success status alone.
+
+        No write protection exists for the factory-default IPS policies; check -Name before
+        running this against a shared or production policy.
 
         .EXAMPLE
         Remove-SfosIPSPolicyRule -Name 'BranchOfficeIPS' -Index 0 -WhatIf
@@ -2420,14 +2423,6 @@ function Set-SfosIPSFullSignaturePack {
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
 
-        Property names follow the pattern '<Block>SourcePacketRate',
-        '<Block>SourceBurstRate', '<Block>SourceApplyFlag', '<Block>DestinationPacketRate',
-        '<Block>DestinationBurstRate' and '<Block>DestinationApplyFlag' for each of
-        SYNFlood, UDPFlood, TCPFlood and ICMPFlood, plus
-        DroppedSourceRoutedPacketsApplyFlag, DisableICMPRedirectPacketApplyFlag and
-        DisableARPFloodingApplyFlag. These names match the parameters of Set-SfosDoSSettings
-        exactly, so a property read here can be passed straight back as a parameter name.
-
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
         current connection is used.
@@ -2466,6 +2461,15 @@ function Set-SfosIPSFullSignaturePack {
         .OUTPUTS
         System.Management.Automation.PSCustomObject. One object with 27 properties covering
         every DoS protection field. Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        Property names follow the pattern '<Block>SourcePacketRate',
+        '<Block>SourceBurstRate', '<Block>SourceApplyFlag', '<Block>DestinationPacketRate',
+        '<Block>DestinationBurstRate' and '<Block>DestinationApplyFlag' for each of
+        SYNFlood, UDPFlood, TCPFlood and ICMPFlood, plus
+        DroppedSourceRoutedPacketsApplyFlag, DisableICMPRedirectPacketApplyFlag and
+        DisableARPFloodingApplyFlag. These names match the parameters of Set-SfosDoSSettings
+        exactly, so a property read here can be passed straight back as a parameter name.
 
         .EXAMPLE
         Get-SfosDoSSettings | Select-Object SYNFloodSourcePacketRate, SYNFloodDestinationPacketRate
@@ -2982,10 +2986,6 @@ function ConvertTo-SfosSpoofPreventionZoneListXml {
         It needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
 
-        When the main switch is Disable, the firewall omits every other field from the
-        response, so RestrictUnknownIPOnTrustedMAC and all three zone lists read back empty
-        in that state, not because they were cleared but because they were never returned.
-
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
         current connection is used.
@@ -3024,6 +3024,11 @@ function ConvertTo-SfosSpoofPreventionZoneListXml {
         .OUTPUTS
         System.Management.Automation.PSCustomObject. One object describing the current
         spoof prevention configuration. Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        When the main switch is Disable, the firewall omits every other field from the
+        response, so RestrictUnknownIPOnTrustedMAC and all three zone lists read back empty
+        in that state, not because they were cleared but because they were never returned.
 
         .EXAMPLE
         Get-SfosSpoofPrevention
@@ -3107,13 +3112,9 @@ function Get-SfosSpoofPrevention {
         .DESCRIPTION
         Updates the device-wide spoof prevention configuration. The cmdlet reads the
         current settings first and resends only what is needed, overriding only what the
-        caller explicitly passed. When the resolved target status is 'Disable', only the
-        main switch is sent; RestrictUnknownIPOnTrustedMAC and all three zone lists are
-        omitted, matching the firewall's own behaviour of clearing those fields whenever
-        the main switch is off. When the resolved target status is 'Enable',
-        RestrictUnknownIPOnTrustedMAC and all three zone lists are always sent. It needs an
-        open connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly, and an account with write permission for spoof prevention settings.
+        caller explicitly passed. It needs an open connection from Connect-SfosFirewall, or
+        the connection parameters supplied directly, and an account with write permission
+        for spoof prevention settings.
 
         Enabling IP spoofing prevention for the zone that carries the firewall's own
         management or API interface can make the appliance treat its own admin and API
@@ -3181,6 +3182,13 @@ function Get-SfosSpoofPrevention {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        When the resolved target status is 'Disable', only the main switch is sent;
+        RestrictUnknownIPOnTrustedMAC and all three zone lists are omitted, matching the
+        firewall's own behaviour of clearing those fields whenever the main switch is off.
+        When the resolved target status is 'Enable', RestrictUnknownIPOnTrustedMAC and all
+        three zone lists are always sent.
 
         .EXAMPLE
         Set-SfosSpoofPrevention -Status Enable -IPSpoofingZoneList 'DMZ' -WhatIf
@@ -3757,13 +3765,10 @@ function New-SfosDoSBypassRule {
 
         .DESCRIPTION
         Updates a DoS bypass rule using the documented OldConfiguration mechanism, which
-        repeats the current six-field identity alongside the new values. This entity has no
-        single name field, so the caller supplies the complete current identity as
-        mandatory parameters, typically through
-        Get-SfosDoSBypassRule | Set-SfosDoSBypassRule. Only the -New* parameters that are
-        explicitly bound override the current value; the rest are kept. It needs an open
-        connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly, and an account with write permission for DoS bypass rules.
+        repeats the current six-field identity alongside the new values. Only the -New*
+        parameters that are explicitly bound override the current value; the rest are kept.
+        It needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and an account with write permission for DoS bypass rules.
 
         .PARAMETER IPFamily
         Required. Current IP family of the rule to update. Accepts pipeline input by
@@ -3840,6 +3845,11 @@ function New-SfosDoSBypassRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        This entity has no single name field, so the caller supplies the complete current
+        identity as mandatory parameters, typically through
+        Get-SfosDoSBypassRule | Set-SfosDoSBypassRule.
 
         .EXAMPLE
         Set-SfosDoSBypassRule -IPFamily IPv4 -SourceIPNetmask '10.99.95.0/24' -DestinationIPNetmask '10.99.94.0/24' -Protocol ICMP -NewSourceIPNetmask '10.99.85.0/24' -WhatIf
@@ -4945,13 +4955,9 @@ function Export-SfosTrustedMACs {
         .DESCRIPTION
         Reads trusted MAC entries from a CSV or JSON file previously written by
         Export-SfosTrustedMACs, or matching its column layout, and creates them on the
-        firewall using New-SfosTrustedMAC. Rows without a MAC address, or whose MAC address
-        starts with '#', are skipped. It needs an open connection from
+        firewall using New-SfosTrustedMAC. It needs an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly, and an
-        account with write permission for trusted MAC entries. Unlike
-        Import-SfosTrustedMACList, this cmdlet parses the file itself on this machine and
-        calls New-SfosTrustedMAC once per row, rather than uploading the file to the
-        firewall.
+        account with write permission for trusted MAC entries.
 
         .PARAMETER FilePath
         Required. Full path to the input file.
@@ -4993,6 +4999,13 @@ function Export-SfosTrustedMACs {
         .OUTPUTS
         None. The cmdlet creates trusted MAC entries on the firewall and raises an error
         for a row it cannot create.
+
+        .NOTES
+        Rows without a MAC address, or whose MAC address starts with '#', are skipped.
+
+        Unlike Import-SfosTrustedMACList, this cmdlet parses the file itself on this
+        machine and calls New-SfosTrustedMAC once per row, rather than uploading the file
+        to the firewall.
 
         .EXAMPLE
         Import-SfosTrustedMACs -FilePath 'C:\Imports\SophosTrustedMACs.csv'
@@ -5088,11 +5101,9 @@ function Import-SfosTrustedMACs {
         .DESCRIPTION
         Sends one local file to the firewall through the Upload_TrustedMAC API operation, a
         genuine multipart file upload, and lets the firewall parse and import the entries
-        itself. Unlike Import-SfosTrustedMACs, this cmdlet never reads the file's content on
-        this machine and does not call New-SfosTrustedMAC - the file goes to the firewall
-        unopened, and the firewall does the importing. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with write permission for trusted MAC entries.
+        itself. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and an account with write permission for trusted MAC
+        entries.
 
         .PARAMETER FilePath
         Required. Path to the local trusted MAC list file to upload. The firewall requires a
@@ -5133,6 +5144,11 @@ function Import-SfosTrustedMACs {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         upload.
+
+        .NOTES
+        Unlike Import-SfosTrustedMACs, this cmdlet never reads the file's content on this
+        machine and does not call New-SfosTrustedMAC - the file goes to the firewall
+        unopened, and the firewall does the importing.
 
         .EXAMPLE
         Import-SfosTrustedMACList -FilePath 'C:\Lists\TrustedMAC.csv' -WhatIf

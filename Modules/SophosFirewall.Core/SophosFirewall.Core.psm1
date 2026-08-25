@@ -293,15 +293,11 @@ function Assert-SfosApiLoginSuccess {
     Sends a request to the Sophos Firewall XML API and returns the raw response.
 
 .DESCRIPTION
-    Wraps the caller-supplied inner XML in the API request envelope, together with the
-    login credentials, and posts it to the firewall's API endpoint. Domain modules use this
-    cmdlet for every read and write; it is the only place in the module suite that opens an
-    HTTP(S) connection. The response is returned unparsed; use Get-SfosApiStatus or
-    Assert-SfosApiReturnSuccess to evaluate it.
-
-    Call this cmdlet directly only for troubleshooting or for XML the shipped domain modules
-    do not yet cover. Pass either the individual connection parameters, or -Session to reuse
-    a connection from Connect-SfosFirewall.
+    Wraps the caller-supplied inner XML in the API request envelope together with the login
+    credentials, and posts it to the firewall's XML management API. Domain modules use this
+    cmdlet for every read and write; call it directly only for troubleshooting or for XML the
+    shipped domain modules do not yet cover. The response is returned unparsed - evaluate it
+    with Get-SfosApiStatus or Assert-SfosApiReturnSuccess.
 
 .PARAMETER Firewall
     Required in the default parameter set. Host name or IP address of the firewall.
@@ -676,21 +672,11 @@ function Get-SfosApiStatus {
 
 .DESCRIPTION
     Checks the login status and the entity status codes of a parsed API response and throws
-    a clear error naming the action and target if the request did not succeed. Codes 200
-    and 216 are treated as success, 201/203/211-215 as success with a warning, and every
-    other code in the documented range as a failure. Codes 217 and 222 are also treated as a
-    warning; every other undocumented code throws, so an unrecognised status is never
-    mistaken for success.
-
-    When no status is found at the path derived from -ObjectName, and none at the general
-    fallback path either, the cmdlet searches the rest of the response once for any node
-    that still looks like a status. A status found this way still throws on a failure code
-    and still succeeds on a success code, with a warning that names the path so -ObjectName
-    can be corrected for that operation. A response with genuinely no status anywhere is
-    unaffected.
-
-    Domain modules call this cmdlet after every read and write to turn a failed request into
-    a thrown error instead of a silently wrong result.
+    a clear error naming the action and target if the request did not succeed. Domain
+    modules call this cmdlet after every read and write, so a failed request surfaces as a
+    thrown error instead of a silently wrong result. When no status is found at the path
+    derived from -ObjectName or at the general fallback path, it searches the rest of the
+    response once for any node that still looks like a status before giving up.
 
 .PARAMETER Xml
     Required. The parsed XML response from the firewall.
@@ -712,6 +698,16 @@ function Get-SfosApiStatus {
 .OUTPUTS
     None. The cmdlet writes no output and throws an exception if the response reports a
     failure or an unrecognised status.
+
+.NOTES
+    Codes 200 and 216 count as success, 201/203/211-215 as success with a warning, and 217
+    and 222 as a warning; every other code in the documented range, and every other
+    undocumented code, throws - so an unrecognised status is never mistaken for success.
+
+    When the fallback search finds a status outside the expected path, it still throws on a
+    failure code and still succeeds - with a warning naming the actual path, so -ObjectName
+    can be corrected for that operation - on a success code. A response with genuinely no
+    status anywhere is unaffected.
 
 .EXAMPLE
     Assert-SfosApiReturnSuccess -Xml $response -ObjectName 'Zone' -Action 'create' -Target 'DMZ'
@@ -906,13 +902,9 @@ function Resolve-SfosSessionArgument {
     Fills in Firewall, Port, Username, Password and SkipCertificateCheck from the active
     connection wherever the caller did not supply them explicitly, and throws a clear error
     if no connection information is available at all. Every domain cmdlet calls this once,
-    at the start of its body, instead of reading the connection state itself.
-
-    When the caller passed -Session, that session is used as the base instead of the default
-    connection set by Connect-SfosFirewall; passing -Session $null explicitly switches the
-    default connection off rather than keeping it. A value the caller supplied directly for
-    Firewall, Port, Username, Password or SkipCertificateCheck always takes precedence over
-    both the session and the default connection.
+    at the start of its body, instead of reading the connection state itself. A value
+    supplied directly for one of those parameters always takes precedence over both a passed
+    -Session and the default connection.
 
 .PARAMETER BoundParameters
     Required. The calling cmdlet's own $PSBoundParameters.
@@ -923,6 +915,11 @@ function Resolve-SfosSessionArgument {
 .OUTPUTS
     System.Collections.Hashtable. Contains the resolved Firewall, Port, Username, Password
     and SkipCertificateCheck, ready to splat into Invoke-SfosApi.
+
+.NOTES
+    Passing -Session uses that session as the base instead of the default connection set by
+    Connect-SfosFirewall. Passing -Session $null explicitly switches the default connection
+    off rather than keeping it.
 
 .EXAMPLE
     $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
@@ -1003,12 +1000,10 @@ function Resolve-SfosParameters {
 
 .DESCRIPTION
     Stores the firewall address, credentials and connection options as the default
-    connection, so subsequent cmdlets from any module in this suite can be called without
-    connection parameters. The password is kept as a SecureString, never as plain text. This
-    cmdlet does not itself send a request; the credentials are only validated on first use.
-
-    Call it once at the start of a session. Use -Name to hold more than one connection at
-    the same time and address a specific one later with a cmdlet's own -Session parameter.
+    connection, so subsequent cmdlets in this suite can be called without connection
+    parameters. Call it once at the start of a session. Use -Name to hold more than one
+    connection at the same time and address a specific one later with a cmdlet's own
+    -Session parameter.
 
 .PARAMETER Firewall
     Required. Host name or IP address of the firewall.
@@ -1043,6 +1038,11 @@ function Resolve-SfosParameters {
     System.Management.Automation.PSCustomObject. The session object, with the properties
     Firewall, Port, Username, Password and SkipCertificateCheck. Pass it to another cmdlet's
     -Session parameter, or splat it directly.
+
+.NOTES
+    The password is kept as a SecureString, never as plain text. This cmdlet does not itself
+    send a request to the firewall; the credentials are only validated on first use by
+    another cmdlet.
 
 .EXAMPLE
     $cred = Get-Credential -Message 'Sophos Firewall Admin'
@@ -1124,13 +1124,11 @@ function Connect-SfosFirewall {
     Closes one, several, or all Sophos Firewall sessions.
 
 .DESCRIPTION
-    Removes stored connection state so it can no longer be used by other cmdlets. Nothing is
-    sent to the firewall; this only clears local session data. Four ways to select what to
-    close, mutually exclusive: no parameter clears the default session; -Name removes the one
-    named session from the registry, and also clears the default session if that named
-    session is currently the default; -Session does the same, but takes the session object
-    itself, so Get-SfosSession | Disconnect-SfosFirewall works; -All clears the default
-    session and empties the entire registry.
+    Removes stored connection state so it can no longer be used by other cmdlets; nothing is
+    sent to the firewall, this only clears local session data. Four mutually exclusive ways
+    to select what to close: no parameter clears the default session, -Name or -Session
+    removes one named session from the registry, and -All clears the default session and
+    empties the entire registry.
 
 .PARAMETER Name
     Required in this parameter set. The registered name of the session to remove.
@@ -1148,6 +1146,11 @@ function Connect-SfosFirewall {
 
 .OUTPUTS
     None.
+
+.NOTES
+    -Name and -Session also clear the default session when the session being removed is
+    currently the default one. -Session accepts the session object itself, so
+    Get-SfosSession | Disconnect-SfosFirewall works directly.
 
 .EXAMPLE
     Disconnect-SfosFirewall
@@ -1521,24 +1524,15 @@ function Get-SfosWebAdminHeader {
     Logs into the Sophos Firewall's web admin interface and returns a session context.
 
 .DESCRIPTION
-    This is the web admin interface (Web Admin Console, Controller?mode=...) - the browser
-    UI an administrator signs into, and the interface the appliance itself names in its own
-    login log ("User <account> logged in successfully to Web Admin Console"). It is NOT the
-    appliance's CLI console reached through the web UI's own "Console" button - that is a
-    separate SSH/terminal feature this cmdlet does not touch. It is also not the documented
-    XML management API - there is no way to reach the web admin interface through
-    Invoke-SfosApi.
-
-    It is UNDOCUMENTED: no Sophos reference describes this mechanism, and it can change or
-    break on any firmware update without notice. Use it only where a domain module needs a
-    web admin screen that has no equivalent in the XML API - see that module's own
-    documentation for what it is used for and why.
-
-    Performs a four-step web admin login: GET the root page to obtain the session cookie,
-    POST the credentials, GET the web admin start page to read the CSRF token out of its
-    HTML, and return everything a subsequent request (Invoke-SfosWebAdminRequest) needs. No
-    token or cookie is cached across calls to this cmdlet - each call opens its own fresh web
-    admin session.
+    Logs into the Sophos Firewall's web admin interface (Web Admin Console - the interface
+    the appliance itself names in its own login log) and returns a session context for
+    Invoke-SfosWebAdminRequest and Invoke-SfosWebAdminRestRequest. This is not the
+    documented XML management API, reachable instead through Invoke-SfosApi, and not the
+    appliance's separate CLI console reached through the web UI's own "Console" button. It is
+    UNDOCUMENTED and can change or break on any firmware update without notice; use it only
+    where a domain module needs a web admin screen that has no equivalent in the XML API.
+    Each call opens its own fresh session - no token or cookie is cached across calls to this
+    cmdlet.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -1856,47 +1850,13 @@ function Connect-SfosWebAdmin {
     Sends one request to the Sophos Firewall web admin interface's controller.
 
 .DESCRIPTION
-    This is the web admin interface (Web Admin Console, Controller?mode=...), not the
-    appliance's CLI console reached through the web UI's own "Console" button, and not the
-    documented XML management API - there is no way to reach the web admin interface through
-    Invoke-SfosApi.
-
-    It is UNDOCUMENTED and can change or break on any firmware update without notice. Use it
-    only where a domain module needs a web admin screen that has no equivalent in the XML
-    API. Only call a mode you have verified yourself: an unfamiliar mode number is a write
+    Sends one request to the Sophos Firewall web admin interface's controller (Web Admin
+    Console) and returns the parsed response. This path is undocumented and can change or
+    break on any firmware update; use it only for a web admin screen with no equivalent in
+    the documented XML management API, and note it is not the appliance's separate CLI
+    console. Call only a mode you have verified yourself - an unrecognized mode is a write
     against the web admin interface, not necessarily a read, and can change settings or
-    reboot/shut down the appliance instead of just reading data.
-
-    POSTs to Controller?csrf=<token> with the given mode and JSON body by default, using the
-    session cookie and CSRF token from Connect-SfosWebAdmin, and returns the parsed JSON
-    response. Some web admin screens are read through a GET with query parameters instead -
-    pass -Method Get and -QueryParameter for those. The headers X-Requested-With and Referer
-    are always sent - a request missing them can be answered with the web admin login page
-    (HTML containing 'loginstylesheet') instead of the requested data. That case, and the
-    unrelated '{"status":"Session Expired"}' answer some GET-based screens give when the
-    request is otherwise well-formed but the session or CSRF token is not accepted, are both
-    detected here and turned into clear errors, rather than an opaque parsing failure or a
-    silently empty result.
-
-    A handful of screens - measured on the service status and system graph widgets - only
-    answer when the POST body also carries '__RequestType=ajax' and a millisecond timestamp;
-    without it the appliance answers HTTP 200 with an empty body, silently. Pass -AjaxRequest
-    for those. The response can be JSON (as from every mode this cmdlet already served) or XML
-    (the system graph widgets); which one comes back is read from the response's own
-    Content-Type rather than assumed from the mode, and an XML response is returned as the raw
-    string instead of being run through the JSON parser, so the caller casts it with [xml]
-    itself.
-
-    Some screens - measured on the dashboard's control center widget - key their request on a
-    separate 'requestObj' body field instead of, or alongside, 'json'. Pass -RequestObject for
-    those; it is appended to the body as 'requestObj=<value>' without changing 'json' (which
-    still defaults to '{}'), so a mode that needs both fields at once gets both.
-
-    A handful of screens - measured on the SD-WAN profile gateway status widget, mode 300 -
-    reuse a single generic mode with a separate 'operation' body field selecting the actual
-    action. Pass -Operation for those; it is appended to the body as 'operation=<value>',
-    after 'json'. Only used with -Method Post; a GET-based screen that needs an 'operation'
-    query parameter already has -QueryParameter for that.
+    reboot or shut down the appliance instead of just reading data.
 
 .PARAMETER WebAdminSession
     Required. The session context returned by Connect-SfosWebAdmin.
@@ -1941,6 +1901,17 @@ function Connect-SfosWebAdmin {
     System.Management.Automation.PSCustomObject for a JSON response (every mode this cmdlet
     served before -AjaxRequest existed). System.String, the raw response body, for a response
     whose Content-Type is XML - cast it with [xml] to parse it.
+
+.NOTES
+    The headers X-Requested-With and Referer are always sent on every request. A request
+    missing them can be answered with the web admin login page instead of the requested
+    data; some GET-based screens instead answer an unrelated '{"status":"Session Expired"}'
+    body when the session or CSRF token is not accepted otherwise. Both cases are detected
+    here and turned into a clear error, rather than an opaque parsing failure or a silently
+    empty result.
+
+    Which screens answer XML instead of JSON is read from the response's own Content-Type,
+    not assumed from the mode number.
 
 .EXAMPLE
     $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
@@ -2255,22 +2226,14 @@ function Invoke-SfosRawWebRequest {
     Sends one request to the Sophos Firewall web admin interface's own REST API.
 
 .DESCRIPTION
-    The web admin interface (Web Admin Console) has a third, separate transport besides the
-    documented XML API and the mode-based Controller endpoint that Invoke-SfosWebAdminRequest
-    speaks: a REST API under /api/firewall-config/v1, used by some web admin screens for both
-    reading and writing the same resource with the same JSON shape. It is UNDOCUMENTED and can
-    change or break on any firmware update without notice. Use it only where a domain module
-    needs a web admin screen that has no equivalent in the XML API and that has been verified
-    to use this REST shape rather than the Controller shape - an unfamiliar path is a write
-    against the web admin interface, not necessarily a read.
-
-    Sends the given HTTP method to <base URI>/api/firewall-config/v1<Path>, using the session
-    cookie and CSRF token from Connect-SfosWebAdmin, and returns the parsed JSON response. The
-    headers X-Requested-With, Referer and X-Csrf-Token are always sent; a request missing them
-    can be answered with the web admin login page (HTML containing 'loginstylesheet') instead
-    of the requested data, or with an unrelated '{"status":"Session Expired"}' body. Both cases
-    are detected here and turned into clear errors, rather than an opaque parsing failure or a
-    silently empty result.
+    Sends one request to the Sophos Firewall web admin interface's own JSON REST API
+    (/api/firewall-config/v1) - a third transport next to the documented XML API and the
+    mode-based Controller endpoint that Invoke-SfosWebAdminRequest speaks - and returns the
+    parsed JSON response. It is UNDOCUMENTED and can change or break on any firmware update
+    without notice; use it only for a web admin screen verified to use this REST shape
+    rather than the Controller shape, since an unfamiliar path is a write against the web
+    admin interface, not necessarily a read. Uses the session cookie and CSRF token from
+    Connect-SfosWebAdmin.
 
 .PARAMETER WebAdminSession
     Required. The session context returned by Connect-SfosWebAdmin.
@@ -2291,6 +2254,13 @@ function Invoke-SfosRawWebRequest {
 
 .OUTPUTS
     System.Management.Automation.PSCustomObject. The parsed JSON response.
+
+.NOTES
+    The headers X-Requested-With, Referer and X-Csrf-Token are always sent. A request
+    missing them can be answered with the web admin login page instead of the requested
+    data, or with an unrelated '{"status":"Session Expired"}' body; both are detected here
+    and turned into a clear error, rather than an opaque parsing failure or a silently empty
+    result.
 
 .EXAMPLE
     $webAdmin = Connect-SfosWebAdmin -Session 'fw1'
@@ -2423,26 +2393,13 @@ function Invoke-SfosWebAdminRestRequest {
     Reads a tar archive returned by the Sophos Firewall API as a file response.
 
 .DESCRIPTION
-    Certificate, CertificateAuthority, CRL and FormTemplate answer a Get with
-    application/octet-stream instead of XML: a tar archive holding an Entities.xml (the same
-    Response envelope a normal Get returns, describing every matching object) plus one file
-    per object. Domain modules pass the raw response bytes to this cmdlet instead of parsing
-    the archive themselves.
-
-    The firewall double-UTF8-encodes any non-ASCII byte inside a tar header's name field
-    (observed on object names containing non-ASCII characters). That shifts every field
-    after the name by the extra byte count, so the header's own checksum no longer matches
-    and the block chain cannot be walked past that entry - every file after it is
-    unreachable through the tar structure, even though its bytes are still present in the
-    response. This cmdlet does not throw when that happens: it returns every file entry read
-    successfully before the break, sets -Truncated, names the last entry that read cleanly,
-    and warns with that name so the caller knows which object's own file could not be read.
-
-    Entities.xml is read independently of the block chain, by scanning the raw response for
-    its Response...Response envelope rather than walking the tar structure to find it. That
-    keeps the metadata for every matching object available even when one object's file
-    entry desynchronises everything stored after it in the archive - the corruption is
-    confined to individual file headers and does not touch the XML text itself.
+    Parses the tar archive that Certificate, CertificateAuthority, CRL and FormTemplate
+    return instead of XML: an Entities.xml holding the same Response envelope a normal Get
+    returns, describing every matching object, plus one file per object. Domain modules pass
+    the raw response bytes to this cmdlet instead of parsing the archive themselves. A
+    firmware defect can corrupt a file entry's tar header and make every entry after it
+    unreadable; this cmdlet does not throw on that - it returns every file read successfully
+    before the break and reports the truncation instead.
 
 .PARAMETER Bytes
     Required. The raw response body, exactly as received - never routed through a string or
@@ -2464,6 +2421,14 @@ function Invoke-SfosWebAdminRestRequest {
     chain broke before the end of the archive), and TruncatedAfter (the name of the last
     file entry read cleanly before the break, or $null if nothing broke or the very first
     entry was already unreadable).
+
+.NOTES
+    The firewall double-UTF8-encodes any non-ASCII byte inside a tar header's name field,
+    which shifts every later field and breaks the header checksum - every file after that
+    entry becomes unreachable through the tar structure, though its bytes are still present
+    in the response. Entities.xml is read independently of the block chain by scanning for
+    its own envelope, so object metadata stays available even when a file entry is
+    corrupted; only the affected object's own file content is lost.
 
 .EXAMPLE
     $inner = Get-Content .\get-certificateauthority.xml -Raw
@@ -2870,24 +2835,16 @@ function Invoke-SfosCliWebRequest {
     Opens a session on the Sophos Firewall's appliance CLI console and returns its context.
 
 .DESCRIPTION
-    Reaches the appliance's own text console - the same console an administrator reaches
-    through the "Console" entry of the web admin interface - by driving the two servlets
-    behind that screen. This is a third, separate access path alongside the XML management
-    API and the web admin interface: it carries CLI-only actions that neither of the other
-    two exposes, and it is undocumented, so it can change or break on any firmware update
-    without notice. Use it only for what genuinely has no equivalent in the XML API.
-
-    Only the 'admin' and 'support' accounts can open the console; any other account is
-    turned away. The console asks for the account password again after the session opens,
-    even though the caller already authenticated to reach the web admin interface - this
-    cmdlet answers that prompt itself and returns a session that is already sitting at the
-    console's first screen.
-
-    Close the returned session with Disconnect-SfosCliConsole once done with it. The console
-    session stays open on the appliance until it is closed or the firewall drops it on its
-    own, and every key sent through it reaches the live console exactly as if typed at a
-    physical terminal - including entries that reboot or shut down the appliance without a
-    further confirmation prompt.
+    Opens a session on the appliance's own text console - the same console reached through
+    the web admin interface's "Console" entry - by driving the servlets behind that screen.
+    This is an undocumented, firmware-bound path, separate from the XML management API and
+    the web admin interface, for CLI-only actions with no XML API equivalent; only the
+    'admin' and 'support' accounts can open it, every other account is turned away. The
+    console re-prompts for the account password once the session opens, which this cmdlet
+    answers itself, and returns a session already sitting at the console's first screen.
+    Close it with Disconnect-SfosCliConsole once done - every key sent through it reaches
+    the live console exactly as if typed at a physical terminal, including entries that
+    reboot or shut down the appliance with no further confirmation prompt.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -2929,6 +2886,11 @@ function Invoke-SfosCliWebRequest {
     System.Management.Automation.PSCustomObject. The console session, with the properties
     BaseUri, WebSession, Csrf, SkipCertificateCheck and Banner. Pass it to Send-SfosCliConsoleInput,
     Receive-SfosCliConsoleOutput and Disconnect-SfosCliConsole.
+
+.NOTES
+    The console session stays open on the appliance until it is closed with
+    Disconnect-SfosCliConsole or the firewall drops it on its own - always close a session
+    you opened.
 
 .EXAMPLE
     $cli = Connect-SfosCliConsole -Firewall '192.0.2.10' -Port 4444 -Username 'admin' -Password $securePw -SkipCertificateCheck
@@ -3043,14 +3005,12 @@ function Connect-SfosCliConsole {
     Sends one piece of input to an open Sophos Firewall CLI console session.
 
 .DESCRIPTION
-    Delivers exactly one input action to the console opened by Connect-SfosCliConsole:
-    either a string of printable text, delivered as a single action rather than one
-    character at a time, or one of a fixed set of named console keys. The console applies
-    the input immediately, the same as if it had been typed at a physical terminal; nothing
-    is returned, and the effect is only visible through Receive-SfosCliConsoleOutput. Because the
-    session sits at a live menu-driven console, sending an entry that has not been verified
-    can trigger a destructive action - such as a reboot or shutdown - with no further
-    confirmation from the console itself.
+    Delivers one input action to the console session opened by Connect-SfosCliConsole - a
+    string of printable text sent as a single action, or a fixed named console key - and
+    applies it immediately, exactly as if typed at a physical terminal. Nothing is returned;
+    the effect is only visible through Receive-SfosCliConsoleOutput. Because the session sits
+    at a live menu-driven console, sending an unverified entry can trigger a destructive
+    action, such as a reboot or shutdown, with no further confirmation.
 
 .PARAMETER CliSession
     Required. The console session context returned by Connect-SfosCliConsole.
@@ -3165,15 +3125,11 @@ function Send-SfosCliConsoleInput {
 
 .DESCRIPTION
     Polls the console session opened by Connect-SfosCliConsole for text the appliance has
-    produced since the last read, and returns it as a single string with the servlet's
-    filler characters removed. Without -Until, polling stops once two polls in a row come
-    back with nothing new - a reasonable point to assume the console has finished writing
-    for now. With -Until, polling continues until the text collected so far matches the
-    given pattern, which is the reliable way to wait for a specific prompt (for example the
-    main menu) rather than guessing how many empty polls mean "done". A poll that runs past
-    -TimeoutSeconds because the console is idle is not an error and is retried
-    automatically; supplying -Until together with a pattern that never appears keeps this
-    cmdlet waiting indefinitely, so choose the pattern carefully.
+    produced since the last read, and returns it as a single string with filler characters
+    removed. Without -Until, polling stops once two polls in a row return nothing new; with
+    -Until, polling continues until the collected text matches the given pattern, the
+    reliable way to wait for a specific prompt (for example the main menu). A poll that
+    times out while the console is idle is not an error and is retried automatically.
 
 .PARAMETER CliSession
     Required. The console session context returned by Connect-SfosCliConsole.
@@ -3195,6 +3151,10 @@ function Send-SfosCliConsoleInput {
 
 .OUTPUTS
     System.String. The output collected during this call.
+
+.NOTES
+    Supplying -Until together with a pattern that never appears keeps this cmdlet waiting
+    indefinitely - choose the pattern carefully.
 
 .EXAMPLE
     Receive-SfosCliConsoleOutput -CliSession $cli -Until 'console\x3E\s*$'

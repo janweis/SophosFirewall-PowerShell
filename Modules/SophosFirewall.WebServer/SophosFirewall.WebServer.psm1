@@ -109,14 +109,11 @@ function ConvertTo-SfosWebServerEntityXml {
     Retrieves Web Server (real server / backend) objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns Web Server objects (PROTECT > Web Server > Web Servers). A Web Server object
-    describes one backend real server behind the WAF: which host to forward to, on which
-    port and protocol, and the keep-alive/reuse behaviour of the connection to it. It is
-    referenced by name from a Protection Policy assignment on the firewall's web server
-    protection configuration.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Returns Web Server objects (PROTECT > Web Server > Web Servers), one per backend real
+    server published behind the WAF: the host and port it forwards to, and its keep-alive
+    and reuse settings. A Protection Policy references these objects by name. The cmdlet
+    only reads; it needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -260,16 +257,11 @@ function Get-SfosWebServer {
     Creates a Web Server (real server / backend) object on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a Web Server object describing one backend real server behind the WAF.
-
-    HostName must be the name of an existing IPHost or FQDNHost object on the firewall, not
-    a raw IP address or FQDN text - the firewall rejects a literal address with
-    "Configuration parameters validation failed" against /RealServers/Host. Create the host
-    object first (for example with New-SfosIPHost from SophosFirewall.HostsAndServices) and
-    pass its name here.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Web Server area.
+    Creates a Web Server object describing one backend real server behind the WAF. HostName
+    must reference an existing IPHost or FQDNHost object rather than a raw address; see
+    NOTES. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Web Server
+    area.
 
 .PARAMETER Name
     Required. Name of the object, 1 to 60 characters, no commas.
@@ -336,6 +328,12 @@ function Get-SfosWebServer {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    HostName must be the name of an existing IPHost or FQDNHost object, not a raw IP address
+    or FQDN text; the firewall rejects a literal address with "Configuration parameters
+    validation failed" against /RealServers/Host. Create the host object first (for example
+    with New-SfosIPHost from SophosFirewall.HostsAndServices) and pass its name here.
 
 .EXAMPLE
     New-SfosWebServer -Name 'IntranetServer' -HostName 'IntranetServerHost' -PortNumber 8080 -WhatIf
@@ -867,18 +865,11 @@ function ConvertTo-SfosWebServerProtectionPolicyEntityXml {
 
 .DESCRIPTION
     Returns Web Server Protection Policy objects (PROTECT > Web Server > Protection
-    Policies). A protection policy groups the WAF checks (form hardening, static URL
-    hardening, antivirus scanning, bad-reputation blocking, request size limit and the
-    generic threat filter with its paranoia level) applied to traffic for a real server.
-
-    RequestSizeLimit is stored on the wire in bytes even though the web admin and the value
-    the caller sends are in megabytes: this cmdlet returns both RequestSizeLimitBytes (the
-    raw wire value) and RequestSizeLimitMB (RequestSizeLimitBytes / 1MB) so a round trip
-    through Set-SfosWebServerProtectionPolicy stays stable. Megabytes is a different,
-    unrelated field (the antivirus scan size limit) and is never converted.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Policies), each grouping the WAF checks - form and static URL hardening, antivirus
+    scanning, bad-reputation blocking, request size limit and the threat filter - applied to
+    traffic for a real server. RequestSizeLimit and Megabytes are reported in different
+    units; see NOTES. The cmdlet only reads; it needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. Sent to the
@@ -934,6 +925,13 @@ function ConvertTo-SfosWebServerProtectionPolicyEntityXml {
     The firewall ships 6 built-in policies (Exchange AutoDiscover, Exchange General,
     Microsoft Lync, Exchange Outlook Anywhere, Microsoft RDG, Microsoft RD Web). Treat them
     as read-only; Set-SfosWebServerProtectionPolicy does not warn before overwriting one.
+
+.NOTES
+    RequestSizeLimit is stored on the wire in bytes even though the web admin and the value
+    the caller sends are in megabytes. This cmdlet returns both RequestSizeLimitBytes (the
+    raw wire value) and RequestSizeLimitMB (RequestSizeLimitBytes / 1MB) so a round trip
+    through Set-SfosWebServerProtectionPolicy stays stable. Megabytes is a different,
+    unrelated field (the antivirus scan size limit) and is never converted.
 
 .EXAMPLE
     Get-SfosWebServerProtectionPolicy
@@ -1348,19 +1346,10 @@ function New-SfosWebServerProtectionPolicy {
 
 .DESCRIPTION
     Updates a Web Server Protection Policy. You can supply the target name directly or
-    through the pipeline. The firewall replaces the whole object on update; this cmdlet reads
-    the current object first and keeps whatever the caller does not explicitly pass -
-    including the EntryURLList, SkipFilterRules and ThreatFilters lists, which are otherwise
-    cleared by an update that omits them.
-
-    -RequestSizeLimitMB is given in megabytes and converted to the bytes the wire stores; if
-    omitted, the existing byte value is kept unconverted, so repeated updates that do not
-    touch this field cannot drift. -Megabytes (the antivirus scan size limit) is unrelated
-    and never converted.
-
-    The firewall built-in policies (Exchange AutoDiscover, Exchange General, Microsoft Lync,
-    Exchange Outlook Anywhere, Microsoft RDG, Microsoft RD Web) have no write protection;
-    this cmdlet overwrites one without a warning from the firewall.
+    through the pipeline; the firewall replaces the whole object on update, so this cmdlet
+    reads the current object first and keeps whatever the caller does not explicitly pass.
+    RequestSizeLimitMB and Megabytes use different units, and the firewall's built-in
+    policies have no write protection against this cmdlet; see NOTES.
 
 .PARAMETER Name
     Required. Name of the target policy.
@@ -1472,6 +1461,19 @@ function New-SfosWebServerProtectionPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update,
     or if the named object does not exist.
+
+.NOTES
+    The firewall replaces the whole object on update, including the EntryURLList,
+    SkipFilterRules and ThreatFilters lists - an update that omits them clears them, which is
+    why this cmdlet always reads the current object first.
+
+    RequestSizeLimitMB is converted to the bytes the wire stores; if omitted, the existing
+    byte value is kept unconverted so repeated updates cannot drift. Megabytes (the antivirus
+    scan size limit) is a different, unrelated field and is never converted.
+
+    The firewall built-in policies (Exchange AutoDiscover, Exchange General, Microsoft Lync,
+    Exchange Outlook Anywhere, Microsoft RDG, Microsoft RD Web) have no write protection;
+    this cmdlet overwrites one without a warning from the firewall.
 
 .EXAMPLE
     Set-SfosWebServerProtectionPolicy -Name 'IntranetProtection' -Mode Monitor -WhatIf
@@ -2057,16 +2059,10 @@ function Get-SfosWebServerAuthenticationPolicy {
 .DESCRIPTION
     Creates an authentication policy for a reverse-authentication virtual web server. Choose
     -VirtualWebserverMode Basic for a plain HTTP Basic prompt, or Form for a login form backed
-    by a FormTemplate object.
-
-    -FrontendRealm is required by the firewall even though the operation's own documentation
-    page does not mention it; a create without it is rejected with a 501 naming
-    /ReverseAuthentication/FrontendRealm as invalid. The web admin generates a random value
-    for it; this cmdlet requires the caller to supply one instead.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for Web Server authentication
-    policies.
+    by a FormTemplate object. -FrontendRealm is an undocumented but mandatory field; see
+    NOTES. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for Web Server
+    authentication policies.
 
 .PARAMETER Name
     Required. Name of the policy, 1 to 60 characters, no commas.
@@ -2169,6 +2165,12 @@ function Get-SfosWebServerAuthenticationPolicy {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    -FrontendRealm is required by the firewall even though the operation's own documentation
+    page does not mention it; a create without it is rejected with a 501 naming
+    /ReverseAuthentication/FrontendRealm as invalid. The web admin generates a random value
+    for it; this cmdlet requires the caller to supply one instead.
 
 .EXAMPLE
     New-SfosWebServerAuthenticationPolicy -Name 'IntranetAuth' -VirtualWebserverMode Basic -FrontendRealm 'intranetrealm' -BasicPrompt 'Please sign in.' -RealWebserverMode Basic -UsernameAffix Basic -WhatIf
@@ -2763,24 +2765,10 @@ function Test-SfosWebServerAuthenticationTemplatePresent {
 .DESCRIPTION
     Returns Web Server (WAF) authentication template objects (PROTECT > Web Server >
     Authentication Template). A FormTemplate object is the HTML login form (and its CSS
-    asset) a Form-mode ReverseAuthentication policy shows to the client.
-
-    This entity does not answer a matching Get with XML. The firewall instead answers with a
-    tar archive (Content-Type application/octet-stream) containing the template's HTML file,
-    its asset file(s), and an internal Entities.xml with the object's Name, Description,
-    Template and Assets fields - the module does not extract or parse this archive, and
-    returns it to the caller as raw bytes to extract with any tar-capable tool. Only a Get
-    that matches nothing answers with regular XML ("No. of records Zero."), which this
-    cmdlet turns into an empty array.
-
-    Whether the -NameLike filter narrows the returned archive to just the matching
-    template(s), or the firewall always returns every FormTemplate object in one archive
-    once any name matches, was not measurable in the lab - only one FormTemplate object
-    ("Default Template") exists there. A nonexistent name is confirmed to correctly answer
-    with the "no records" XML rather than the full archive.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    asset) a Form-mode ReverseAuthentication policy shows to the client. The firewall
+    answers a matching Get with a raw tar archive rather than parsed fields; see NOTES. The
+    cmdlet only reads; it needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Sent to the firewall as a substring filter. If omitted, every FormTemplate
@@ -2820,6 +2808,21 @@ function Test-SfosWebServerAuthenticationTemplatePresent {
     System.Management.Automation.PSCustomObject with the properties RawContent (the tar
     archive as a byte array) and ContentType, when at least one template matches. An empty
     array when nothing matches.
+
+.NOTES
+    This entity does not answer a matching Get with XML. The firewall instead answers with a
+    tar archive (Content-Type application/octet-stream) containing the template's HTML file,
+    its asset file(s), and an internal Entities.xml with the object's Name, Description,
+    Template and Assets fields - the module does not extract or parse this archive and
+    returns it to the caller as raw bytes to extract with any tar-capable tool. Only a Get
+    that matches nothing answers with regular XML ("No. of records Zero."), which this
+    cmdlet turns into an empty array.
+
+    Whether the -NameLike filter narrows the returned archive to just the matching
+    template(s), or the firewall always returns every FormTemplate object in one archive once
+    any name matches, was not measurable in the lab - only one FormTemplate object ("Default
+    Template") exists there. A nonexistent name is confirmed to correctly answer with the "no
+    records" XML rather than the full archive.
 
 .EXAMPLE
     Get-SfosWebServerAuthenticationTemplate -NameLike 'Default'
@@ -2899,16 +2902,10 @@ function Get-SfosWebServerAuthenticationTemplate {
 
 .DESCRIPTION
     Uploads an HTML login form as a new FormTemplate object (PROTECT > Web Server >
-    Authentication Template). This is a true multipart file upload, not a text-only API
-    call: the request XML only references the file by name, the file itself travels as a
-    separate part of the same request. -TemplateFile is checked for existence before
-    anything is sent.
-
-    Content the firewall stores in a template is not returned unchanged: any byte 0x80 or
-    higher comes back corrupted on a later Get, independent of the upload transport - a
-    defect in FormTemplate's own tar export on the firmware this was measured against.
-    Plain-ASCII HTML round-trips correctly; text with accented characters, curly quotes,
-    or other non-ASCII content does not.
+    Authentication Template). This is a true multipart file upload: the request XML only
+    references the file by name, and the file itself travels as a separate part of the same
+    request. -TemplateFile is checked for existence before anything is sent. Content read
+    back from the firewall is not byte-for-byte identical to what was uploaded; see NOTES.
 
 .PARAMETER Name
     Required. Name for the new template.
@@ -2960,6 +2957,13 @@ function Get-SfosWebServerAuthenticationTemplate {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if a local file is missing or the
     firewall rejects the upload, for example if a template of that name already exists.
+
+.NOTES
+    Content the firewall stores in a template is not returned unchanged: any byte 0x80 or
+    higher comes back corrupted on a later Get, independent of the upload transport - a
+    defect in FormTemplate's own tar export on the firmware this was measured against.
+    Plain-ASCII HTML round-trips correctly; text with accented characters, curly quotes, or
+    other non-ASCII content does not.
 
 .EXAMPLE
     New-SfosWebServerAuthenticationTemplate -Name 'CustomLoginForm' -TemplateFile 'C:\Templates\login.html'
@@ -3055,14 +3059,9 @@ function New-SfosWebServerAuthenticationTemplate {
 
 .DESCRIPTION
     Replaces the HTML template of an existing FormTemplate object. -TemplateFile and every
-    -AssetFile path is checked for existence before anything is sent.
-
-    The usual read-modify-write rule this suite otherwise applies to every Set-* cmdlet
-    does not work here: a Get on this entity answers with a tar archive, not a field set,
-    so there is nothing to read back and merge. An update is a straight replacement of the
-    uploaded template, not a partial change. Documenting that plainly, rather than
-    pretending to preserve fields this cmdlet cannot see, is the same choice already made
-    for the raw Get output above.
+    -AssetFile path is checked for existence before anything is sent. This entity cannot use
+    the usual read-modify-write pattern; see NOTES for why an update is always a full
+    replacement.
 
 .PARAMETER Name
     Required. Name of the template to update.
@@ -3111,6 +3110,12 @@ function New-SfosWebServerAuthenticationTemplate {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the named template does not
     exist, if a local file is missing, or if the firewall rejects the upload.
+
+.NOTES
+    The usual read-modify-write rule this suite otherwise applies to every Set-* cmdlet does
+    not work here: a Get on this entity answers with a tar archive, not a field set, so there
+    is nothing to read back and merge. An update is a straight replacement of the uploaded
+    template, not a partial change.
 
 .EXAMPLE
     Set-SfosWebServerAuthenticationTemplate -Name 'CustomLoginForm' -TemplateFile 'C:\Templates\login-v2.html' -WhatIf
@@ -3213,14 +3218,11 @@ function Set-SfosWebServerAuthenticationTemplate {
     Removes a Web Server authentication template from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes a FormTemplate object. The firewall answers every removal with a plain 200,
-    whether or not it performed one - a name that never existed is reported as removed, and
-    on the tested firmware an existing template is reported as removed and is still there
-    afterwards. This cmdlet does not trust that response. It checks for the object's
-    existence before sending the Remove, so a nonexistent name fails with a clear error
-    instead of a false success, and reads the object back afterwards, throwing if it is
-    still present. Where the firewall refuses to remove a template, the web admin console
-    is the remaining way to do it.
+    Removes a FormTemplate object. The firewall answers every removal with a plain 200
+    regardless of whether it actually removed anything; see NOTES. This cmdlet checks for
+    the object's existence before sending the Remove and reads it back afterwards to confirm
+    it is actually gone, rather than trusting the firewall's response. Where the firewall
+    refuses to remove a template, the web admin console is the remaining way to do it.
 
 .PARAMETER Name
     Required. Name of the template to remove.
@@ -3259,6 +3261,14 @@ function Set-SfosWebServerAuthenticationTemplate {
     None. The cmdlet writes no output and raises an error if the named template does not
     exist, if the firewall rejects the removal, or if the object is still present after a
     reported success.
+
+.NOTES
+    The firewall answers every removal of a FormTemplate with a plain 200, whether or not it
+    performed one - a name that never existed is reported as removed, and on the tested
+    firmware an existing template is reported as removed and is still there afterwards. This
+    cmdlet does not trust that response: it checks for the object's existence before sending
+    the Remove, so a nonexistent name fails with a clear error instead of a false success, and
+    it reads the object back afterwards, throwing if it is still present.
 
 .EXAMPLE
     Remove-SfosWebServerAuthenticationTemplate -Name 'CustomLoginForm' -WhatIf
@@ -3466,12 +3476,8 @@ function Get-SfosWebServerSlowHTTPProtectionSettings {
 .DESCRIPTION
     Changes the slow HTTP (Slowloris-style) protection settings singleton. The cmdlet reads
     the current settings first and sends them back complete, so a field you do not pass keeps
-    its current value - the firewall replaces this whole object on every update, and an
-    incomplete write has been observed elsewhere in this API to silently clear unrelated
-    fields.
-
-    NetworkExceptionHost is a full replace, not append-only: sending an empty array after a
-    populated list actually clears it (measured), unlike some other list fields in this API.
+    its current value; see NOTES for why. NetworkExceptionHost is a full replace, not
+    append-only - passing an empty array actually clears the exception list.
 
 .PARAMETER RequestHeaderTimeoutEnabled
     Optional. Enable or Disable. If omitted, the current value is kept.
@@ -3521,6 +3527,14 @@ function Get-SfosWebServerSlowHTTPProtectionSettings {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    The firewall replaces this whole object on every update, and an incomplete write has
+    been observed elsewhere in this API to silently clear unrelated fields - the cmdlet
+    always reads the current settings first and sends them back complete for that reason.
+
+    NetworkExceptionHost is a full replace, not append-only: sending an empty array after a
+    populated list actually clears it (measured), unlike some other list fields in this API.
 
 .EXAMPLE
     Set-SfosWebServerSlowHTTPProtectionSettings -RequestHeaderTimeoutSoftLimit 10 -WhatIf

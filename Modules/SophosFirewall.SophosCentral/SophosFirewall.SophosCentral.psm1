@@ -52,21 +52,11 @@
     Retrieves the Sophos Central cloud management settings from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the four switches that control how this firewall works with Sophos Central:
-    whether configuration backups are sent to Sophos Central, how the firewall joined
-    Sophos Central, whether centralized reporting is on, and whether the firewall is managed
-    from Sophos Central. There is exactly one instance of this object per firewall, held
-    under the wire element EnableCloudCentralManagement - despite the name, it is a settings
-    object, not a command. The cmdlet only reads; nothing on the firewall is changed. It
-    needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly.
-
-    This cmdlet does not reveal whether the firewall is actually registered with a Sophos
-    Central tenant. Registration and these four switches are
-    independent according to Sophos: turning a switch off does not end the registration, and
-    a switch can read Enable without a registration ever having been confirmed. Check the
-    Sophos Central status in the web admin console (menu Sophos Central) for the actual
-    registration state.
+    Reads the four settings under EnableCloudCentralManagement: whether the firewall is
+    managed from Sophos Central, uses Sophos Central for centralized reporting, sends
+    configuration backups there, and how it joined the tenant. Read-only; needs a
+    connection from Connect-SfosFirewall. Despite the wire element's name this is a
+    settings object, not a command that triggers anything.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -108,6 +98,12 @@
     read Enable or Disable, but can also read the undocumented value WaitingForApproval while
     a service that was just switched on is waiting for a super admin to confirm it in the
     Sophos Central console. Returns System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    Does not reveal whether the firewall is actually registered with Sophos Central - these
+    switches read independently of the registration state, so CMStatus can read Enable
+    without a registration ever having been confirmed. Check the Sophos Central status in
+    the web admin console instead.
 
 .EXAMPLE
     Get-SfosCentralManagement
@@ -176,36 +172,15 @@ function Get-SfosCentralManagement {
     Updates the Sophos Central cloud management settings on a Sophos Firewall.
 
 .DESCRIPTION
-    Updates the four EnableCloudCentralManagement switches. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-    account with permission to change Sophos Central settings. The cmdlet reads the current
-    settings first and resends every field, overriding only what you explicitly pass, so
-    fields you do not pass keep their current value.
-
-    FWBackup depends on CMStatus, matching the web admin console, where the configuration
-    backup checkbox sits nested under the "Manage from Sophos Central" checkbox. This
-    cmdlet refuses to set FWBackup to BackupEnable while CMStatus (whether passed explicitly
-    or read back from the firewall) resolves to Disable, and throws instead of sending a
-    combination the firewall's own web admin console cannot produce.
-
-    Switching UseCentralReporting or CMStatus off takes effect immediately. Switching either
-    back on is accepted by the firewall and reported as a success, but has no effect until a
-    super admin confirms the service in the Sophos Central console with Accept services -
-    turning a service back on is not something this cmdlet, or the API behind it, can
-    complete on its own. After every update the cmdlet reads the settings back: a field that
-    still shows its previous value throws, naming the field and the Sophos Central console
-    step it is waiting on; a field that shows the undocumented value WaitingForApproval
-    produces a warning instead, because that outcome means the request was accepted and is
-    pending, not that it failed silently.
-
-    This cmdlet changes only EnableCloudCentralManagement. It does not register or
-    unregister the firewall with Sophos Central, and switching CMStatus to Disable does not
-    end an existing registration.
+    Updates the four EnableCloudCentralManagement switches. Reads the current settings
+    first and resends every field, so anything not passed keeps its value. Needs a
+    connection from Connect-SfosFirewall and an account permitted to change Sophos
+    Central settings.
 
 .PARAMETER FWBackup
     Optional. Whether configuration backups are sent to Sophos Central: BackupEnable or
     BackupDisable. Corresponds to "Send configuration backup to Sophos Central" in the web
-    admin console. Requires CMStatus to resolve to Enable - see the description. If omitted,
+    admin console. Requires CMStatus to resolve to Enable - see the notes. If omitted,
     the current value is kept.
 
 .PARAMETER JoinMethod
@@ -218,13 +193,13 @@ function Get-SfosCentralManagement {
     Optional. Whether centralized reporting in Sophos Central is on: Enable or Disable.
     Corresponds to "Use Sophos Central reporting" in the web admin console. Switching this to
     Enable is accepted by the firewall but not completed by this cmdlet alone - see the
-    description. If omitted, the current value is kept.
+    notes. If omitted, the current value is kept.
 
 .PARAMETER CMStatus
     Optional. Whether the firewall is managed from Sophos Central: Enable or Disable.
     Corresponds to "Use Sophos Central management" in the web admin console. Switching this
     to Enable is accepted by the firewall but not completed by this cmdlet alone - see the
-    description. If omitted, the current value is kept.
+    notes. If omitted, the current value is kept.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -259,7 +234,19 @@ function Get-SfosCentralManagement {
 .OUTPUTS
     None. The cmdlet writes no output. It throws if the firewall rejects the update, and
     also if the firewall reports success but a requested change to UseCentralReporting or
-    CMStatus was not applied - see the description.
+    CMStatus was not applied - see the notes.
+
+.NOTES
+    Switching a service off takes effect immediately. Switching one back on is reported
+    as success but stays pending until a super admin runs Accept services in the Sophos
+    Central console - the cmdlet reads the settings back and throws when a field still
+    shows its old value, and warns on the undocumented value WaitingForApproval.
+
+    FWBackup requires CMStatus Enable; the cmdlet refuses the combination the web admin
+    console cannot produce either.
+
+    Registration is out of scope - this cmdlet neither registers nor unregisters the
+    firewall, and CMStatus Disable does not end an existing registration.
 
 .EXAMPLE
     Set-SfosCentralManagement -CMStatus Disable -WhatIf
@@ -409,18 +396,11 @@ function Set-SfosCentralManagement {
     Retrieves the Synchronized Security settings of a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the Security Heartbeat and Synchronized Application Control settings configured
-    under SYSTEM > Sophos Central > Synchronized Security: whether Security Heartbeat is on,
-    the zones excluded from the heartbeat check, whether Synchronized Application Control is
-    on, and how many months of application usage data the firewall keeps before purging it.
-
-    These settings are not part of the documented XML management API. They are read through
-    the web admin interface's own JSON REST endpoint (/synchronized-security/settings), the
-    same call the web admin console itself makes. This interface is undocumented by the
-    vendor and can change or break on a firmware update without notice. The cmdlet needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission. It only reads; nothing on the
-    firewall is changed.
+    Reads the Security Heartbeat and Synchronized Application Control settings under
+    SYSTEM > Sophos Central > Synchronized Security: whether each is on, the zones
+    excluded from the heartbeat check, and how many months of application usage data the
+    firewall keeps before purging it. Read-only; needs a connection from
+    Connect-SfosFirewall and an account with administrative permission.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -463,6 +443,12 @@ function Set-SfosCentralManagement {
     heartbeat check, empty when none are configured), SyncAppControlEnabled (bool),
     AppsCleanupTimeframe (int - months of application usage data retained; 0 means the
     automatic cleanup is off) and UpdatedAt (datetime, UTC).
+
+.NOTES
+    Not part of the documented XML management API. Read through the web admin
+    interface's own JSON REST endpoint (/synchronized-security/settings), the same call
+    the web admin console itself makes; this interface is undocumented by the vendor and
+    can change or break on a firmware update without notice.
 
 .EXAMPLE
     Get-SfosSynchronizedSecurity
@@ -546,29 +532,11 @@ function Get-SfosSynchronizedSecurity {
     Updates the Synchronized Security settings of a Sophos Firewall.
 
 .DESCRIPTION
-    Changes the Security Heartbeat and Synchronized Application Control settings under
-    SYSTEM > Sophos Central > Synchronized Security. The cmdlet reads the current settings
-    first and resends the complete object, overriding only what you explicitly pass - a
-    field you do not pass keeps its current value. At least one functional parameter is
-    required; the cmdlet throws without contacting the firewall if none is supplied.
-
-    HeartbeatEnabled switches Security Heartbeat: while on, the firewall exchanges health
-    status with Sophos Central-managed endpoints and can use that status in firewall rules.
-    Switching it off removes that signal from every rule that depends on it.
-    RestrictedZone lists the zones excluded from the heartbeat requirement (for example a
-    zone with no managed endpoints). SyncAppControlEnabled switches Synchronized (Enhanced)
-    Application Control, which classifies traffic using application data reported by
-    managed endpoints; switching it off reverts affected traffic to standard application
-    detection. AppsCleanupTimeframe is the number of months of that application usage data
-    the firewall keeps before deleting it; 0 turns the automatic cleanup off.
-
-    This setting is not part of the documented XML management API. It is written through the
-    web admin interface's own JSON REST endpoint (/synchronized-security/settings), the same
-    call the web admin console itself makes. This interface is undocumented by the vendor and
-    can change or break on a firmware update without notice. The cmdlet needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
-    an account with administrative permission. After the write, the cmdlet reads the settings
-    back and throws if a requested value did not take effect.
+    Updates the Security Heartbeat and Synchronized Application Control settings under
+    SYSTEM > Sophos Central > Synchronized Security. Reads the current settings first and
+    resends the complete object, so anything not passed keeps its value; at least one
+    functional parameter is required. Needs a connection from Connect-SfosFirewall and an
+    account with administrative permission.
 
 .PARAMETER HeartbeatEnabled
     Optional. Whether Security Heartbeat is on. If omitted, the current value is kept.
@@ -624,6 +592,22 @@ function Get-SfosSynchronizedSecurity {
 .OUTPUTS
     None. The cmdlet writes no output. It throws if the firewall rejects the update, and
     also if the firewall reports success but a requested value was not applied.
+
+.NOTES
+    Not part of the documented XML management API. Written through the web admin
+    interface's own JSON REST endpoint (/synchronized-security/settings), the same call
+    the web admin console itself makes; this interface is undocumented by the vendor and
+    can change or break on a firmware update without notice.
+
+    HeartbeatEnabled controls whether the firewall exchanges health status with Sophos
+    Central-managed endpoints for use in firewall rules; switching it off removes that
+    signal from every rule that depends on it. SyncAppControlEnabled controls Synchronized
+    Application Control, which classifies traffic using data reported by managed
+    endpoints; switching it off reverts affected traffic to standard application
+    detection.
+
+    After the write, the cmdlet reads the settings back and throws if a requested value
+    did not take effect.
 
 .EXAMPLE
     Set-SfosSynchronizedSecurity -SyncAppControlEnabled $true -WhatIf

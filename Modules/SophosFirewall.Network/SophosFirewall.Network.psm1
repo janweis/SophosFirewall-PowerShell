@@ -829,19 +829,10 @@ function Get-SfosInterface {
 .DESCRIPTION
     Changes the settings of a physical port: zone, admin status, MTU, link settings, IPv4 and
     IPv6 configuration, and the MSS override. Interfaces cannot be created or removed through
-    the API; only an update is possible.
-
-    The cmdlet reads the current interface first and sends every field back. Fields you do not
-    pass keep their current value; IPv4Configuration, IPv6Configuration and MSS are always
-    resent as complete objects, so a change to a single field such as -MTU does not drop the
+    the API; only an update is possible. The cmdlet reads the current interface first and
+    sends every field back, so a change to a single field such as -MTU does not drop the
     interface's IP assignment. It needs an open connection from Connect-SfosFirewall, or the
     connection parameters supplied directly.
-
-    Changing the zone, IPv4 or IPv6 configuration of the interface that currently carries the
-    management or API connection can make the firewall unreachable over the network. There is
-    then no way to undo the change remotely; recovery needs local access to the appliance.
-    Check the current configuration with Get-SfosInterface first, and use -WhatIf to preview
-    the call.
 
 .PARAMETER Hardware
     Required. Physical port name identifying the interface to update, for example 'Port1'.
@@ -932,6 +923,17 @@ function Get-SfosInterface {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    Fields not passed keep their current value; IPv4Configuration, IPv6Configuration and MSS
+    are always resent as complete objects so a single-field change such as -MTU does not drop
+    the interface's IP assignment.
+
+    Changing the zone, IPv4 or IPv6 configuration of the interface that currently carries the
+    management or API connection can make the firewall unreachable over the network, with no
+    way to undo the change remotely; recovery then needs local access to the appliance. Check
+    the current configuration with Get-SfosInterface first, and use -WhatIf to preview the
+    call.
 
 .EXAMPLE
     Set-SfosInterface -Hardware 'Port1' -MTU 9000 -WhatIf
@@ -1066,17 +1068,11 @@ function Set-SfosInterface {
 
 .DESCRIPTION
     Returns the per-interface connection state shown on the web admin console's dashboard
-    interface widget: whether an interface is connected, its negotiated speed and duplex mode
-    where the appliance reports them, its MAC address and MTU. This complements
-    Get-SfosInterface, which reads an interface's configured settings through the XML API -
-    Get-SfosInterfaceStatus reads its current link state instead, and covers every interface the
-    dashboard shows, including virtual and internal ones Get-SfosInterface does not return (for
-    example GuestAP or dummy0). The data does not come from the Sophos Firewall XML API: it is
-    read through the appliance's undocumented web admin console interface, the same one the
-    console itself uses to build its dashboard. Because the vendor does not document this
-    interface, it can change or break on a firmware update without notice. The cmdlet only
-    reads; nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly.
+    interface widget: whether an interface is connected, its negotiated speed and duplex mode,
+    MAC address and MTU. It complements Get-SfosInterface, which reads configured settings
+    through the XML API, and also covers virtual and internal interfaces Get-SfosInterface does
+    not return. The cmdlet only reads; nothing on the firewall is changed. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -1124,6 +1120,13 @@ function Set-SfosInterface {
     none), Duplex ([string], "Full Duplex" or "Half Duplex" parsed out of Status, or $null when
     the text carries none), and Mtu ([int], or $null when the appliance did not report a numeric
     value). Returns an empty array, never $null, if the appliance reports no interfaces.
+
+.NOTES
+    The data comes from the appliance's undocumented web admin console interface, the same
+    one that builds the dashboard - not the documented XML API. Because the interface is
+    undocumented, it can change or break with a firmware update without notice. Virtual and
+    internal interfaces such as GuestAP or dummy0 have no Get-SfosInterface counterpart and are
+    still listed here.
 
 .EXAMPLE
     Get-SfosInterfaceStatus | Where-Object { -not $_.Connected }
@@ -1913,13 +1916,11 @@ function Set-SfosVLAN {
     Removes a VLAN sub-interface from a Sophos Firewall.
 
 .DESCRIPTION
-    Deletes a VLAN sub-interface. The firewall only accepts the computed hardware value
-    (interface and VLAN ID combined, for example 'Port1.100') as the deletion key; addressing
-    a VLAN by name, or by interface and VLAN ID as separate fields, answers success without
-    deleting anything. This cmdlet resolves the hardware value through Get-SfosVLAN first,
-    then re-reads the object after the removal and throws if it is still present, rather than
-    trusting the response alone. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly, and an account with administrative permission.
+    Deletes a VLAN sub-interface, identified by its physical carrier port and VLAN tag. The
+    cmdlet resolves the actual deletion key and confirms afterwards that the object is gone,
+    rather than trusting the response alone. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    administrative permission.
 
 .PARAMETER Interface
     Required. Physical carrier port of the VLAN to remove, for example 'Port1'. Accepts
@@ -1962,6 +1963,13 @@ function Set-SfosVLAN {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if removal fails, including when the
     firewall reports success but the object is still present.
+
+.NOTES
+    The firewall only accepts the computed hardware value (interface and VLAN ID combined, for
+    example 'Port1.100') as the deletion key; addressing a VLAN by name, or by interface and
+    VLAN ID as separate fields, answers success without deleting anything. This cmdlet resolves
+    the hardware value through Get-SfosVLAN first, then re-reads the object after the removal
+    and throws if it is still present.
 
 .EXAMPLE
     Get-SfosVLAN -NameLike 'DMZ-VLAN' | Remove-SfosVLAN -WhatIf
@@ -2413,12 +2421,6 @@ function Get-SfosLAG {
     interface. It needs an open connection from Connect-SfosFirewall, or the connection
     parameters supplied directly, and an account with administrative permission.
 
-    A physical port loses its own IP configuration as soon as it becomes a member of a LAG. If
-    the port is currently carrying production traffic, including the management or API
-    connection, that traffic is interrupted, and the port's previous configuration has to be
-    rebuilt by hand afterward; it is not restored automatically when the port is removed from
-    the LAG.
-
 .PARAMETER Hardware
     Required. Name for the LAG interface, up to 10 characters.
 
@@ -2494,6 +2496,13 @@ function Get-SfosLAG {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    A physical port loses its own IP configuration as soon as it becomes a member of a LAG. If
+    the port is currently carrying production traffic, including the management or API
+    connection, that traffic is interrupted, and the port's previous configuration has to be
+    rebuilt by hand afterward; it is not restored automatically when the port is removed from
+    the LAG.
 
 .EXAMPLE
     New-SfosLAG -Hardware 'LAG1' -MemberInterface 'Port4', 'Port5' -Mode 'ActiveBackup' -NetworkZone 'LAN' -WhatIf
@@ -3320,11 +3329,6 @@ function Get-SfosBridgePair {
     connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
     an account with administrative permission.
 
-    A bridge pair needs two or more free member ports. A member port loses its own IP
-    configuration once it joins the bridge; if it is currently carrying production traffic,
-    including the management or API connection, that traffic is interrupted, and the port's
-    previous configuration has to be rebuilt by hand afterward.
-
 .PARAMETER Hardware
     Required. Name for the bridge pair interface, up to 10 characters.
 
@@ -3381,6 +3385,12 @@ function Get-SfosBridgePair {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    A bridge pair needs two or more free member ports. A member port loses its own IP
+    configuration once it joins the bridge; if it is currently carrying production traffic,
+    including the management or API connection, that traffic is interrupted, and the port's
+    previous configuration has to be rebuilt by hand afterward.
 
 .EXAMPLE
     New-SfosBridgePair -Hardware 'Bridge1' -MemberInterface 'Port4', 'Port5' -MemberZone 'LAN', 'DMZ' -WhatIf
@@ -8893,12 +8903,7 @@ function Get-SfosZone {
     Adds a Zone object: a logical grouping of physical interfaces and ports, with its own
     ApplianceAccess settings. It needs an open connection from Connect-SfosFirewall, or the
     connection parameters supplied directly, and an account with administrative permission.
-
-    The zone that carries the current management or API connection also carries the
-    ApplianceAccess flags that allow that connection to reach the firewall at all. Creating a
-    zone itself does not change an existing zone, but reusing the same ApplianceAccess shape
-    later in Set-SfosZone on that zone can remove the reachability of your own session; see
-    Set-SfosZone before changing an existing zone's access.
+    Creating a zone itself does not change an existing zone or its reachability.
 
 .PARAMETER Name
     Required. Name to identify the zone. The first character must be alphanumeric and not a
@@ -8947,6 +8952,12 @@ function Get-SfosZone {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    The zone that carries the current management or API connection also carries the
+    ApplianceAccess flags that allow that connection to reach the firewall at all. Reusing the
+    same ApplianceAccess shape later in Set-SfosZone on that zone can remove the reachability
+    of your own session; see Set-SfosZone before changing an existing zone's access.
 
 .EXAMPLE
     New-SfosZone -Name 'Extranet' -Type DMZ -WhatIf
@@ -9042,12 +9053,6 @@ function New-SfosZone {
     connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
     an account with administrative permission.
 
-    If the zone you update carries the current management or API connection, changing its
-    ApplianceAccess settings, for example disabling HTTPS or SSH, can make the firewall
-    unreachable over the network. There is then no way to undo the change remotely; recovery
-    needs local access to the appliance. Check the current settings with Get-SfosZone first,
-    and use -WhatIf to preview the call.
-
 .PARAMETER Name
     Required. Name of the zone to update. Accepts pipeline input by property name.
 
@@ -9095,6 +9100,13 @@ function New-SfosZone {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    If the zone you update carries the current management or API connection, changing its
+    ApplianceAccess settings, for example disabling HTTPS or SSH, can make the firewall
+    unreachable over the network, with no way to undo the change remotely; recovery then needs
+    local access to the appliance. Check the current settings with Get-SfosZone first, and use
+    -WhatIf to preview the call.
 
 .EXAMPLE
     Set-SfosZone -Name 'Extranet' -Description 'Partner extranet' -WhatIf
@@ -10445,14 +10457,9 @@ function New-SfosStaticARP {
     Changes the MAC address, interface, IP family or trusted-MAC setting of an existing
     StaticARP entry, identified by its IP address. There is no in-place update for this
     entity, so the cmdlet removes the existing entry and recreates it with the merged field
-    values; fields you do not pass keep their current value. The IP address itself, the
-    entry's key, cannot be changed; remove the old entry and create a new one instead. It
-    needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission.
-
-    The entry does not exist for a brief moment between the removal and the recreate. If the
-    recreate step fails after the removal succeeded, the mapping is gone until it is created
-    again by hand.
+    values; fields you do not pass keep their current value. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    administrative permission.
 
 .PARAMETER IPAddress
     Required. IP address identifying the entry to change. Accepts pipeline input by value and
@@ -10504,6 +10511,12 @@ function New-SfosStaticARP {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the removal or the recreate step
     fails.
+
+.NOTES
+    The IP address itself, the entry's key, cannot be changed; remove the old entry and create
+    a new one instead. The entry does not exist for a brief moment between the removal and the
+    recreate; if the recreate step fails after the removal succeeded, the mapping is gone until
+    it is created again by hand.
 
 .EXAMPLE
     Set-SfosStaticARP -IPAddress '192.0.2.10' -MACAddress '00:11:22:33:44:66' -WhatIf
@@ -11920,11 +11933,6 @@ function ConvertTo-SfosDNSXml {
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with administrative permission.
 
-        A wrong value leaves the firewall unable to resolve host names, which affects
-        firmware updates, licensing and any host-name-based rule, including the connection
-        this module itself uses if it addresses the firewall by name. Check the current
-        settings with Get-SfosDNS first, and use -WhatIf to preview the call.
-
         .PARAMETER IPv4Settings
         Optional. The IPv4 resolver settings, as returned by Get-SfosDNS or built with
         New-SfosDNSIPv4Settings. If omitted, the current settings are kept.
@@ -11971,6 +11979,12 @@ function ConvertTo-SfosDNSXml {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        A wrong value leaves the firewall unable to resolve host names, which affects
+        firmware updates, licensing and any host-name-based rule, including the connection
+        this module itself uses if it addresses the firewall by name. Check the current
+        settings with Get-SfosDNS first, and use -WhatIf to preview the call.
 
         .EXAMPLE
         Set-SfosDNS -DNSQueryConfiguration 'ChooseIPv4DNSServerOverIPv6' -WhatIf
@@ -15119,11 +15133,6 @@ function New-SfosDHCPServer {
     open connection from Connect-SfosFirewall, or the connection parameters supplied directly,
     and an account with administrative permission.
 
-    Changing a scope that is currently serving addresses on a live segment, for example its
-    lease range or gateway, changes address assignment for every client on that segment.
-    Clients keep an already-issued lease until it expires, so the effect can appear only
-    gradually and be easy to miss.
-
 .PARAMETER Name
     Required. Name identifying the scope to update. Accepts pipeline input by value and by
     property name.
@@ -15222,6 +15231,12 @@ function New-SfosDHCPServer {
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
     This cmdlet does not expose -Status; use Set-SfosDHCPServerStatus to enable or disable a
     scope.
+
+.NOTES
+    Changing a scope that is currently serving addresses on a live segment, for example its
+    lease range or gateway, changes address assignment for every client on that segment.
+    Clients keep an already-issued lease until it expires, so the effect can appear only
+    gradually and be easy to miss.
 
 .EXAMPLE
     Set-SfosDHCPServer -Name 'Branch-Scope' -MaxLeaseTime 4320 -WhatIf
@@ -15554,11 +15569,6 @@ function ConvertTo-SfosDHCPServerStatusXml {
         current state cannot be checked first and no read-modify-write is possible here,
         unlike every other Set-* cmdlet in this module.
 
-        Turning off a DHCP server stops address assignment for every client on that segment.
-        Existing leases keep working until they expire, so the effect is delayed and easy to
-        miss. Check the scope name with Get-SfosDHCPServer first, and use -WhatIf to preview
-        the call.
-
         .PARAMETER Name
         Required. Name of the existing DHCP server to switch, as shown by Get-SfosDHCPServer.
         Accepts pipeline input by property name.
@@ -15600,6 +15610,12 @@ function ConvertTo-SfosDHCPServerStatusXml {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         request.
+
+        .NOTES
+        Turning off a DHCP server stops address assignment for every client on that segment.
+        Existing leases keep working until they expire, so the effect is delayed and easy to
+        miss. Check the scope name with Get-SfosDHCPServer first, and use -WhatIf to preview
+        the call.
 
         .EXAMPLE
         Set-SfosDHCPServerStatus -Name 'Lab-Scope' -Status OFF -WhatIf

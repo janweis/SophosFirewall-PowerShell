@@ -167,19 +167,11 @@ function ConvertTo-SfosAntiSpamRuleEntityXml {
     Retrieves Anti Spam Rule objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns Anti Spam Rule objects (PROTECT > Email > Anti Spam Rules, legacy scanning
-    engine). Each rule matches SMTP or POP/IMAP mail against a recipient/sender pattern and
-    a spam-detection condition, then applies an SMTP and a POP/IMAP action.
-
-    On an appliance running MTA mode, creating a new rule (Add) is refused with status 545,
-    the generic "MTA mode" gate documented for the legacy Email entities. Switching the
-    appliance to legacy mode (SMTPDeploymentMode/MTAMode = OFF) lifts the gate; New-, Set- and
-    Remove-SfosAntiSpamRule are all confirmed working against a live appliance in that mode.
-    Get- is unaffected by the mode either way, and returns the four rules shipped with every
-    appliance plus any rule created through the web admin console.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Returns Anti Spam Rule objects configured on the legacy scanning engine (PROTECT > Email
+    > Anti Spam Rules). Each rule matches SMTP or POP/IMAP mail against a recipient/sender
+    pattern and a spam-detection condition, then applies an SMTP and a POP/IMAP action. Read
+    only; requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only rules whose name contains the given text anywhere. Sent to the
@@ -230,6 +222,13 @@ function ConvertTo-SfosAntiSpamRuleEntityXml {
     SPXTemplateName, SMTPResponseAction, SMTPActionParameter, Quarantine,
     POPIMAPResponseAction and POPIMAPActionParameter. Returns System.Xml.XmlElement when
     -AsXml is used, and an empty array when no rule matches.
+
+.NOTES
+    On an appliance running MTA mode, creating a rule with New-SfosAntiSpamRule is refused
+    with status 545, the mode gate for legacy Email entities; switching the appliance to
+    legacy mode (SMTPDeploymentMode/MTAMode = OFF) lifts it. This cmdlet itself is unaffected
+    by the mode and returns the four rules shipped with every appliance plus any created
+    through the web admin console.
 
 .EXAMPLE
     Get-SfosAntiSpamRule
@@ -338,17 +337,9 @@ function Get-SfosAntiSpamRule {
     Creates an Anti Spam Rule object on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates an Anti Spam Rule (PROTECT > Email > Anti Spam Rules, legacy scanning engine).
-
-    Measured against a live appliance: on an appliance running MTA mode, this operation
-    answers status 545 ("Operation failed", the generic message the vendor uses for the
-    MTA-mode gate on legacy Email entities) for every field combination tried, and nothing is
-    created - verified with a follow-up Get. Confirmed against the same appliance switched to
-    legacy mode (SMTPDeploymentMode/MTAMode = OFF): the create succeeds and the object reads
-    back with the fields sent.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
+    Creates an Anti Spam Rule on the legacy scanning engine (PROTECT > Email > Anti Spam
+    Rules). Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the rule, 1 to 50 characters, no commas.
@@ -436,6 +427,11 @@ function Get-SfosAntiSpamRule {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    On an appliance running MTA mode this operation is refused with status 545 and nothing is
+    created. Switching the appliance to legacy mode (SMTPDeploymentMode/MTAMode = OFF) allows
+    the create to succeed, and the object reads back with the fields sent.
 
 .EXAMPLE
     New-SfosAntiSpamRule -Name 'FlagLargeMail' -RecipientList @([PSCustomObject]@{Action='Contains';RecipientEmail='Any'}) -SenderEmailList @([PSCustomObject]@{Action='Contains';SenderEmail='Any'}) -Condition MessageSizeIs -ConditionOperator GreaterThan -MatchIs 10000 -SMTPResponseAction 'Prefix Subject' -SMTPActionParameter 'Large mail:' -WhatIf
@@ -549,18 +545,11 @@ function New-SfosAntiSpamRule {
     Updates an Anti Spam Rule object on a Sophos Firewall.
 
 .DESCRIPTION
-    Updates an Anti Spam Rule. The firewall replaces the whole object on update; this
-    cmdlet reads the current object first and keeps whatever the caller does not
-    explicitly pass.
-
-    Verified end to end against a live appliance in legacy mode (SMTPDeploymentMode/MTAMode =
-    OFF): a field changed through this cmdlet is applied, and an unchanged round trip -
-    read, write back, read again - produces byte-identical XML. On an appliance running MTA
-    mode, expect the same 545 gate documented on New-SfosAntiSpamRule.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an Anti Spam Rule on the legacy scanning engine. The firewall replaces the whole
+    object on update; this cmdlet reads the current object first and keeps whatever the
+    caller does not explicitly pass. Requires an open connection from Connect-SfosFirewall,
+    or the connection parameters supplied directly, and an account with write permission for
+    the Email area.
 
 .PARAMETER Name
     Required. Name of the target rule.
@@ -638,6 +627,12 @@ function New-SfosAntiSpamRule {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update,
     or if the named rule does not exist.
+
+.NOTES
+    Writing to this object can be refused with status 545 while the appliance runs MTA mode;
+    Get-SfosSMTPDeploymentMode reports which mode is active. Verified end to end in legacy
+    mode: a field changed through this cmdlet is applied, and an unchanged round trip - read,
+    write back, read again - produces byte-identical XML.
 
 .EXAMPLE
     Set-SfosAntiSpamRule -Name 'FlagLargeMail' -Quarantine Enable -WhatIf
@@ -752,18 +747,11 @@ function Set-SfosAntiSpamRule {
     Removes an Anti Spam Rule object from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an Anti Spam Rule. The cmdlet reads the object first and throws a clear error if
-    the given name does not exist, rather than trusting the firewall's own removal response.
-
-    Measured directly for this entity, not just by analogy to its siblings
-    (AntiSpamEmailArchiver, AntiSpamTrustedDomain): a raw Remove of a non-existent
-    AntiSpamRules name answers 200 ("Configuration applied successfully") on this appliance,
-    with nothing to remove. Without this guard that false success would pass through
-    silently.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an Anti Spam Rule from the legacy scanning engine. The cmdlet reads the object
+    first and throws if the given name does not exist, rather than trusting the firewall's
+    own removal response. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area.
 
 .PARAMETER Name
     Required. Name of the rule to remove.
@@ -801,6 +789,12 @@ function Set-SfosAntiSpamRule {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal, or if the named rule does not exist.
+
+.NOTES
+    A raw Remove of a non-existent AntiSpamRules name answers 200 ("Configuration applied
+    successfully") with nothing removed; this cmdlet's existence check catches that false
+    success. Writing to this object can be refused with status 545 while the appliance runs
+    MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosAntiSpamRule -Name 'FlagLargeMail' -WhatIf
@@ -881,16 +875,9 @@ function Remove-SfosAntiSpamRule {
 
 .DESCRIPTION
     Returns Anti Spam Trusted Domain objects (PROTECT > Email > Trusted Domains). Mail from
-    a trusted domain bypasses spam scanning. Measured against a live appliance: the entity
-    is structurally one instance per domain (each <Get> response element carries exactly one
-    DomainList/DomainName pair), not a single instance holding an array - the same shape
-    already documented for other single-field list entities in this product.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    a trusted domain bypasses spam scanning. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly. Shared storage: the
+    same objects are returned in MTA mode and in legacy mail scanning.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -929,6 +916,10 @@ function Remove-SfosAntiSpamRule {
     System.Management.Automation.PSCustomObject. One object per trusted domain, with the
     property DomainName. Returns System.Xml.XmlElement when -AsXml is used, and an empty
     array when no domain is configured.
+
+.NOTES
+    The entity is structurally one instance per domain: each response element carries exactly
+    one DomainList/DomainName pair, not a single instance holding an array.
 
 .EXAMPLE
     Get-SfosAntiSpamTrustedDomain
@@ -999,14 +990,10 @@ function Get-SfosAntiSpamTrustedDomain {
 
 .DESCRIPTION
     Adds an Anti Spam Trusted Domain. There is no Set-SfosAntiSpamTrustedDomain: the entity
-    carries only DomainName - once a domain exists there is nothing left to update, and
-    changing the value would just be a different domain, which New-/Remove- already cover.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    carries only DomainName. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area. Shared storage: the same objects are used in MTA mode and in legacy mail
+    scanning.
 
 .PARAMETER DomainName
     Required. The domain name to trust, for example 'example.com'.
@@ -1110,21 +1097,10 @@ function New-SfosAntiSpamTrustedDomain {
 
 .DESCRIPTION
     Removes an Anti Spam Trusted Domain. The cmdlet reads the current list first and throws
-    a clear error if the given domain is not present.
-
-    This is not a cosmetic convenience on this entity: a Remove for a domain that was
-    already removed was measured to still answer 200 ("Configuration applied
-    successfully") on a live appliance - a false success, exactly like the pattern already
-    documented elsewhere in this product for a removal of a non-existent object. Without the
-    read-first check, a typo in -DomainName would silently do nothing and report success.
-
-    The Remove request itself has to nest the domain inside a DomainList wrapper, the same
-    shape the Add operation and Get both use - a flat
-    <Remove><AntiSpamTrustedDomain><DomainName>...</DomainName></...></Remove> was measured
-    to fail with status 533 "API request failed", not the "not found" error one might expect.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    if the given domain is not present. Requires an open connection from Connect-SfosFirewall,
+    or the connection parameters supplied directly, and an account with write permission for
+    the Email area. Shared storage: the same objects are used in MTA mode and in legacy mail
+    scanning.
 
 .PARAMETER DomainName
     Required. The domain name to remove.
@@ -1162,6 +1138,13 @@ function New-SfosAntiSpamTrustedDomain {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal, or if the named domain does not exist.
+
+.NOTES
+    A Remove for a domain that was already removed answers 200 ("Configuration applied
+    successfully") with nothing removed; this cmdlet's existence check catches that false
+    success. The Remove request nests the domain inside a DomainList wrapper, the same shape
+    Add and Get use - a flat request without that wrapper fails with status 533 "API request
+    failed" rather than a not-found error.
 
 .EXAMPLE
     Remove-SfosAntiSpamTrustedDomain -DomainName 'example.com' -WhatIf
@@ -1286,14 +1269,11 @@ function ConvertTo-SfosAntiSpamEmailArchiverEntityXml {
     Retrieves Anti Spam Email Archiver objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns Anti Spam Email Archiver objects (PROTECT > Email > Email Archiver, legacy
-    scanning engine). Each archiver forwards a copy of matching mail to an address.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    This object belongs to legacy mail scanning. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    Returns Anti Spam Email Archiver objects on the legacy scanning engine (PROTECT > Email
+    > Email Archiver). Each archiver forwards a copy of matching mail to an address. Read
+    only; requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly. Reading works regardless of which mode the appliance runs;
+    Get-SfosSMTPDeploymentMode reports which one that is.
 
 .PARAMETER NameLike
     Optional. Returns only archivers whose name contains the given text anywhere. Not sent
@@ -1411,31 +1391,15 @@ function Get-SfosAntiSpamEmailArchiver {
     Creates an Anti Spam Email Archiver object on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates an Anti Spam Email Archiver (PROTECT > Email > Email Archiver, legacy scanning
-    engine).
-
-    Measured against a live appliance: -Recipient accepts the literal value 'Any' ("any
-    recipient"). A raw email address given as the only entry is rejected outright with a
-    field validation error. A raw email address given alongside 'Any' is not rejected -
-    the request answers 200 - but is silently dropped: reading the object back afterwards
-    shows only 'Any', the other address is gone. Whether any other named object (a user,
-    an address group) is accepted was not tested. Passing anything other than 'Any' is
-    therefore unreliable on this appliance; the parameter still accepts arbitrary text
-    because the documented contract does, and stopping short of what the firewall accepts
-    would be guessing in the other direction.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Creates an Anti Spam Email Archiver on the legacy scanning engine (PROTECT > Email >
+    Email Archiver). Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the archiver, 1 to 50 characters.
 
 .PARAMETER Recipient
-    Required. One or more recipient values to archive mail for. Read the description of this
+    Required. One or more recipient values to archive mail for. Read the notes for this
     cmdlet before using anything other than 'Any' - other values are dropped silently.
 
 .PARAMETER SendCopyOfEmailTo
@@ -1474,6 +1438,13 @@ function Get-SfosAntiSpamEmailArchiver {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    -Recipient reliably accepts only the literal value 'Any'. A raw email address given as
+    the only entry is rejected with a field validation error; given alongside 'Any' the
+    request answers 200 but the address is silently dropped, and the object reads back with
+    'Any' only. Writing this object can be refused with status 545 while the appliance runs
+    MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     New-SfosAntiSpamEmailArchiver -Name 'ArchiveAll' -Recipient 'Any' -SendCopyOfEmailTo 'archive@example.com' -WhatIf
@@ -1553,14 +1524,11 @@ function New-SfosAntiSpamEmailArchiver {
     Updates an Anti Spam Email Archiver object on a Sophos Firewall.
 
 .DESCRIPTION
-    Updates an Anti Spam Email Archiver. The firewall replaces the whole object on update;
-    this cmdlet reads the current object first and keeps whatever the caller does not
-    explicitly pass. See New-SfosAntiSpamEmailArchiver for the -Recipient defect measured on
-    this appliance.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an Anti Spam Email Archiver on the legacy scanning engine. The firewall replaces
+    the whole object on update; this cmdlet reads the current object first and keeps whatever
+    the caller does not explicitly pass. Requires an open connection from Connect-SfosFirewall,
+    or the connection parameters supplied directly, and an account with write permission for
+    the Email area.
 
 .PARAMETER Name
     Required. Name of the target archiver.
@@ -1605,6 +1573,11 @@ function New-SfosAntiSpamEmailArchiver {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update,
     or if the named archiver does not exist.
+
+.NOTES
+    See New-SfosAntiSpamEmailArchiver for the -Recipient limitation measured on this
+    appliance. Writing this object can be refused with status 545 while the appliance runs
+    MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosAntiSpamEmailArchiver -Name 'ArchiveAll' -SendCopyOfEmailTo 'archive2@example.com' -WhatIf
@@ -1687,16 +1660,10 @@ function Set-SfosAntiSpamEmailArchiver {
     Removes an Anti Spam Email Archiver object from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an Anti Spam Email Archiver. The cmdlet reads the object first and throws a
-    clear error if the given name does not exist.
-
-    Measured against a live appliance: a Remove for an archiver name that does not exist
-    still answers 200 ("Configuration applied successfully") - a false success. Without the
-    read-first check here, a typo in -Name would silently do nothing and report success.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an Anti Spam Email Archiver. The cmdlet reads the object first and throws if the
+    given name does not exist. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area.
 
 .PARAMETER Name
     Required. Name of the archiver to remove.
@@ -1734,6 +1701,12 @@ function Set-SfosAntiSpamEmailArchiver {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal, or if the named archiver does not exist.
+
+.NOTES
+    A Remove for an archiver name that does not exist answers 200 ("Configuration applied
+    successfully") with nothing removed; this cmdlet's existence check catches that false
+    success. Writing this object can be refused with status 545 while the appliance runs MTA
+    mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosAntiSpamEmailArchiver -Name 'ArchiveAll' -WhatIf
@@ -1812,27 +1785,12 @@ function Remove-SfosAntiSpamEmailArchiver {
     Retrieves the Anti Spam Quarantine Digest settings from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the single Anti Spam Quarantine Digest Settings object (PROTECT > Email >
-    Quarantine Digest Settings, legacy scanning engine). Controls whether and how often a
-    digest mail listing quarantined spam is sent to each user, and which users are
-    excluded from it.
-
-    Two undocumented findings from a live read on this appliance, not present in the
-    vendor's attribute table or sample XML: ReferenceMyAccountIP, an empty element with no
-    documented purpose (returned here for completeness, unmodified by Set-* unless you pass
-    it back yourself); and the absence of ReleaseLinkSettings/ReleaseLinkInterface/
-    ReleaseLinkHost and QuarantineArea/DiskSize entirely from the response while the digest
-    is disabled, even though the vendor table marks several of those as mandatory - they
-    only appear once actually configured.
-
-    -DisableUsers and -EnableUsers can contain real account names; treat the output of this
-    cmdlet as being at the same sensitivity level as a user list.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    This object belongs to legacy mail scanning. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    Returns the single Anti Spam Quarantine Digest Settings object on the legacy scanning
+    engine (PROTECT > Email > Quarantine Digest Settings). Controls whether and how often a
+    digest mail listing quarantined spam is sent to each user, and which users are excluded
+    from it. Read only; requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly. -DisableUsers and -EnableUsers can contain real
+    account names; treat the output at the same sensitivity level as a user list.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -1875,6 +1833,15 @@ function Remove-SfosAntiSpamEmailArchiver {
     ReleaseLinkSettings, ReleaseLinkInterface, ReleaseLinkHost, DiskSize,
     ReferenceMyAccountIP, EnableUsers and DisableUsers (both arrays). Returns
     System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    ReferenceMyAccountIP is an empty element with no documented purpose, returned for
+    completeness and left unmodified by Set-* unless passed back explicitly.
+    ReleaseLinkSettings/ReleaseLinkInterface/ReleaseLinkHost and QuarantineArea/DiskSize are
+    absent from the response entirely while the digest is disabled, even though the vendor
+    table marks several of them as mandatory - they only appear once actually configured.
+    Reading works regardless of which mode the appliance runs; Get-SfosSMTPDeploymentMode
+    reports which one that is.
 
 .EXAMPLE
     Get-SfosAntiSpamQuarantineDigestSettings
@@ -1962,43 +1929,12 @@ function Get-SfosAntiSpamQuarantineDigestSettings {
     Updates the Anti Spam Quarantine Digest settings on a Sophos Firewall.
 
 .DESCRIPTION
-    Updates the single Anti Spam Quarantine Digest Settings object. The firewall replaces
-    the settings on update; this cmdlet reads the current object first and keeps whatever
-    the caller does not explicitly pass, including EnableUsers, DisableUsers and the
-    undocumented ReferenceMyAccountIP field - none of those are exposed as parameters here,
-    on purpose, so this cmdlet can never touch the user override lists.
-
-    Measured against a live appliance, and not resolved: an update that reproduced every
-    field of the SpamDigestSettings block exactly as read back (including the empty
-    FromEmailAddress and the undocumented ReferenceMyAccountIP) still answered status 501
-    "Configuration parameters validation failed" with an empty InvalidParams list - no
-    field was named as the cause, and the digest settings were confirmed unchanged
-    afterwards. The SpamDigestUsers block, sent as part of the same request, answered 200
-    and left the user lists provably unchanged.
-
-    Not a mode-gate: retested after switching the appliance to legacy mode
-    (SMTPDeploymentMode/MTAMode = OFF), where every other legacy Email write in this module
-    started working. This one still answers 501, including for a raw request that echoed
-    the appliance's own last Get response for this entity byte for byte back as an update -
-    proof the 501 is not caused by anything this cmdlet builds. Setting
-    -SpamQuarantineDigest Enable instead names a field, ReferenceMyAccountIP, but every
-    value tried for it - empty, an IP literal, omitted entirely - was rejected the same way,
-    so that name does not point at a fixable request shape either. This looks like a
-    firmware-side validation defect on this entity, not a defect in this cmdlet. Anything
-    that reaches Set-SfosAntiSpamQuarantineDigestSettings and changes a field under
-    -SpamQuarantineDigest/-EmailFrequency/etc. should be expected to hit the same 501 until
-    Sophos support can attribute it; the cmdlet is implemented to the documented contract
-    and raises the firewall's own error rather than a made-up one.
-
-    The response carries two independent statuses at two different, unexpected XPaths -
-    measured, not guessed: /Response/SpamDigestSettings/Status and
-    /Response/SpamDigestUsers/Status, both direct children of /Response, neither nested
-    under /Response/AntiSpamQuarantineDigestSettings. This cmdlet checks both explicitly so
-    a failure in one block is never masked by success in the other.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates the single Anti Spam Quarantine Digest Settings object on the legacy scanning
+    engine. The firewall replaces the settings on update; this cmdlet reads the current
+    object first and keeps whatever is not explicitly passed. EnableUsers, DisableUsers and
+    ReferenceMyAccountIP are not exposed as parameters, so this cmdlet cannot touch the user
+    override lists. Requires an open connection from Connect-SfosFirewall or explicit
+    connection parameters, and write permission for the Email area.
 
 .PARAMETER SpamQuarantineDigest
     Optional. Enable or Disable. If omitted, the existing value is kept.
@@ -2059,6 +1995,27 @@ function Get-SfosAntiSpamQuarantineDigestSettings {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    An update to the SpamDigestSettings block answers status 501 "Configuration parameters
+    validation failed" with an empty InvalidParams list on this appliance, even when every
+    field is reproduced exactly as read back (including the empty FromEmailAddress and the
+    undocumented ReferenceMyAccountIP); the digest settings are confirmed unchanged
+    afterwards. The SpamDigestUsers block sent in the same request answers 200 and leaves the
+    user lists unchanged. This is not the MTA-mode gate: it still fails with 501 after
+    switching the appliance to legacy mode (SMTPDeploymentMode/MTAMode = OFF), and even a raw
+    request that echoes the appliance's own last Get response back unchanged fails the same
+    way. No value tried for ReferenceMyAccountIP - empty, an IP literal, omitted - avoids the
+    501. This looks like a firmware-side validation defect on this entity rather than a
+    defect in this cmdlet; expect any write that changes a SpamDigestSettings field to hit
+    the same error until Sophos support attributes the cause.
+
+    The response carries two independent statuses at two unexpected XPaths -
+    /Response/SpamDigestSettings/Status and /Response/SpamDigestUsers/Status, both direct
+    children of /Response rather than nested under /Response/AntiSpamQuarantineDigestSettings.
+    This cmdlet checks both explicitly so a failure in one block is never masked by success in
+    the other. Writing this object can also be refused with status 545 while the appliance
+    runs MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosAntiSpamQuarantineDigestSettings -EmailFrequency Hourly -WhatIf
@@ -2347,21 +2304,9 @@ function ConvertTo-SfosSMTPMalwareScanningPolicyEntityXml {
 
 .DESCRIPTION
     Returns AntiVirusMailSMTPScanningRules objects (PROTECT > Email > Protection, SMTP
-    scanning rules). This root is shared between the legacy Email area and the MTA-based
-    Email(MTA) area on firmware where both are visible through the API; a write here can
-    therefore affect whichever mode is active, not only the legacy one. Confirmed against a
-    live appliance switched to legacy mode (SMTPDeploymentMode/MTAMode = OFF): create,
-    update and remove on this entity all succeed there - see the write cmdlets for the
-    exact responses. Whether the same writes succeed while the appliance runs MTA mode is
-    still unmeasured.
-
-    Every firewall observed so far carries exactly one built-in rule, 'default-smtp-av'.
-    Do not modify or remove that rule; it is the appliance's own SMTP virus scanning
-    policy.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
+    scanning rules). Every firewall observed so far carries exactly one built-in rule,
+    'default-smtp-av', which should not be modified or removed. Read only; requires an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only rules whose name contains the given text anywhere. Sent to the
@@ -2408,6 +2353,14 @@ function ConvertTo-SfosSMTPMalwareScanningPolicyEntityXml {
     NotifyAdministratorInfected, ReceiverActionSuspicious, NotifyAdministratorSuspicious,
     ReceiverActionProtectedAttachment and NotifyAdministratorProtectedAttachment. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no rule matches.
+
+.NOTES
+    This root is shared between the legacy Email area and the MTA-based Email(MTA) area on
+    firmware where both are visible through the API; a write here can affect whichever mode
+    is active, not only the legacy one. Confirmed against a live appliance switched to legacy
+    mode (SMTPDeploymentMode/MTAMode = OFF): create, update and remove on this entity all
+    succeed there. Whether the same writes succeed while the appliance runs MTA mode is
+    unmeasured.
 
 .EXAMPLE
     Get-SfosSMTPMalwareScanningPolicy
@@ -2503,19 +2456,9 @@ function Get-SfosSMTPMalwareScanningPolicy {
     Creates an SMTP anti-malware scanning rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates an AntiVirusMailSMTPScanningRules object. AntiVirusMailSMTPScanningRules is
-    documented only under the legacy Email area (PROTECT > Email > Protection); on a
-    firewall running in MTA mode, adding a rule here was measured to fail with status
-    545 ("MTAModeDisableCheck" in the vendor status table), regardless of the field
-    values sent - confirmed by first provoking an unrelated 501 field-validation error
-    with the same payload shape, which proves the request itself parses correctly and
-    the 545 is a mode gate, not a malformed request. Confirmed against the same appliance
-    switched to legacy mode (SMTPDeploymentMode/MTAMode = OFF): the create succeeds and the
-    object reads back with the fields sent. This module has no way to detect the
-    appliance's current mode (see the module header).
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
+    Creates an AntiVirusMailSMTPScanningRules object (PROTECT > Email > Protection, legacy
+    Email area). Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the rule. Maximum 50 characters, no comma.
@@ -2601,6 +2544,15 @@ function Get-SfosSMTPMalwareScanningPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create - including a 545 mode gate on a firewall running in MTA mode.
+
+.NOTES
+    On a firewall running in MTA mode this operation fails with status 545
+    ("MTAModeDisableCheck") regardless of the field values sent - confirmed by first
+    provoking an unrelated 501 field-validation error with the same payload shape, proving
+    the request itself parses correctly and the 545 is a mode gate, not a malformed request.
+    Switching the appliance to legacy mode (SMTPDeploymentMode/MTAMode = OFF) allows the
+    create to succeed, and the object reads back with the fields sent. This module has no way
+    to detect the appliance's current mode; use Get-SfosSMTPDeploymentMode.
 
 .EXAMPLE
     New-SfosSMTPMalwareScanningPolicy -Name 'AttachmentPolicy' -Sender 'Any' -Receiver 'Any' -FileType 'None' -WhatIf
@@ -2704,21 +2656,11 @@ function New-SfosSMTPMalwareScanningPolicy {
     Updates an SMTP anti-malware scanning rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named AntiVirusMailSMTPScanningRules object first and writes back a
-    complete entity, overriding only the fields you pass - this is a full-replace
-    entity, so anything not read back and resent would be cleared. See
-    New-SfosSMTPMalwareScanningPolicy for the 545 mode-gate note; the same applies here.
-    Verified against a live appliance in legacy mode: a field changed through this cmdlet is
-    applied, and an unchanged round trip - read, write back, read again - produces
-    byte-identical XML.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'default-smtp-av' rule with this cmdlet.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an AntiVirusMailSMTPScanningRules object. This is a full-replace entity: the
+    cmdlet reads the named rule first and writes back a complete entity, overriding only the
+    fields passed. Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
+    Never target the built-in 'default-smtp-av' rule with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the existing rule to update.
@@ -2803,6 +2745,12 @@ function New-SfosSMTPMalwareScanningPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update or if the named rule does not exist.
+
+.NOTES
+    Writing to this object can be refused with status 545 while the appliance runs MTA mode;
+    Get-SfosSMTPDeploymentMode reports which mode is active. Verified against a live
+    appliance in legacy mode: a field changed through this cmdlet is applied, and an
+    unchanged round trip - read, write back, read again - produces byte-identical XML.
 
 .EXAMPLE
     Set-SfosSMTPMalwareScanningPolicy -Name 'AttachmentPolicy' -Quarantine Enable -WhatIf
@@ -2926,19 +2874,11 @@ function Set-SfosSMTPMalwareScanningPolicy {
     Removes an SMTP anti-malware scanning rule from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an AntiVirusMailSMTPScanningRules object. Measured against a live firewall:
-    removing a name that does not exist answers HTTP 200 with a success status,
-    identical to a real removal - the firewall reports success without having done
-    anything. This cmdlet reads the object first and throws "was not found" itself
-    rather than passing that misleading success through.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'default-smtp-av' rule with this cmdlet.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an AntiVirusMailSMTPScanningRules object. The cmdlet reads the object first and
+    throws if the given name does not exist. Requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for the Email area. Never target the built-in 'default-smtp-av' rule
+    with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the rule to remove.
@@ -2977,6 +2917,12 @@ function Set-SfosSMTPMalwareScanningPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named rule does not exist.
+
+.NOTES
+    Removing a name that does not exist answers HTTP 200 with a success status, identical to
+    a real removal, without anything actually removed; this cmdlet's existence check catches
+    that false success. Writing to this object can be refused with status 545 while the
+    appliance runs MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosSMTPMalwareScanningPolicy -Name 'AttachmentPolicy' -WhatIf
@@ -3218,17 +3164,10 @@ function ConvertTo-SfosPOPIMAPScanningPolicyEntityXml {
     Retrieves POP/IMAP scanning policy rules from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns POPIMAPScanningPolicy objects (PROTECT > Email > Protection, POP/IMAP
-    scanning rules). This root is shared between the legacy Email area and the MTA-based
-    Email(MTA) area - measured identical on both, same storage, same call - so a write
-    here can affect whichever mode is active.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Returns POPIMAPScanningPolicy objects (PROTECT > Email > Protection, POP/IMAP scanning
+    rules). Read only; requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly. Shared storage: the same objects are returned in
+    MTA mode and in legacy mail scanning.
 
 .PARAMETER NameLike
     Optional. Returns only rules whose name contains the given text anywhere. Sent to the
@@ -3274,6 +3213,11 @@ function ConvertTo-SfosPOPIMAPScanningPolicyEntityXml {
     FilterCriteria, Address (string array), MessageSizeOperator, MessageSize, Action, To,
     MessageHeaderString, MessageHeaderOperator and MatchIs. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no rule matches.
+
+.NOTES
+    This root is shared between the legacy Email area and the MTA-based Email(MTA) area -
+    measured identical on both, same storage, same call - so a write here can affect
+    whichever mode is active.
 
 .EXAMPLE
     Get-SfosPOPIMAPScanningPolicy
@@ -3374,19 +3318,11 @@ function Get-SfosPOPIMAPScanningPolicy {
     Creates a POP/IMAP scanning policy rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a POPIMAPScanningPolicy object (PROTECT > Email > Protection, POP/IMAP
-    scanning rules). Confirmed against a live firewall: the create, a no-op update round
-    trip (read, write back unchanged, read again, compare raw XML - identical), and
-    removal all work.
-
-    This root is shared with the MTA-based Email(MTA) area (same storage, same call), so
-    a rule created here is also visible and effective there.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Creates a POPIMAPScanningPolicy object (PROTECT > Email > Protection, POP/IMAP scanning
+    rules). Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
+    Shared storage: a rule created here is also visible and effective in the MTA-based
+    Email(MTA) area.
 
 .PARAMETER Name
     Required. Name of the rule. Maximum 255 characters.
@@ -3471,6 +3407,10 @@ function Get-SfosPOPIMAPScanningPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Confirmed against a live firewall: the create, a no-op update round trip (read, write
+    back unchanged, read again, compare raw XML - identical), and removal all work.
 
 .EXAMPLE
     New-SfosPOPIMAPScanningPolicy -Name 'OutbreakSubject' -FilterCriteria InboundEmailIs -Action 'Prefix Subject' -To 'Virus Outbreak:' -MatchIs 'Virus Outbreak' -WhatIf
@@ -3570,23 +3510,13 @@ function New-SfosPOPIMAPScanningPolicy {
     Updates a POP/IMAP scanning policy rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named POPIMAPScanningPolicy object first and writes back a complete
-    entity, overriding only the fields you pass - this is a full-replace entity, so
-    anything not read back and resent would be cleared. Confirmed against a live
-    firewall with an unchanged round trip (read, write back, read again, compare raw
-    XML - identical).
-
-    -FilterCriteria is always required on this cmdlet, even when you only change an
-    unrelated field, because it is the discriminator for which of the type-specific
-    fields (Address, MessageSizeOperator/MessageSize, MessageHeaderString/
-    MessageHeaderOperator) apply; requiring it on every call keeps this cmdlet safe to
-    use from a pipeline.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Updates a POPIMAPScanningPolicy object. This is a full-replace entity: the cmdlet reads
+    the named rule first and writes back a complete entity, overriding only the fields
+    passed. -FilterCriteria is always required, even when only an unrelated field changes,
+    because it discriminates which type-specific fields (Address, MessageSizeOperator/
+    MessageSize, MessageHeaderString/MessageHeaderOperator) apply. Requires an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the existing rule to update.
@@ -3668,6 +3598,10 @@ function New-SfosPOPIMAPScanningPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update or if the named rule does not exist.
+
+.NOTES
+    Confirmed against a live firewall with an unchanged round trip (read, write back, read
+    again, compare raw XML - identical).
 
 .EXAMPLE
     Set-SfosPOPIMAPScanningPolicy -Name 'OutbreakSubject' -FilterCriteria InboundEmailIs -To 'Outbreak detected:' -WhatIf
@@ -3793,19 +3727,11 @@ function Set-SfosPOPIMAPScanningPolicy {
     Removes a POP/IMAP scanning policy rule from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes a POPIMAPScanningPolicy object. Measured against a live firewall: removing a
-    name that does not exist is correctly reported as a failure (a status without a
-    'code' attribute and a non-"No. of records Zero." message, which
-    Assert-SfosApiReturnSuccess already treats as an error) - unlike some other entities
-    in this module family, this one does not falsely report success. This cmdlet still
-    reads the object first, so the error names the object clearly before any request is
-    sent.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Removes a POPIMAPScanningPolicy object. The cmdlet reads the object first, so the error
+    names the object clearly before any request is sent. Requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for the Email area. Shared storage: the same objects exist in MTA mode
+    and in legacy mail scanning.
 
 .PARAMETER Name
     Required. Name of the rule to remove.
@@ -3844,6 +3770,12 @@ function Set-SfosPOPIMAPScanningPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named rule does not exist.
+
+.NOTES
+    Removing a name that does not exist is correctly reported as a failure by the firewall
+    itself (a status without a 'code' attribute and a non-"No. of records Zero." message,
+    which Assert-SfosApiReturnSuccess treats as an error) - unlike some other entities in
+    this module, this one does not falsely report success.
 
 .EXAMPLE
     Remove-SfosPOPIMAPScanningPolicy -Name 'OutbreakSubject' -WhatIf
@@ -3927,16 +3859,9 @@ function Remove-SfosPOPIMAPScanningPolicy {
 
 .DESCRIPTION
     Returns the MalwareProtection singleton (PROTECT > Email > Protection). It holds a
-    single field, the primary anti-virus engine. This root is shared between the legacy
-    Email area and the MTA-based Email(MTA) area - measured identical on both, same
-    storage, same call - so a write here affects whichever mode is active.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    single field, the primary anti-virus engine. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly. Shared storage: the
+    same object is returned in MTA mode and in legacy mail scanning.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -4036,16 +3961,10 @@ function Get-SfosMailMalwareProtection {
     Sets the mail malware protection engine of a Sophos Firewall.
 
 .DESCRIPTION
-    Updates the MalwareProtection singleton. Confirmed against a live firewall with a
-    no-op update (current value re-sent unchanged, status 200, value re-read
-    identical). This root is shared between the legacy Email area and the MTA-based
-    Email(MTA) area, so this write affects whichever mode is active.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Updates the MalwareProtection singleton. This write affects whichever mode the appliance
+    is in, since the same storage answers in MTA mode and in legacy mail scanning. Requires
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with write permission for the Email area.
 
 .PARAMETER PrimaryAntiVirusEngine
     Optional. Sophos or Avira. If omitted, the current value is kept.
@@ -4083,6 +4002,10 @@ function Get-SfosMailMalwareProtection {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    Confirmed against a live firewall with a no-op update: the current value re-sent
+    unchanged answers status 200 and reads back identical.
 
 .EXAMPLE
     Set-SfosMailMalwareProtection -PrimaryAntiVirusEngine Sophos -WhatIf
@@ -4157,26 +4080,10 @@ function Set-SfosMailMalwareProtection {
 
 .DESCRIPTION
     Returns the EmailConfiguration singleton (PROTECT > Email > Protection > General
-    Configuration). This root is shared between the legacy Email area and the MTA-based
-    Email(MTA) area - measured identical on both, same storage, same call - so a write
-    here affects whichever mode is active.
-
-    Only the fields actually observed on a live firewall are exposed. The vendor sample
-    for this operation also lists EmailBannerMode (banner insertion mode) and, inside
-    SMTPSSettings, ConfirmSpamAction, ProbableSpamAction, MaximumConnections,
-    MaximumConnectionsHost, MaximumEmailsConnection, MaximumRecepientsEmail, EmailsRate
-    and ConnectionsRate, and inside SMTPTLSConfiguration RequireTLSWithHost,
-    RequireTLSWithSenderDomain and SkipTLSHosts - none of these appeared in a live Get on
-    this appliance, so none of them is read, written or preserved here; a Set-* that
-    silently dropped a field it never saw would violate the read-modify-write contract
-    this module relies on everywhere else.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Configuration). Only the fields actually observed on a live firewall are exposed. Read
+    only; requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly. Shared storage: the same object is returned in MTA mode and in legacy
+    mail scanning.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -4219,6 +4126,16 @@ function Set-SfosMailMalwareProtection {
     SMTPTLSCertificate, SMTPAllowInvalidCertificate, SMTPDisableTLS1,
     POPIMAPTLSCertificate, POPIMAPAllowInvalidCertificate and POPIMAPDisableTLS1.
     Returns System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    The vendor sample for this operation also lists EmailBannerMode and, inside
+    SMTPSSettings, ConfirmSpamAction, ProbableSpamAction, MaximumConnections,
+    MaximumConnectionsHost, MaximumEmailsConnection, MaximumRecepientsEmail, EmailsRate and
+    ConnectionsRate, and inside SMTPTLSConfiguration RequireTLSWithHost,
+    RequireTLSWithSenderDomain and SkipTLSHosts. None of these appeared in a live Get on this
+    appliance, so none is read, written or preserved by this module. This root is also shared
+    between the legacy Email area and the MTA-based Email(MTA) area - measured identical on
+    both, same storage, same call - so a write here affects whichever mode is active.
 
 .EXAMPLE
     Get-SfosEmailConfiguration
@@ -4300,25 +4217,13 @@ function Get-SfosEmailConfiguration {
     Updates the email scanning configuration of a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the current EmailConfiguration first and writes back a complete entity down
-    into every sub-tree (GeneralSettings, SMTPSSettings, POPIMAPSettings/
-    RecipientHeaders, SMTPTLSConfiguration, POPSIMAPTLSConfiguration), overriding only
-    the fields you pass - this is a full-replace singleton, so anything not read back
-    and resent would be cleared. Confirmed against a live firewall with a full
-    unchanged round trip (every current value re-sent unchanged, status 200, re-read
-    identical to the pre-change baseline, byte for byte after normalising whitespace).
-
-    See Get-SfosEmailConfiguration for the fields the vendor sample documents but this
-    appliance never returned; those are not covered by this cmdlet and are therefore
-    left untouched by every call.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. This
-    root is shared between the legacy Email area and the MTA-based Email(MTA) area, so
-    a write here affects whichever mode is active.
-
-    This object is shared by both shapes of the email area: the same storage answers in
-    MTA mode and in legacy mail scanning, so it behaves the same either way.
+    Updates the EmailConfiguration singleton. This is a full-replace singleton: the cmdlet
+    reads the current configuration first and writes back every sub-tree (GeneralSettings,
+    SMTPSSettings, POPIMAPSettings/RecipientHeaders, SMTPTLSConfiguration,
+    POPSIMAPTLSConfiguration), overriding only the fields passed. Requires an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with write permission for the Email area. This root is shared between the legacy Email
+    area and the MTA-based Email(MTA) area, so a write here affects whichever mode is active.
 
 .PARAMETER EmailSignature
     Optional. Signature text appended to outgoing mail, replacing the current value. If
@@ -4413,6 +4318,13 @@ function Get-SfosEmailConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    Confirmed against a live firewall with a full unchanged round trip: every current value
+    re-sent unchanged answers status 200 and reads back identical to the pre-change baseline,
+    byte for byte after normalising whitespace. See Get-SfosEmailConfiguration for the fields
+    the vendor sample documents but this appliance never returned; those are not covered by
+    this cmdlet and are left untouched by every call.
 
 .EXAMPLE
     Set-SfosEmailConfiguration -EmailSignature 'Sent from example.com' -WhatIf
@@ -4659,21 +4571,10 @@ function ConvertTo-SfosMTAAddressGroupEntityXml {
     Retrieves MTA Address Group objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns MTAAddressGroup objects (PROTECT > Email (MTA) > MTA Address Group). An
-    address group bundles RBL server names, IP addresses/networks or email
-    addresses/domains for use in Anti Spam scanning rules while MTA mode is enabled.
-
-    Measured against a live firewall: this root has its own storage, separate from the
-    legacy AVASAddressGroup root, even though both currently ship the same two default
-    RBL groups ("Premium RBL Services", "Standard RBL Services") - a group created
-    through one root is not visible through the other. GroupType was measured to accept
-    RBLIPv4 (the two built-in groups) and, in a create/read round trip, IPAddress and
-    EmailAddressOrDomain; RBLIPv6 is documented but was not exercised against a live
-    firewall.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
+    Returns MTAAddressGroup objects (PROTECT > Email (MTA) > MTA Address Group). An address
+    group bundles RBL server names, IP addresses/networks or email addresses/domains for use
+    in Anti Spam scanning rules while MTA mode is enabled. Read only; requires an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only groups whose name contains the given text anywhere. Sent to
@@ -4719,6 +4620,14 @@ function ConvertTo-SfosMTAAddressGroupEntityXml {
     string array holding whichever of RBLName, IPAddressNetwork or EmailAddressDomain
     applies to GroupType. Returns System.Xml.XmlElement when -AsXml is used, and an
     empty array when no group matches.
+
+.NOTES
+    This root has its own storage, separate from the legacy AVASAddressGroup root, even
+    though both currently ship the same two default RBL groups ("Premium RBL Services",
+    "Standard RBL Services") - a group created through one root is not visible through the
+    other. GroupType was measured to accept RBLIPv4 (the two built-in groups) and, in a
+    create/read round trip, IPAddress and EmailAddressOrDomain; RBLIPv6 is documented but was
+    not exercised against a live firewall.
 
 .EXAMPLE
     Get-SfosMTAAddressGroup
@@ -4817,18 +4726,11 @@ function Get-SfosMTAAddressGroup {
     Creates an MTA Address Group on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates an MTAAddressGroup object (PROTECT > Email (MTA) > MTA Address Group).
-    Measured against a live firewall for all three GroupType values exercised
-    (RBLIPv4, IPAddress, EmailAddressOrDomain): create, a no-op update round trip
-    (read, write back unchanged, read again, compare raw XML - identical) and removal
-    all work.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Creates an MTAAddressGroup object (PROTECT > Email (MTA) > MTA Address Group). Requires
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with write permission for the Email area. Writing to this object
+    can be refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .PARAMETER Name
     Required. Name of the group. Maximum 50 characters.
@@ -4884,6 +4786,11 @@ function Get-SfosMTAAddressGroup {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Measured against a live firewall for all three GroupType values exercised (RBLIPv4,
+    IPAddress, EmailAddressOrDomain): create, a no-op update round trip (read, write back
+    unchanged, read again, compare raw XML - identical) and removal all work.
 
 .EXAMPLE
     New-SfosMTAAddressGroup -Name 'PartnerDomains' -GroupType EmailAddressOrDomain -Member 'example.com' -WhatIf
@@ -4973,26 +4880,12 @@ function New-SfosMTAAddressGroup {
     Updates an MTA Address Group on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named MTAAddressGroup object first and writes back a complete entity,
-    overriding only the fields you pass - this is a full-replace entity, so anything not
-    read back and resent would be cleared. Confirmed against a live firewall with an
-    unchanged round trip (read, write back unchanged, read again, compare raw XML -
-    identical).
-
-    -GroupType is mandatory even on an update, per the project rule against mixing
-    parameter sets with pipeline input. If it matches the object's current GroupType,
-    -Member may be omitted and the current member list is kept. If it differs (changing
-    the kind of group), -Member is required, because a member list built for one
-    GroupType (an RBL name, say) is not a valid value for another (an IP network).
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'Premium RBL Services' or 'Standard RBL Services' groups with
-    this cmdlet.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an MTAAddressGroup object. This is a full-replace entity: the cmdlet reads the
+    named group first and writes back a complete entity, overriding only the fields passed.
+    -GroupType is mandatory even on an update; -Member may be omitted only when it matches
+    the current GroupType. Requires an open connection from Connect-SfosFirewall or explicit
+    connection parameters, and write permission for the Email area. Never target the
+    built-in 'Premium RBL Services' or 'Standard RBL Services' groups with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the existing group to update.
@@ -5048,6 +4941,12 @@ function New-SfosMTAAddressGroup {
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update, if the named group does not exist, or if -GroupType changes without
     -Member.
+
+.NOTES
+    Confirmed against a live firewall with an unchanged round trip (read, write back
+    unchanged, read again, compare raw XML - identical). Writing to this object can be
+    refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosMTAAddressGroup -Name 'PartnerDomains' -GroupType EmailAddressOrDomain -Description 'Trusted partner domains' -WhatIf
@@ -5153,20 +5052,11 @@ function Set-SfosMTAAddressGroup {
     Removes an MTA Address Group from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an MTAAddressGroup object. Measured against a live firewall: removing a
-    name that does not exist answers HTTP 200 with a success status, identical to a
-    real removal - the firewall reports success without having done anything. This
-    cmdlet reads the object first and throws "was not found" itself rather than passing
-    that misleading success through.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'Premium RBL Services' or 'Standard RBL Services' groups with
-    this cmdlet.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an MTAAddressGroup object. The cmdlet reads the object first and throws if the
+    given name does not exist. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area. Never target the built-in 'Premium RBL Services' or 'Standard RBL Services'
+    groups with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the group to remove.
@@ -5205,6 +5095,13 @@ function Set-SfosMTAAddressGroup {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named group does not exist.
+
+.NOTES
+    Removing a name that does not exist answers HTTP 200 with a success status, identical to
+    a real removal, without anything actually removed; this cmdlet's existence check catches
+    that false success. Writing to this object can be refused with status 545 while the
+    appliance runs legacy mail scanning; Get-SfosSMTPDeploymentMode reports which mode is
+    active.
 
 .EXAMPLE
     Remove-SfosMTAAddressGroup -Name 'PartnerDomains' -WhatIf
@@ -5338,21 +5235,12 @@ function ConvertTo-SfosMTADataControlListEntityXml {
     Retrieves MTA Data Control List objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns MTADataControlList objects (PROTECT > Email (MTA) > Data Control List). Each
-    list bundles data-loss-prevention signatures (a fixed catalog, for example 'Postal
-    addresses [Germany]') for use in Exception Policies and SMTP policies.
-
-    Every appliance ships three predefined lists ('Postal addresses', 'Financial
-    information', 'Confidential information'); do not modify or remove those. Measured
-    against a live firewall: this root has its own storage, separate from the legacy
-    DataControlList root - the legacy root answers status 545 (MTAModeDisableCheck) for
-    every write on an appliance running in MTA mode, while this MTA-side root is fully
-    writable there. To read the full catalog of valid signature names for -Signature on
-    New-/Set-SfosMTADataControlList, read one of the predefined lists.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
+    Returns MTADataControlList objects (PROTECT > Email (MTA) > Data Control List). Each list
+    bundles data-loss-prevention signatures (a fixed catalog, for example 'Postal addresses
+    [Germany]') for use in Exception Policies and SMTP policies. Every appliance ships three
+    predefined lists ('Postal addresses', 'Financial information', 'Confidential
+    information'); do not modify or remove those. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only lists whose name contains the given text anywhere. Sent to
@@ -5396,6 +5284,13 @@ function ConvertTo-SfosMTADataControlListEntityXml {
     System.Management.Automation.PSCustomObject. One object per list, with the
     properties Name and Signature (a string array). Returns System.Xml.XmlElement when
     -AsXml is used, and an empty array when no list matches.
+
+.NOTES
+    This root has its own storage, separate from the legacy DataControlList root: the legacy
+    root answers status 545 (MTAModeDisableCheck) for every write on an appliance running in
+    MTA mode, while this MTA-side root is fully writable there. To read the full catalog of
+    valid signature names for -Signature on New-/Set-SfosMTADataControlList, read one of the
+    predefined lists.
 
 .EXAMPLE
     Get-SfosMTADataControlList
@@ -5481,21 +5376,11 @@ function Get-SfosMTADataControlList {
 
 .DESCRIPTION
     Creates an MTADataControlList object (PROTECT > Email (MTA) > Data Control List).
-    Measured against a live firewall: create, a no-op update round trip (read, write
-    back unchanged, read again, compare raw XML - identical) and removal all work.
-
-    -Signature values come from a fixed catalog; read one of the three predefined lists
-    with Get-SfosMTADataControlList to see valid names such as 'Postal addresses
-    [Germany]'. This cmdlet requires at least one signature - the attribute table marks
-    the field optional, but a data control list with no signature has no matching
-    effect, so an empty list is refused here rather than silently created.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    -Signature values come from a fixed catalog; read one of the three predefined lists with
+    Get-SfosMTADataControlList to see valid names such as 'Postal addresses [Germany]'.
+    Requires at least one signature; an empty list is refused rather than silently created.
+    Requires an open connection from Connect-SfosFirewall, or the connection parameters
     supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
 
 .PARAMETER Name
     Required. Name of the list. Maximum 255 characters.
@@ -5536,6 +5421,12 @@ function Get-SfosMTADataControlList {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Measured against a live firewall: create, a no-op update round trip (read, write back
+    unchanged, read again, compare raw XML - identical) and removal all work. Writing this
+    object can be refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     New-SfosMTADataControlList -Name 'AddressCheck' -Signature 'Postal addresses [Germany]' -WhatIf
@@ -5610,21 +5501,12 @@ function New-SfosMTADataControlList {
     Updates an MTA Data Control List on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named MTADataControlList object first and writes back a complete entity,
-    overriding only -Signature when you pass it - this is a full-replace entity (measured:
-    sending fewer signatures genuinely removes the others, it is not append-only), so
-    omitting -Signature keeps the current list unchanged rather than clearing it.
-    Confirmed against a live firewall with an unchanged round trip (read, write back
-    unchanged, read again, compare raw XML - identical).
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the three predefined lists ('Postal addresses', 'Financial information',
+    Updates an MTADataControlList object. This is a full-replace entity: the cmdlet reads the
+    named list first and writes back -Signature only when passed, keeping the current list
+    otherwise. Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
+    Never target the three predefined lists ('Postal addresses', 'Financial information',
     'Confidential information') with this cmdlet.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
 
 .PARAMETER Name
     Required. Name of the existing list to update.
@@ -5667,6 +5549,13 @@ function New-SfosMTADataControlList {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update or if the named list does not exist.
+
+.NOTES
+    Signature is a full replace on update, not append-only: sending fewer signatures
+    genuinely removes the others. Confirmed against a live firewall with an unchanged round
+    trip (read, write back unchanged, read again, compare raw XML - identical). Writing this
+    object can be refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosMTADataControlList -Name 'AddressCheck' -Signature 'Postal addresses [Germany]' -WhatIf
@@ -5751,21 +5640,12 @@ function Set-SfosMTADataControlList {
     Removes an MTA Data Control List from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an MTADataControlList object. Measured against a live firewall: removing a
-    name that does not exist answers with a code-less status ("Operation could not be
-    performed on Entity.") rather than a false success - unlike some sibling entities
-    in this area, the firewall's own response is already trustworthy here. This cmdlet
-    still reads the object first, so the error it raises names the object clearly
-    ("was not found") instead of surfacing the firewall's generic message.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the three predefined lists ('Postal addresses', 'Financial information',
+    Removes an MTADataControlList object. The cmdlet reads the object first, so the error it
+    raises names the object clearly ("was not found") instead of surfacing the firewall's
+    generic message. Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
+    Never target the three predefined lists ('Postal addresses', 'Financial information',
     'Confidential information') with this cmdlet.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
 
 .PARAMETER Name
     Required. Name of the list to remove.
@@ -5804,6 +5684,13 @@ function Set-SfosMTADataControlList {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named list does not exist.
+
+.NOTES
+    Removing a name that does not exist answers with a code-less status ("Operation could not
+    be performed on Entity.") rather than a false success - unlike some sibling entities in
+    this area, the firewall's own response is already trustworthy here. Writing this object
+    can be refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosMTADataControlList -Name 'AddressCheck' -WhatIf
@@ -5995,27 +5882,12 @@ function ConvertTo-SfosMailExceptionPolicyEntityXml {
     Retrieves Exception Policy objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns ExceptionPolicy objects (PROTECT > Email (MTA) > Exception Policy). An
-    exception policy switches off selected protection modules (malware, spam, data
-    protection, ...) for mail that matches a source host, sender address or recipient
-    address. The Mail prefix on this cmdlet's name (Get-SfosMailExceptionPolicy rather
-    than Get-SfosExceptionPolicy) avoids ambiguity with unrelated exception-policy
-    entities elsewhere in this module family, the same reasoning used for
-    Get-SfosMailMalwareProtection.
-
-    Measured against a live firewall: the CheckforSPF field is returned nested under
-    SpamProtection, not under Other as the vendor sample shows, and spelled with a
-    lowercase 'f', not 'CheckForSPF' as the sample spells it - see
-    Set-SfosMailExceptionPolicy for the create/update side of this discrepancy. RBL and
-    RDNSAndHelo, both documented but absent from the sample, were also confirmed
-    present and settable.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
-
-    This object belongs to MTA mode. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    Returns ExceptionPolicy objects (PROTECT > Email (MTA) > Exception Policy). An exception
+    policy switches off selected protection modules (malware, spam, data protection, ...) for
+    mail that matches a source host, sender address or recipient address. Read only;
+    requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly. Reading works regardless of which mode the appliance runs;
+    Get-SfosSMTPDeploymentMode reports which one that is.
 
 .PARAMETER NameLike
     Optional. Returns only policies whose name contains the given text anywhere. Sent
@@ -6065,6 +5937,14 @@ function ConvertTo-SfosMailExceptionPolicyEntityXml {
     SenderAddress and RecipientAddress (the last three are string arrays). Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no policy
     matches.
+
+.NOTES
+    The Mail prefix on this cmdlet's name avoids ambiguity with unrelated exception-policy
+    entities elsewhere in this module family. The CheckforSPF field is returned nested under
+    SpamProtection, not under Other as the vendor sample shows, and spelled with a lowercase
+    'f', not 'CheckForSPF' as the sample spells it - see Set-SfosMailExceptionPolicy for the
+    create/update side of this discrepancy. RBL and RDNSAndHelo, both documented but absent
+    from the sample, were also confirmed present and settable.
 
 .EXAMPLE
     Get-SfosMailExceptionPolicy
@@ -6179,27 +6059,14 @@ function Get-SfosMailExceptionPolicy {
     Creates an Exception Policy on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates an ExceptionPolicy object (PROTECT > Email (MTA) > Exception Policy).
-    Measured against a live firewall: create, a no-op update round trip (read, write
-    back unchanged, read again, compare raw XML - identical) and removal all work when
-    the mail-matching criteria below are satisfied.
-
-    The firewall requires at least one active, populated matching criterion (status
-    545/EmailExceptionIPSenderRcptChk otherwise) - either -ORTheseSenderAddresses
-    'Enable' with -SenderAddress, -ORTheseRecipientAddresses 'Enable' with
-    -RecipientAddress, or -ForTheseSourceHost 'Enable' with -SourceHost. The last
-    combination needs a host object: -SourceHost takes the NAME of an IPHost or FQDN
-    host that already exists on the firewall, not an address or a domain typed out.
-    A literal value is refused with status 501 naming
-    /ExceptionPolicy/SourceHostList/SourceHost - create the host first, for example
-    with New-SfosIPHost, then pass its name here.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Creates an ExceptionPolicy object (PROTECT > Email (MTA) > Exception Policy). Requires at
+    least one active, populated matching criterion: -ORTheseSenderAddresses 'Enable' with
+    -SenderAddress, -ORTheseRecipientAddresses 'Enable' with -RecipientAddress, or
+    -ForTheseSourceHost 'Enable' with -SourceHost. Requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for the Email area. Writing to this object can be refused with status
+    545 while the appliance runs legacy mail scanning; Get-SfosSMTPDeploymentMode reports
+    which mode is active.
 
 .PARAMETER Name
     Required. Name of the policy. Maximum 100 characters.
@@ -6317,6 +6184,16 @@ function Get-SfosMailExceptionPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Measured against a live firewall: create, a no-op update round trip (read, write back
+    unchanged, read again, compare raw XML - identical) and removal all work when the
+    mail-matching criteria are satisfied. Without a populated matching criterion the create
+    is refused with status 545/EmailExceptionIPSenderRcptChk. -SourceHost takes the NAME of
+    an IPHost or FQDN host that already exists on the firewall, not an address or a domain
+    typed out; a literal value is refused with status 501 naming
+    /ExceptionPolicy/SourceHostList/SourceHost - create the host first, for example with
+    New-SfosIPHost, then pass its name here.
 
 .EXAMPLE
     New-SfosMailExceptionPolicy -Name 'PartnerMail' -ORTheseSenderAddresses Enable -SenderAddress 'billing@example.com' -WhatIf
@@ -6465,22 +6342,12 @@ function New-SfosMailExceptionPolicy {
     Updates an Exception Policy on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named ExceptionPolicy object first and writes back a complete entity,
-    overriding only the fields you pass - this is a full-replace entity, so anything not
-    read back and resent would be cleared. Confirmed against a live firewall with an
-    unchanged round trip (read, write back unchanged, read again, compare raw XML -
-    identical) across every nested block (MalwareProtection, SpamProtection, Other, the
-    three address/host lists).
-
-    See New-SfosMailExceptionPolicy for the CheckforSPF wire-shape discrepancy and the
-    current live-firewall limitation on -SourceHost.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an ExceptionPolicy object. This is a full-replace entity: the cmdlet reads the
+    named policy first and writes back a complete entity, overriding only the fields passed.
+    Requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with write permission for the Email area. Writing to
+    this object can be refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .PARAMETER Name
     Required. Name of the existing policy to update.
@@ -6589,6 +6456,13 @@ function New-SfosMailExceptionPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update or if the named policy does not exist.
+
+.NOTES
+    Confirmed against a live firewall with an unchanged round trip (read, write back
+    unchanged, read again, compare raw XML - identical) across every nested block
+    (MalwareProtection, SpamProtection, Other, the three address/host lists). See
+    New-SfosMailExceptionPolicy for the CheckforSPF wire-shape discrepancy and the current
+    live-firewall limitation on -SourceHost.
 
 .EXAMPLE
     Set-SfosMailExceptionPolicy -Name 'PartnerMail' -Antispam Enable -WhatIf
@@ -6752,19 +6626,10 @@ function Set-SfosMailExceptionPolicy {
     Removes an Exception Policy from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an ExceptionPolicy object. Measured against a live firewall: removing a
-    name that does not exist answers with a code-less status ("Operation could not be
-    performed on Entity.") rather than a false success - the firewall's own response is
-    already trustworthy here. This cmdlet still reads the object first, so the error it
-    raises names the object clearly ("was not found") instead of surfacing the
-    firewall's generic message.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an ExceptionPolicy object. The cmdlet reads the object first, so the error it
+    raises names the object clearly ("was not found") instead of surfacing the firewall's
+    generic message. Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the policy to remove.
@@ -6803,6 +6668,13 @@ function Set-SfosMailExceptionPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named policy does not exist.
+
+.NOTES
+    Removing a name that does not exist answers with a code-less status ("Operation could not
+    be performed on Entity.") rather than a false success - the firewall's own response is
+    already trustworthy here. Writing this object can be refused with status 545 while the
+    appliance runs legacy mail scanning; Get-SfosSMTPDeploymentMode reports which mode is
+    active.
 
 .EXAMPLE
     Remove-SfosMailExceptionPolicy -Name 'PartnerMail' -WhatIf
@@ -6896,19 +6768,12 @@ function Remove-SfosMailExceptionPolicy {
     Retrieves the MTA SPX configuration of a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the MTASPXConfiguration singleton (PROTECT > Email (MTA) > SPX >
-    Configuration): the global SPX template, the password-registration portal settings and
-    the notification-on-error behaviour. There is exactly one instance of this object per
-    firewall. The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    This entity has a same-named counterpart on the Legacy Email side, SPXConfiguration, and
-    both started out holding identical values on this appliance. They are separate stored
-    objects, not one object seen through two roots - see Set-SfosMTASPXConfiguration for the
-    write test that established this.
-
-    This object belongs to MTA mode. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    Returns the MTASPXConfiguration singleton (PROTECT > Email (MTA) > SPX > Configuration):
+    the global SPX template, the password-registration portal settings and the
+    notification-on-error behaviour. There is exactly one instance of this object per
+    firewall. Read only; requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly. Reading works regardless of which mode the
+    appliance runs; Get-SfosSMTPDeploymentMode reports which one that is.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -6952,6 +6817,12 @@ function Remove-SfosMailExceptionPolicy {
     the field that is actually a list. PortalPort is named to avoid a collision with the
     -Port connection parameter shared by every cmdlet in this suite - the wire element is
     Port. Returns System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    This entity has a same-named counterpart on the Legacy Email side, SPXConfiguration, and
+    both started out holding identical values on this appliance. They are separate stored
+    objects, not one object seen through two roots - see Set-SfosMTASPXConfiguration for the
+    write test that established this.
 
 .EXAMPLE
     Get-SfosMTASPXConfiguration
@@ -7036,20 +6907,9 @@ function Get-SfosMTASPXConfiguration {
 .DESCRIPTION
     Changes the global SPX template, the password-registration portal settings or the
     notification-on-error behaviour of MTASPXConfiguration. This is a full-replace singleton:
-    the cmdlet reads the current settings first and sends them back complete, so a field you do
-    not pass keeps its current value. It needs an open connection from Connect-SfosFirewall, or
+    the cmdlet reads the current settings first and sends them back complete, so a field not
+    passed keeps its current value. Requires an open connection from Connect-SfosFirewall, or
     the connection parameters supplied directly, and an account with write permission.
-
-    MTASPXConfiguration has a same-named counterpart on the Legacy Email side,
-    SPXConfiguration - both start out holding identical values on a fresh appliance, which
-    could be mistaken for shared storage. It is not: raising -AllowPassRegistrationFor by one
-    day here and reading SPXConfiguration back afterwards left SPXConfiguration at its old
-    value. The two are independent objects that merely start out equal; a write to one is
-    confirmed NOT to reach the other.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
 
 .PARAMETER DefaultSPXTemplate
     Optional. Name of the SPXTemplate/MTASPXTemplate object used as the global default. If
@@ -7122,6 +6982,16 @@ function Get-SfosMTASPXConfiguration {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    MTASPXConfiguration has a same-named counterpart on the Legacy Email side,
+    SPXConfiguration; both start out holding identical values on a fresh appliance, which
+    could be mistaken for shared storage. It is not: raising -AllowPassRegistrationFor by one
+    day here and reading SPXConfiguration back afterwards left SPXConfiguration at its old
+    value - the two are independent objects that merely start out equal, and a write to one
+    is confirmed not to reach the other. Writing to this object can be refused with status
+    545 while the appliance runs legacy mail scanning; Get-SfosSMTPDeploymentMode reports
+    which mode is active.
 
 .EXAMPLE
     Set-SfosMTASPXConfiguration -AllowPassRegistrationFor 14 -WhatIf
@@ -7242,21 +7112,12 @@ function Set-SfosMTASPXConfiguration {
     Retrieves MTA SPX templates from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns MTASPXTemplates objects (PROTECT > Email (MTA) > SPX > Templates): the
-    branding, encryption and notification text used when an email is SPX-encrypted. At least
-    one object, "Default Template", always exists.
-
-    This entity has a same-named counterpart on the Legacy Email side, SPXTemplates, and both
-    start out holding the one factory object "Default Template" with identical content. They
-    are separate stored lists, not one list seen through two roots: a template created through
-    this cmdlet does not appear on the Legacy side, and vice versa - see New-SfosMTASPXTemplate
-    for the write test that established this.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    This object belongs to MTA mode. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    Returns MTASPXTemplates objects (PROTECT > Email (MTA) > SPX > Templates): the branding,
+    encryption and notification text used when an email is SPX-encrypted. At least one
+    object, "Default Template", always exists. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly. Reading works
+    regardless of which mode the appliance runs; Get-SfosSMTPDeploymentMode reports which one
+    that is.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -7304,6 +7165,13 @@ function Set-SfosMTASPXConfiguration {
     template whose PasswordType does not use them - the firewall omits the fields rather than
     returning them blank. Returns System.Xml.XmlElement when -AsXml is used, and an empty array
     when no object matches.
+
+.NOTES
+    This entity has a same-named counterpart on the Legacy Email side, SPXTemplates, and both
+    start out holding the one factory object "Default Template" with identical content. They
+    are separate stored lists, not one list seen through two roots: a template created
+    through this cmdlet does not appear on the Legacy side, and vice versa - see
+    New-SfosMTASPXTemplate for the write test that established this.
 
 .EXAMPLE
     Get-SfosMTASPXTemplate
@@ -7402,22 +7270,11 @@ function Get-SfosMTASPXTemplate {
     Creates an MTA SPX template on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a new MTASPXTemplates object (PROTECT > Email (MTA) > SPX > Templates). It
-    needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with write permission for the Email (MTA) area.
-
-    This entity has a same-named counterpart on the Legacy Email side, SPXTemplates. They are
-    separate stored lists: a template created through this cmdlet was confirmed absent from a
-    same-name filter on the Legacy side afterwards. The reverse direction could not be
-    established the same way - every Add attempted directly against the Legacy SPXTemplates
-    root during this measurement failed with a generic error unrelated to this question
-    (nothing was created, confirmed by reading it back), so there is no Legacy-side template to
-    check for on this root. Nothing suggests the two share storage; the one-direction result is
-    reported as what it is.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Creates a new MTASPXTemplates object (PROTECT > Email (MTA) > SPX > Templates). Requires
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with write permission for the Email (MTA) area. Writing to this
+    object can be refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .PARAMETER Name
     Required. Name to uniquely identify the template.
@@ -7492,6 +7349,15 @@ function Get-SfosMTASPXTemplate {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    This entity has a same-named counterpart on the Legacy Email side, SPXTemplates. They are
+    separate stored lists: a template created through this cmdlet was confirmed absent from a
+    same-name filter on the Legacy side afterwards. The reverse direction could not be
+    established the same way - every Add attempted directly against the Legacy SPXTemplates
+    root during this measurement failed with a generic error unrelated to this question
+    (nothing was created, confirmed by reading it back), so there is no Legacy-side template
+    to check for on this root.
 
 .EXAMPLE
     New-SfosMTASPXTemplate -Name 'PartnerTemplate' -PDFEncryption 'AES/256' -WhatIf
@@ -7610,22 +7476,10 @@ function New-SfosMTASPXTemplate {
 
 .DESCRIPTION
     Changes fields of an existing MTASPXTemplates object. This is a full-replace entity: the
-    cmdlet reads the current object first and sends it back complete, so a field you do not
-    pass keeps its current value. It first confirms the named object exists and throws a clear
-    "was not found" error if it does not.
-
-    This entity has a same-named counterpart on the Legacy Email side, SPXTemplates, both
-    starting out with the factory object "Default Template" holding identical content. They are
-    separate stored lists, not one list seen through two roots - see New-SfosMTASPXTemplate for
-    the write test that established this. That test used a new object, not "Default Template"
-    itself, which this module never writes to or removes.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    cmdlet reads the current object first and sends it back complete, so a field not passed
+    keeps its current value. It confirms the named object exists and throws if it does not.
+    Requires an open connection from Connect-SfosFirewall, or the connection parameters
     supplied directly, and an account with write permission for the Email (MTA) area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
 
 .PARAMETER Name
     Required. Name of the existing MTASPXTemplates object to update.
@@ -7704,6 +7558,15 @@ function New-SfosMTASPXTemplate {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update or
     if the named object does not exist.
+
+.NOTES
+    This entity has a same-named counterpart on the Legacy Email side, SPXTemplates, both
+    starting out with the factory object "Default Template" holding identical content. They
+    are separate stored lists, not one list seen through two roots - see
+    New-SfosMTASPXTemplate for the write test that established this. That test used a new
+    object, not "Default Template" itself, which this module never writes to or removes.
+    Writing to this object can be refused with status 545 while the appliance runs legacy
+    mail scanning; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosMTASPXTemplate -Name 'PartnerTemplate' -OrganizationName 'Renamed Org' -WhatIf
@@ -7841,22 +7704,12 @@ function Set-SfosMTASPXTemplate {
     Removes an MTA SPX template from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an MTASPXTemplates object. The cmdlet reads the object first and throws a clear
-    "was not found" error for a name that does not exist, rather than forwarding the firewall's
-    own answer for that case - this area of the API is measured to report a false success (code
-    200) for a Remove on a non-existent name of a related entity, and the same shape of request
-    is used here.
-
+    Removes an MTASPXTemplates object. The cmdlet reads the object first and throws if the
+    given name does not exist, rather than forwarding the firewall's own answer for that case.
     Never remove a template that is still referenced as the global default
-    (Get-SfosMTASPXConfiguration -> DefaultSPXTemplate) or by an active SPX policy; the firewall
-    documents a dedicated failure code for exactly that case.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email (MTA) area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    (Get-SfosMTASPXConfiguration -> DefaultSPXTemplate) or by an active SPX policy. Requires
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with write permission for the Email (MTA) area.
 
 .PARAMETER Name
     Required. Name of the object to remove.
@@ -7895,6 +7748,14 @@ function Set-SfosMTASPXTemplate {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the removal
     or if the named object does not exist.
+
+.NOTES
+    This area of the API is measured to report a false success (code 200) for a Remove on a
+    non-existent name of a related entity, and the same shape of request is used here; this
+    cmdlet's existence check catches that case. The firewall documents a dedicated failure
+    code for removing a template still referenced as the global default or by an active SPX
+    policy. Writing this object can be refused with status 545 while the appliance runs
+    legacy mail scanning; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosMTASPXTemplate -Name 'PartnerTemplate' -WhatIf
@@ -7980,18 +7841,10 @@ function Remove-SfosMTASPXTemplate {
 .DESCRIPTION
     Returns the AdvancedSMTPSetting singleton (PROTECT > Email (MTA) > Advanced >
     MTA/SMTP): HELO/RDNS validation, outbound scanning, the firewall-rule relation for inbound
-    mail, and the BATV secret. There is exactly one instance of this object per firewall. The
-    cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    The BATV secret itself is never returned in clear text - the firewall answers it hashed,
-    freshly salted on every read, so hash equality cannot be used to detect "unchanged". This
-    cmdlet exposes it as BATVSecretHash/BATVSecretHashForm, not as BATVSecret, to make clear
-    neither is the plaintext; Set-SfosAdvancedSMTPSetting resends this hash to preserve the
-    secret when -BATVSecret is not passed.
-
-    This object belongs to MTA mode. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    mail, and the BATV secret. There is exactly one instance of this object per firewall. Read
+    only; requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly. Reading works regardless of which mode the appliance runs;
+    Get-SfosSMTPDeploymentMode reports which one that is.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -8034,6 +7887,13 @@ function Remove-SfosMTASPXTemplate {
     'Enable'/'Disable' as the vendor's own attribute table states for one operation page and
     not another - the two disagree, and the value observed on the wire is what this cmdlet
     validates against. Returns System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    The BATV secret itself is never returned in clear text: the firewall answers it hashed,
+    freshly salted on every read, so hash equality cannot be used to detect "unchanged". This
+    cmdlet exposes it as BATVSecretHash/BATVSecretHashForm, not as BATVSecret, to make clear
+    neither is the plaintext; Set-SfosAdvancedSMTPSetting resends this hash to preserve the
+    secret when -BATVSecret is not passed.
 
 .EXAMPLE
     Get-SfosAdvancedSMTPSetting
@@ -8111,19 +7971,9 @@ function Get-SfosAdvancedSMTPSetting {
 .DESCRIPTION
     Changes HELO/RDNS validation, outbound scanning, the firewall-rule relation for inbound
     mail, or the BATV secret. This is a full-replace singleton: the cmdlet reads the current
-    settings first and sends them back complete, so a field you do not pass keeps its current
-    value.
-
-    The BATV secret cannot be read back in clear text (see Get-SfosAdvancedSMTPSetting), so when
-    -BATVSecret is not passed this cmdlet resends the hashed value together with its hashform
-    attribute - confirmed live to be accepted by the firewall as "leave the secret unchanged".
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    settings first and sends them back complete, so a field not passed keeps its current
+    value. Requires an open connection from Connect-SfosFirewall, or the connection parameters
     supplied directly, and an account with write permission for the Email (MTA) area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
 
 .PARAMETER RejectInvalidHELOorMissingRDNS
     Optional. Rejects hosts that send invalid HELO/EHLO arguments or lack RDNS entries,
@@ -8178,6 +8028,13 @@ function Get-SfosAdvancedSMTPSetting {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    The BATV secret cannot be read back in clear text (see Get-SfosAdvancedSMTPSetting); when
+    -BATVSecret is not passed this cmdlet resends the hashed value together with its hashform
+    attribute, confirmed live to be accepted by the firewall as "leave the secret unchanged".
+    Writing to this object can be refused with status 545 while the appliance runs legacy
+    mail scanning; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosAdvancedSMTPSetting -ScanOutboundEmails Enable -WhatIf
@@ -8308,15 +8165,11 @@ function Set-SfosAdvancedSMTPSetting {
 
 .DESCRIPTION
     Returns the RelaySettings singleton (PROTECT > Email (MTA) > Relay settings): which
-    hosts and networks are allowed or blocked from relaying mail through the appliance, and
-    whether authenticated relay is enabled.
-
-    Relay settings govern which traffic the appliance forwards as mail, so a write here can
-    open or close the relay for the whole environment. Only reading is implemented; there is
-    no Set-SfosMailRelaySettings in this module.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    hosts and networks are allowed or blocked from relaying mail, and whether authenticated
+    relay is enabled. A write here can open or close the relay for the whole environment;
+    only reading is implemented and there is no Set-SfosMailRelaySettings in this module.
+    Read only; requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -8463,14 +8316,11 @@ function Get-SfosMailRelaySettings {
 .DESCRIPTION
     Returns the SmarthostSettings singleton (PROTECT > Email (MTA) > Smarthost): whether
     outbound mail is routed through an upstream smarthost, its port, and whether the
-    appliance authenticates to it.
-
-    Smarthost routing changes how the appliance delivers every outbound message, so a write
-    here can silently break mail delivery. Only reading is implemented; there is no
-    Set-SfosSmarthostSettings in this module.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    appliance authenticates to it. Smarthost routing changes how the appliance delivers every
+    outbound message, so a write here can silently break mail delivery; only reading is
+    implemented and there is no Set-SfosSmarthostSettings in this module. Read only; requires
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -8585,16 +8435,9 @@ function Get-SfosSmarthostSettings {
 
 .DESCRIPTION
     Returns the individual entries of the MTA blocked-sender list (PROTECT > Email (MTA) >
-    Block list). Measured against a live appliance: with no addresses configured, the
-    firewall answers the Get with no MtaBlockedSenders element at all and no status of any
-    kind - not even a code-less one - so this cmdlet treats that shape as "no blocked
-    senders" and returns an empty array rather than throwing.
-
-    The blocked-sender list controls which senders are rejected outright, so a write here can
-    silently drop mail. Only reading is implemented; there is no Set/New/Remove for this
-    entity in this module.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+    Block list). The blocked-sender list controls which senders are rejected outright, so a
+    write here can silently drop mail; only reading is implemented and there is no
+    Set/New/Remove for this entity in this module. Read only; requires an open connection
     from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Firewall
@@ -8635,6 +8478,11 @@ function Get-SfosSmarthostSettings {
     property EmailAddress. Returns an empty array when the list is empty (including the
     measured case where the firewall omits the entity entirely). Returns
     System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    With no addresses configured, the firewall answers the Get with no MtaBlockedSenders
+    element at all and no status of any kind, not even a code-less one; this cmdlet treats
+    that shape as "no blocked senders" and returns an empty array rather than throwing.
 
 .EXAMPLE
     Get-SfosMTABlockedSender
@@ -8703,19 +8551,10 @@ function Get-SfosMTABlockedSender {
 
 .DESCRIPTION
     Returns DKIMSigning objects (PROTECT > Email (MTA) > DKIM > Signing): the per-domain DKIM
-    selector and private signing key the appliance uses to sign outbound mail.
-
-    A DKIMSigning object carries the domain's private signing key, so a write here changes
-    what the appliance signs mail with. Only reading is implemented; there is no
-    New-/Set-/Remove-SfosDKIMSigning in this module.
-
-    Filtering by -DomainLike is applied client-side only. A server-side pre-filter on Domain
-    was not sent because it could not be measured as effective - the entity holds no records
-    on the appliance this module was built against, so a filtered and an unfiltered Get both
-    answer "No. of records Zero." and a working filter cannot be told apart from an ignored
-    one. Measure and add a server-side key once a populated appliance is available.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+    selector and private signing key the appliance uses to sign outbound mail. A DKIMSigning
+    object carries the domain's private signing key, so a write here changes what the
+    appliance signs mail with; only reading is implemented and there is no
+    New-/Set-/Remove-SfosDKIMSigning in this module. Read only; requires an open connection
     from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER DomainLike
@@ -8760,6 +8599,13 @@ function Get-SfosMTABlockedSender {
     System.Management.Automation.PSCustomObject. One object per DKIMSigning entry, with the
     properties Domain, KeySelector and PrivateRSAKey. Returns System.Xml.XmlElement when
     -AsXml is used, and an empty array when no object matches.
+
+.NOTES
+    Filtering by -DomainLike is applied client-side only. A server-side pre-filter on Domain
+    was not sent because it could not be measured as effective: the entity holds no records
+    on the appliance this module was built against, so a filtered and an unfiltered Get both
+    answer "No. of records Zero." and a working filter cannot be told apart from an ignored
+    one.
 
 .EXAMPLE
     Get-SfosDKIMSigning
@@ -8844,15 +8690,10 @@ function Get-SfosDKIMSigning {
 .DESCRIPTION
     Returns the DKIMVerification singleton (PROTECT > Email (MTA) > DKIM > Verification):
     whether inbound DKIM verification is enabled and what action is taken for each failure
-    case. Its property VerifactionStatus keeps the spelling the firewall uses on the wire
-    (a typo in the API itself, not in this module).
-
-    DKIM verification is part of the appliance's inbound spam/spoofing defence, so a write
-    here changes what mail is accepted. Only reading is implemented; there is no
-    Set-SfosDKIMVerification in this module.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    case. DKIM verification is part of the appliance's inbound spam/spoofing defence, so a
+    write here changes what mail is accepted; only reading is implemented and there is no
+    Set-SfosDKIMVerification in this module. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -8891,6 +8732,10 @@ function Get-SfosDKIMSigning {
     System.Management.Automation.PSCustomObject. One object with the properties
     VerifactionStatus, ActionForVerifactionFail, ActionForSignatureInvalid and
     ActionForSignatureNotFound. Returns System.Xml.XmlElement when -AsXml is used.
+
+.NOTES
+    The property VerifactionStatus keeps the spelling the firewall uses on the wire - a typo
+    in the API itself, not in this module.
 
 .EXAMPLE
     Get-SfosDKIMVerification
@@ -8963,27 +8808,9 @@ function Get-SfosDKIMVerification {
 .DESCRIPTION
     Returns SMTPPolicy objects (PROTECT > Email (MTA) > Policies > SMTP), the per-domain
     profile that decides spam, malware, file-type and data-protection handling for mail
-    addressed to a domain.
-
-    Only Get-SfosSMTPPolicy is implemented. Nine measured variants of an Add request all
-    failed validation on DomainList/DomainName - different domain values, with and without
-    the wrapper element, single and dual entries, an unrelated element casing, and a
-    domain already present in AntiSpamTrustedDomain - every one of them was rejected with
-    the same field marked invalid, and the underlying cause was not found. New-SfosSMTPPolicy
-    is deliberately not implemented until that is resolved.
-
-    The nested field shapes below (SpamProtection/SpamProtectionStatus and so on) come from
-    the validation error paths of that same failed Add request, not from a populated object -
-    the entity holds no records on the appliance this module was built against. Filtering by
-    -NameLike is sent to the firewall as a server-side pre-filter by analogy with the other
-    Name-keyed entities in this module (measured to work there), then re-applied client-side
-    regardless, so an unsupported or ignored server-side key cannot produce a wrong result.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    This object belongs to MTA mode. Reading it works whichever mode the appliance runs;
-    Get-SfosSMTPDeploymentMode says which one that is.
+    addressed to a domain. Read only; requires an open connection from Connect-SfosFirewall,
+    or the connection parameters supplied directly. Reading works regardless of which mode
+    the appliance runs; Get-SfosSMTPDeploymentMode reports which one that is.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -9029,6 +8856,18 @@ function Get-SfosDKIMVerification {
     MalwareScanning, FiletypeFilterStatus, DataProtectionStatus, DropMessageGreaterThan,
     Action and SPXEncryption. Returns System.Xml.XmlElement when -AsXml is used, and an empty
     array when no object matches.
+
+.NOTES
+    Creating an SMTPPolicy failed validation on DomainList/DomainName in nine measured
+    request shapes - different domain values, with and without the wrapper element, single
+    and dual entries, an unrelated element casing, and a domain already present in
+    AntiSpamTrustedDomain - before a working shape was found; see New-SfosSMTPPolicy. The
+    nested field shapes returned here (SpamProtection/SpamProtectionStatus and so on) were
+    originally identified from the validation error paths of those failed requests rather
+    than from a populated object. Filtering by -NameLike is sent to the firewall as a
+    server-side pre-filter by analogy with the other Name-keyed entities in this module, then
+    re-applied client-side regardless, so an unsupported or ignored server-side key cannot
+    produce a wrong result.
 
 .EXAMPLE
     Get-SfosSMTPPolicy
@@ -9128,17 +8967,10 @@ function Get-SfosSMTPPolicy {
 
 .DESCRIPTION
     Returns AVASAddressGroup objects (PROTECT > Email > Address group), used by the legacy
-    anti-spam engine as RBL, IP address or email address/domain lists.
-
-    This is a legacy entity. Its MTA-mode counterpart is a separate object with its own
-    storage, served by the MTAAddressGroup cmdlets in this module.
-
-    Filtering by -NameLike is sent to the firewall as a server-side pre-filter and
-    re-applied client-side; measured against a live appliance to actually narrow the result
-    (a filter with no match answers "No. of records Zero.", not the full list).
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    anti-spam engine as RBL, IP address or email address/domain lists. This is a legacy
+    entity; its MTA-mode counterpart is a separate object with its own storage, served by the
+    MTAAddressGroup cmdlets in this module. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -9184,6 +9016,11 @@ function Get-SfosSMTPPolicy {
     (each a list, populated only for the matching GroupType) and EmailImportType. Missing
     lists come back as an empty array, never $null. Returns System.Xml.XmlElement when
     -AsXml is used, and an empty array when no object matches.
+
+.NOTES
+    Filtering by -NameLike is sent to the firewall as a server-side pre-filter and
+    re-applied client-side; measured against a live appliance to actually narrow the result
+    (a filter with no match answers "No. of records Zero.", not the full list).
 
 .EXAMPLE
     Get-SfosAVASAddressGroup
@@ -9407,15 +9244,10 @@ function Get-SfosSPXConfiguration {
 .DESCRIPTION
     Returns SPXTemplates objects (PROTECT > Email > SPX > Templates), the notification and
     encryption templates used to deliver encrypted PDF messages via the legacy SPX engine.
-
-    This is a legacy entity. Its MTA-mode counterpart is a separate object with its own
-    storage, served by the MTASPXTemplates cmdlets in this module.
-
-    Filtering by -NameLike is sent to the firewall as a server-side pre-filter and
-    re-applied client-side; measured against a live appliance to actually narrow the result.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    This is a legacy entity; its MTA-mode counterpart is a separate object with its own
+    storage, served by the MTASPXTemplates cmdlets in this module. Read only; requires an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -9462,6 +9294,10 @@ function Get-SfosSPXConfiguration {
     HTML; NotificationSubject/NotificationBody come back empty when the firewall omits them).
     Returns System.Xml.XmlElement when -AsXml is used, and an empty array when no object
     matches.
+
+.NOTES
+    Filtering by -NameLike is sent to the firewall as a server-side pre-filter and
+    re-applied client-side; measured against a live appliance to actually narrow the result.
 
 .EXAMPLE
     Get-SfosSPXTemplate
@@ -9564,19 +9400,10 @@ function Get-SfosSPXTemplate {
 .DESCRIPTION
     Returns DataControlList objects (PROTECT > Email > Data control list), the legacy
     data-protection signature lists (postal addresses, financial information, and similar
-    catalog categories).
-
-    This is a legacy entity. Its MTA-mode counterpart is a separate object with its own
-    storage, served by the MTADataControlList cmdlets in this module.
-
-    Filtering by -NameLike is sent to the firewall as a server-side pre-filter by analogy
-    with the other Name-keyed entities in this module (measured to work there), then
-    re-applied client-side regardless, so an unsupported or ignored server-side key cannot
-    produce a wrong result - it could not be independently confirmed here because the entity
-    is empty on this appliance.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    catalog categories). This is a legacy entity; its MTA-mode counterpart is a separate
+    object with its own storage, served by the MTADataControlList cmdlets in this module.
+    Read only; requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -9621,6 +9448,13 @@ function Get-SfosSPXTemplate {
     the properties Name and Signature (a list of catalog signature names). Missing lists come
     back as an empty array, never $null. Returns System.Xml.XmlElement when -AsXml is used,
     and an empty array when no object matches.
+
+.NOTES
+    Filtering by -NameLike is sent to the firewall as a server-side pre-filter by analogy
+    with the other Name-keyed entities in this module, then re-applied client-side
+    regardless, so an unsupported or ignored server-side key cannot produce a wrong result;
+    it could not be independently confirmed here because the entity is empty on this
+    appliance.
 
 .EXAMPLE
     Get-SfosDataControlList
@@ -9841,29 +9675,11 @@ function ConvertTo-SfosSMTPPolicyEntityXml {
 .DESCRIPTION
     Creates an SMTPPolicy object (PROTECT > Email (MTA) > Policies > SMTP), the per-domain
     profile that decides spam, malware, file-type and data-protection handling for mail
-    addressed to a domain.
-
-    -DomainName does not take a domain as text. It takes the name of an existing
-    MTAAddressGroup object whose GroupType is EmailAddressOrDomain and whose members are the
-    domains this profile applies to - build that group first with New-SfosMTAAddressGroup.
-    A domain literal (even a real, resolvable one) is rejected by the firewall with status
-    501 naming DomainList/DomainName as invalid; this was measured across nine variants of
-    the value before the actual requirement (an object name) was found. Neither the
-    attribute table nor the sample XML on the operation page documents this - both suggest a
-    free-text domain.
-
-    -MalwareScanning and -DropMessageGreaterThan default to the only values measured to work
-    ('Dual Anti-Virus' and 0). The firewall's Get response for this entity never returns
-    either field back (measured, independent of what was sent), so there is no way to read a
-    different value off an existing object to use as a better-informed default - the values
-    below are simply what a successful create used.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    addressed to a domain. -DomainName takes the name of an existing MTAAddressGroup object
+    (GroupType EmailAddressOrDomain), not a domain literal - build that group first with
+    New-SfosMTAAddressGroup. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area.
 
 .PARAMETER Name
     Required. Name of the policy profile. Maximum 50 characters.
@@ -9934,6 +9750,19 @@ function ConvertTo-SfosSMTPPolicyEntityXml {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    A domain literal for -DomainName, even a real resolvable one, is rejected by the
+    firewall with status 501 naming DomainList/DomainName as invalid; this was measured
+    across nine variants of the value before the actual requirement (an existing
+    MTAAddressGroup name) was found - neither the attribute table nor the sample XML on the
+    operation page documents this, both suggest a free-text domain. -MalwareScanning and
+    -DropMessageGreaterThan default to the only values measured to work ('Dual Anti-Virus'
+    and 0); the firewall's Get response for this entity never returns either field back, so
+    there is no way to read a different value off an existing object to use as a
+    better-informed default. Writing to this object can be refused with status 545 while the
+    appliance runs legacy mail scanning; Get-SfosSMTPDeploymentMode reports which mode is
+    active.
 
 .EXAMPLE
     New-SfosSMTPPolicy -Name 'PartnerDomainsPolicy' -DomainName 'PartnerDomainsGroup' -SpamProtectionStatus ON -MalwareProtectionStatus ON -FiletypeFilterStatus OFF -DataProtectionStatus OFF -Action Accept -SPXEncryption None -WhatIf
@@ -10043,27 +9872,13 @@ function New-SfosSMTPPolicy {
     Updates an SMTP policy profile on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named SMTPPolicy object first and writes back a complete entity, overriding
-    only the fields you pass - this is a full-replace entity, so anything not read back and
-    resent would be cleared. Confirmed against a live firewall with an unchanged round trip
-    (read, write back unchanged, read again, compare raw XML - identical, including the
-    RouteBy value the firewall assigns on its own).
-
-    -MalwareScanning and -DropMessageGreaterThan are mandatory here, unlike every other field.
-    The firewall's Get response for this entity never returns either value (measured), so
-    there is nothing to read back and preserve - accepting them as optional would risk
-    silently sending an unrelated value on every update of this entity, the same class of
-    defect already found and fixed for WebFilterProtectionSettings/PharmingProtection. Making
-    them mandatory forces you to state the value you want on every call instead.
-
-    -DomainName is a name, not domain text - see New-SfosSMTPPolicy for the reasoning.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an SMTPPolicy object. This is a full-replace entity: the cmdlet reads the named
+    profile first and writes back a complete entity, overriding only the fields passed.
+    -MalwareScanning and -DropMessageGreaterThan are mandatory here because the firewall
+    never returns either value on a Get. -DomainName takes the name of an existing
+    MTAAddressGroup object, not domain text - see New-SfosSMTPPolicy. Requires an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the existing policy profile to update.
@@ -10133,6 +9948,15 @@ function New-SfosSMTPPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update
     or if the named profile does not exist.
+
+.NOTES
+    Confirmed against a live firewall with an unchanged round trip (read, write back
+    unchanged, read again, compare raw XML - identical, including the RouteBy value the
+    firewall assigns on its own). Making -MalwareScanning and -DropMessageGreaterThan
+    mandatory avoids silently sending an unrelated value on every update, the same class of
+    defect found on WebFilterProtectionSettings/PharmingProtection elsewhere in this suite.
+    Writing to this object can be refused with status 545 while the appliance runs legacy
+    mail scanning; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosSMTPPolicy -Name 'PartnerDomainsPolicy' -MalwareScanning 'Dual Anti-Virus' -DropMessageGreaterThan 0 -SpamProtectionStatus OFF -WhatIf
@@ -10256,19 +10080,12 @@ function Set-SfosSMTPPolicy {
     Removes an SMTP policy profile from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an SMTPPolicy object. This cmdlet reads the object first and throws "was not
-    found" itself for a name that does not exist, rather than trusting the firewall's raw
-    answer - several sibling entities in this area were measured to answer a removal of a
-    non-existent object with a false success (status 200, nothing removed because nothing
-    existed), and this cmdlet does not assume SMTPPolicy behaves differently without having
-    measured it.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to MTA mode. Writing to it can be refused with status 545 while the
-    appliance runs legacy mail scanning - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an SMTPPolicy object. The cmdlet reads the object first and throws if the given
+    name does not exist, rather than trusting the firewall's raw answer. Requires an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with write permission for the Email area. Writing to this object can be
+    refused with status 545 while the appliance runs legacy mail scanning;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .PARAMETER Name
     Required. Name of the policy profile to remove.
@@ -10307,6 +10124,12 @@ function Set-SfosSMTPPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the removal
     or if the named profile does not exist.
+
+.NOTES
+    Several sibling entities in this area were measured to answer a removal of a
+    non-existent object with a false success (status 200, nothing removed because nothing
+    existed); this cmdlet does not assume SMTPPolicy behaves differently without having
+    measured it, hence the existence check.
 
 .EXAMPLE
     Remove-SfosSMTPPolicy -Name 'PartnerDomainsPolicy' -WhatIf
@@ -10485,21 +10308,13 @@ function ConvertTo-SfosAVASAddressGroupEntityXml {
     Creates a legacy address group on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates an AVASAddressGroup object (PROTECT > Email > Address group). This is the
-    legacy counterpart of MTAAddressGroup; use this cmdlet only on an appliance running in
-    legacy (non-MTA) mail deployment mode, where AVASAddressGroup is the writable root - on
-    an appliance running in MTA mode this call answers 545/MTAModeDisableCheck.
-
-    Measured against a live firewall running in legacy mode for RBLIPv4 and
-    EmailAddressOrDomain: create, a no-op update round trip (read, write back unchanged,
-    read again, compare raw XML - identical) and removal all work. RBLIPv6 is documented
-    but was not exercised. GroupType IPAddress was not separately measured on the legacy
-    root but uses the identical wire shape confirmed on the MTA-side counterpart.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'Premium RBL Services' or 'Standard RBL Services' groups with
-    this cmdlet.
+    Creates an AVASAddressGroup object (PROTECT > Email > Address group), the legacy
+    counterpart of MTAAddressGroup. Use this cmdlet only on an appliance running in legacy
+    (non-MTA) mail deployment mode; on an appliance running in MTA mode this call answers
+    545/MTAModeDisableCheck. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area. Never target the built-in 'Premium RBL Services' or 'Standard RBL Services'
+    groups with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the group. Maximum 50 characters.
@@ -10519,9 +10334,6 @@ function ConvertTo-SfosAVASAddressGroupEntityXml {
     Optional. Import or Manual. Only meaningful when -GroupType is EmailAddressOrDomain.
     If omitted while -GroupType is EmailAddressOrDomain, 'Manual' is used. File-based
     import (EmailAddressFile) is documented but not implemented by this cmdlet.
-    Get-SfosAVASAddressGroup always reads this field back empty on this firmware - its
-    lookup path does not match where the firewall actually stores the value - so a value
-    set here cannot be confirmed by reading it back; it is still applied on the wire.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -10556,6 +10368,13 @@ function ConvertTo-SfosAVASAddressGroupEntityXml {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Measured against a live firewall running in legacy mode for RBLIPv4 and
+    EmailAddressOrDomain: create, a no-op update round trip (read, write back unchanged,
+    read again, compare raw XML - identical) and removal all work. RBLIPv6 is documented
+    but was not exercised. GroupType IPAddress was not separately measured on the legacy
+    root but uses the identical wire shape confirmed on the MTA-side counterpart.
 
 .EXAMPLE
     New-SfosAVASAddressGroup -Name 'PartnerDomains' -GroupType EmailAddressOrDomain -Member 'example.com' -WhatIf
@@ -10645,26 +10464,12 @@ function New-SfosAVASAddressGroup {
     Updates a legacy address group on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named AVASAddressGroup object first and writes back a complete entity,
-    overriding only the fields you pass - this is a full-replace entity, so anything not
-    read back and resent would be cleared. Confirmed against a live firewall running in
-    legacy mode with an unchanged round trip (read, write back unchanged, read again,
-    compare raw XML - identical).
-
-    -GroupType is mandatory even on an update, per the project rule against mixing
-    parameter sets with pipeline input. If it matches the object's current GroupType,
-    -Member may be omitted and the current member list is kept. If it differs (changing
-    the kind of group), -Member is required, because a member list built for one
-    GroupType is not a valid value for another.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'Premium RBL Services' or 'Standard RBL Services' groups with
-    this cmdlet.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates an AVASAddressGroup object. This is a full-replace entity: the cmdlet reads the
+    named group first and writes back a complete entity, overriding only the fields passed.
+    -GroupType is mandatory even on an update; -Member may be omitted only when it matches
+    the current GroupType. Requires an open connection from Connect-SfosFirewall or explicit
+    connection parameters, and write permission for the Email area. Never target the
+    built-in 'Premium RBL Services' or 'Standard RBL Services' groups with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the existing group to update.
@@ -10683,9 +10488,8 @@ function New-SfosAVASAddressGroup {
 
 .PARAMETER EmailImportType
     Optional. Replacing the current value. Only meaningful when -GroupType is
-    EmailAddressOrDomain. If omitted, 'Manual' is sent - Get-SfosAVASAddressGroup cannot
-    report the object's current value back (see New-SfosAVASAddressGroup), so there is
-    nothing to preserve here.
+    EmailAddressOrDomain. If omitted, 'Manual' is sent - this field is not read back from
+    the current object before an update.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -10722,6 +10526,12 @@ function New-SfosAVASAddressGroup {
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update, if the named group does not exist, or if -GroupType changes without
     -Member.
+
+.NOTES
+    Confirmed against a live firewall running in legacy mode with an unchanged round trip
+    (read, write back unchanged, read again, compare raw XML - identical). Writing to this
+    object can be refused with status 545 while the appliance runs MTA mode;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosAVASAddressGroup -Name 'PartnerDomains' -GroupType EmailAddressOrDomain -Description 'Trusted partner domains' -WhatIf
@@ -10828,20 +10638,11 @@ function Set-SfosAVASAddressGroup {
     Removes a legacy address group from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an AVASAddressGroup object. Measured against a live firewall running in
-    legacy mode: removing a name that does not exist answers HTTP 200 with a success
-    status, identical to a real removal - the same false-success shape already measured
-    on the MTA-side counterpart. This cmdlet reads the object first and throws "was not
-    found" itself rather than passing that misleading success through.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'Premium RBL Services' or 'Standard RBL Services' groups with
-    this cmdlet.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an AVASAddressGroup object. The cmdlet reads the object first and throws if the
+    given name does not exist, rather than passing a misleading firewall success through.
+    Requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with write permission for the Email area. Never target
+    the built-in 'Premium RBL Services' or 'Standard RBL Services' groups with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the group to remove.
@@ -10880,6 +10681,13 @@ function Set-SfosAVASAddressGroup {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named group does not exist.
+
+.NOTES
+    Measured against a live firewall running in legacy mode: removing a name that does not
+    exist answers HTTP 200 with a success status, identical to a real removal - the same
+    false-success shape already measured on the MTA-side counterpart; this cmdlet's
+    existence check catches it. Writing to this object can be refused with status 545 while
+    the appliance runs MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosAVASAddressGroup -Name 'PartnerDomains' -WhatIf
@@ -11013,19 +10821,12 @@ function ConvertTo-SfosDataControlListEntityXml {
     Creates a legacy data control list on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a DataControlList object (PROTECT > Email > Data control list). This is the
-    legacy counterpart of MTADataControlList; use this cmdlet only on an appliance
-    running in legacy (non-MTA) mail deployment mode, where DataControlList is the
-    writable root - on an appliance running in MTA mode this call answers
-    545/MTAModeDisableCheck and the entity holds no records.
-
-    Measured against a live firewall running in legacy mode: create, a no-op update
-    round trip (read, write back unchanged, read again, compare raw XML - identical) and
-    removal all work. A create with an empty -Signature list has no useful effect, so an
-    empty list is refused here rather than silently created.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
+    Creates a DataControlList object (PROTECT > Email > Data control list), the legacy
+    counterpart of MTADataControlList. Use this cmdlet only on an appliance running in legacy
+    (non-MTA) mail deployment mode; on an appliance running in MTA mode this call answers
+    545/MTAModeDisableCheck. Requires at least one signature - an empty list is refused - and
+    needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the list. Maximum 255 characters.
@@ -11066,6 +10867,11 @@ function ConvertTo-SfosDataControlListEntityXml {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Measured against a live firewall running in legacy mode: create, a no-op update round
+    trip (read, write back unchanged, read again, compare raw XML - identical) and removal
+    all work.
 
 .EXAMPLE
     New-SfosDataControlList -Name 'AddressCheck' -Signature 'Postal addresses [Germany]' -WhatIf
@@ -11140,18 +10946,12 @@ function New-SfosDataControlList {
     Updates a legacy data control list on a Sophos Firewall.
 
 .DESCRIPTION
-    Reads the named DataControlList object first and writes back a complete entity,
-    overriding only -Signature when you pass it - this is a full-replace entity, so
-    omitting -Signature keeps the current list unchanged rather than clearing it.
-    Confirmed against a live firewall running in legacy mode with an unchanged round
-    trip (read, write back unchanged, read again, compare raw XML - identical).
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Updates a DataControlList object. This is a full-replace entity: the cmdlet reads the
+    named list first and writes back -Signature only when passed, keeping the current list
+    otherwise. Requires an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Email area.
+    Writing to this object can be refused with status 545 while the appliance runs MTA mode;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .PARAMETER Name
     Required. Name of the existing list to update.
@@ -11194,6 +10994,10 @@ function New-SfosDataControlList {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update or if the named list does not exist.
+
+.NOTES
+    Confirmed against a live firewall running in legacy mode with an unchanged round trip
+    (read, write back unchanged, read again, compare raw XML - identical).
 
 .EXAMPLE
     Set-SfosDataControlList -Name 'AddressCheck' -Signature 'Postal addresses [Germany]' -WhatIf
@@ -11278,19 +11082,12 @@ function Set-SfosDataControlList {
     Removes a legacy data control list from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes a DataControlList object. Measured against a live firewall running in legacy
-    mode: removing a name that does not exist answers with a code-less status
-    ("Operation could not be performed on Entity.") rather than a false success - the
-    same trustworthy shape already measured on the MTA-side counterpart. This cmdlet
-    still reads the object first, so the error it raises names the object clearly
-    ("was not found") instead of surfacing the firewall's generic message.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes a DataControlList object. The cmdlet reads the object first, so the error it
+    raises names the object clearly ("was not found") instead of surfacing the firewall's
+    generic message. Requires an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Email area. Writing to this object can be refused with status 545 while the appliance
+    runs MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .PARAMETER Name
     Required. Name of the list to remove.
@@ -11329,6 +11126,12 @@ function Set-SfosDataControlList {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named list does not exist.
+
+.NOTES
+    Measured against a live firewall running in legacy mode: removing a name that does not
+    exist answers with a code-less status ("Operation could not be performed on Entity.")
+    rather than a false success - the same trustworthy shape already measured on the
+    MTA-side counterpart.
 
 .EXAMPLE
     Remove-SfosDataControlList -Name 'AddressCheck' -WhatIf
@@ -11413,27 +11216,12 @@ function Remove-SfosDataControlList {
 
 .DESCRIPTION
     Changes the global SPX template, the password-registration portal settings or the
-    notification-on-error behaviour of SPXConfiguration. This is the legacy counterpart
-    of MTASPXConfiguration; use this cmdlet only on an appliance running in legacy
-    (non-MTA) mail deployment mode. This is a full-replace singleton: the cmdlet reads
-    the current settings first and sends them back complete, so a field you do not pass
-    keeps its current value.
-
-    The vendor sample XML for this operation wraps the entity in itself
-    (<SPXConfiguration><SPXConfiguration>...) - measured against a live firewall to be
-    wrong; the working shape is a single <SPXConfiguration> root, matching what
-    Get-SfosSPXConfiguration reads back and matching the MTA-side counterpart. Round
-    trip confirmed against a live firewall: a probe change to -AllowPassRegistrationFor
-    was written, read back, then restored to its original value and re-confirmed
-    unchanged. Unlike MTASPXConfiguration, this entity has no AllowSecureReplyfor field -
-    absent from both the vendor documentation and every live read.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    notification-on-error behaviour of SPXConfiguration, the legacy counterpart of
+    MTASPXConfiguration; use this cmdlet only on an appliance running in legacy (non-MTA)
+    mail deployment mode. This is a full-replace singleton: the cmdlet reads the current
+    settings first and sends them back complete, so a field not passed keeps its current
+    value. Requires an open connection from Connect-SfosFirewall or explicit connection
+    parameters, and write permission for the Email area.
 
 .PARAMETER DefaultSPXTemplate
     Optional. Name of the SPXTemplates/MTASPXTemplates object used as the global default.
@@ -11498,6 +11286,18 @@ function Remove-SfosDataControlList {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    The vendor sample XML for this operation wraps the entity in itself
+    (SPXConfiguration/SPXConfiguration nested) - measured against a live firewall to be
+    wrong; the working shape is a single SPXConfiguration root, matching what
+    Get-SfosSPXConfiguration reads back and matching the MTA-side counterpart. Round trip
+    confirmed against a live firewall: a probe change to -AllowPassRegistrationFor was
+    written, read back, then restored to its original value and re-confirmed unchanged.
+    Unlike MTASPXConfiguration, this entity has no AllowSecureReplyfor field - absent from
+    both the vendor documentation and every live read. Writing to this object can be refused
+    with status 545 while the appliance runs MTA mode; Get-SfosSMTPDeploymentMode reports
+    which mode is active.
 
 .EXAMPLE
     Set-SfosSPXConfiguration -AllowPassRegistrationFor 14 -WhatIf
@@ -11615,34 +11415,12 @@ function Set-SfosSPXConfiguration {
     Creates a legacy SPX template on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a new SPXTemplates object (PROTECT > Email > SPX > Templates). This is the
-    legacy counterpart of MTASPXTemplates; use this cmdlet only on an appliance running
-    in legacy (non-MTA) mail deployment mode.
-
-    Measured against a live firewall running in legacy mode: create, a no-op update
-    round trip (read, write back unchanged, read again, compare raw XML - identical),
-    a second round trip that changes -PasswordType to one that uses
-    -NotificationSubject/-NotificationBody, and removal all work. Unlike
-    MTASPXTemplates, this entity has no SPXReplyPortal or IncludeOriginalBodyIntoReply
-    field - both are absent from the vendor documentation for this operation and from
-    every live read, so this cmdlet does not expose them.
-
-    The vendor documentation marks -PDFEncryption, -PageSize and -PasswordType
-    optional with a firewall-side default - measured against a live firewall to be
-    wrong for create: a name-only request, and a request naming only -Description,
-    both answered 501/"Configuration parameters validation failed" until all three
-    were supplied. Treat them as required in practice, even though this cmdlet does
-    not enforce that with a [Parameter(Mandatory)] attribute (the underlying object
-    does have a firewall-assigned value for each once created, so the attribute
-    would be wrong for Set-SfosSPXTemplate, which shares this parameter block by
-    contract but must leave them optional to keep the current value).
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Creates a new SPXTemplates object (PROTECT > Email > SPX > Templates), the legacy
+    counterpart of MTASPXTemplates. Use this cmdlet only on an appliance running in legacy
+    (non-MTA) mail deployment mode. -PDFEncryption, -PageSize and -PasswordType must all be
+    supplied on create even though not marked mandatory; see the notes. Requires an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with write permission for the Email area.
 
 .PARAMETER Name
     Required. Name to uniquely identify the template.
@@ -11655,15 +11433,15 @@ function Set-SfosSPXConfiguration {
 
 .PARAMETER PDFEncryption
     Required in practice despite the vendor documentation marking it optional - see the
-    description. Encryption standard of the generated PDF.
+    notes. Encryption standard of the generated PDF.
 
 .PARAMETER PageSize
     Required in practice despite the vendor documentation marking it optional - see the
-    description. Page size of the generated PDF.
+    notes. Page size of the generated PDF.
 
 .PARAMETER PasswordType
     Required in practice despite the vendor documentation marking it optional - see the
-    description. How the password for the encrypted message is generated.
+    notes. How the password for the encrypted message is generated.
 
 .PARAMETER NotificationSubject
     Optional. Subject of the notification email. Only applied when -PasswordType is
@@ -11711,6 +11489,26 @@ function Set-SfosSPXConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    Measured against a live firewall running in legacy mode: create, a no-op update round
+    trip (read, write back unchanged, read again, compare raw XML - identical), a second
+    round trip that changes -PasswordType to one that uses
+    -NotificationSubject/-NotificationBody, and removal all work. Unlike MTASPXTemplates,
+    this entity has no SPXReplyPortal or IncludeOriginalBodyIntoReply field - both are
+    absent from the vendor documentation for this operation and from every live read, so
+    this cmdlet does not expose them.
+
+    The vendor documentation marks -PDFEncryption, -PageSize and -PasswordType optional with
+    a firewall-side default - measured against a live firewall to be wrong for create: a
+    name-only request, and a request naming only -Description, both answered 501
+    "Configuration parameters validation failed" until all three were supplied. They are not
+    marked mandatory here because the underlying object does have a firewall-assigned value
+    for each once created, and this cmdlet's parameter block is shared with
+    Set-SfosSPXTemplate, which must leave them optional to keep the current value.
+
+    Writing to this object can be refused with status 545 while the appliance runs MTA mode;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     New-SfosSPXTemplate -Name 'PartnerTemplate' -PDFEncryption 'AES/256' -PageSize 'Letter' -PasswordType 'SpecifiedBySender' -WhatIf
@@ -11820,18 +11618,12 @@ function New-SfosSPXTemplate {
     Updates an existing legacy SPX template on a Sophos Firewall.
 
 .DESCRIPTION
-    Changes fields of an existing SPXTemplates object. This is a full-replace entity:
-    the cmdlet reads the current object first and sends it back complete, so a field you
-    do not pass keeps its current value. It first confirms the named object exists and
-    throws a clear "was not found" error if it does not.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area. Never
-    target the built-in 'Default Template' object with this cmdlet.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Changes fields of an existing SPXTemplates object. This is a full-replace entity: the
+    cmdlet reads the current object first and sends it back complete, so a field not passed
+    keeps its current value. It confirms the named object exists and throws if it does not.
+    Requires an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with write permission for the Email area. Never target
+    the built-in 'Default Template' object with this cmdlet.
 
 .PARAMETER Name
     Required. Name of the existing SPXTemplates object to update.
@@ -11902,6 +11694,10 @@ function New-SfosSPXTemplate {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update or if the named object does not exist.
+
+.NOTES
+    Writing to this object can be refused with status 545 while the appliance runs MTA mode;
+    Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Set-SfosSPXTemplate -Name 'PartnerTemplate' -OrganizationName 'Renamed Org' -WhatIf
@@ -12029,22 +11825,13 @@ function Set-SfosSPXTemplate {
     Removes a legacy SPX template from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes an SPXTemplates object. Measured against a live firewall running in legacy
-    mode: removing a name that does not exist answers with a code-less status
-    ("Operation could not be performed on Entity.") rather than a false success. This
-    cmdlet still reads the object first, so the error it raises names the object clearly
-    ("was not found") instead of surfacing the firewall's generic message.
-
-    Never remove a template that is still referenced as the global default
-    (Get-SfosSPXConfiguration -> DefaultSPXTemplate) or by an active SPX policy, and
-    never remove the built-in 'Default Template' object.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Email area.
-
-    This object belongs to legacy mail scanning. Writing to it can be refused with status 545 while the
-    appliance runs MTA mode - the refusal is decided per object, not per shape.
-    Get-SfosSMTPDeploymentMode says which mode is active.
+    Removes an SPXTemplates object. The cmdlet reads the object first, so the error it
+    raises names the object clearly ("was not found") instead of surfacing the firewall's
+    generic message. Never remove a template that is still referenced as the global default
+    (Get-SfosSPXConfiguration -> DefaultSPXTemplate) or by an active SPX policy, and never
+    remove the built-in 'Default Template' object. Requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for the Email area.
 
 .PARAMETER Name
     Required. Name of the object to remove.
@@ -12083,6 +11870,12 @@ function Set-SfosSPXTemplate {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal or if the named object does not exist.
+
+.NOTES
+    Measured against a live firewall running in legacy mode: removing a name that does not
+    exist answers with a code-less status ("Operation could not be performed on Entity.")
+    rather than a false success. Writing to this object can be refused with status 545 while
+    the appliance runs MTA mode; Get-SfosSMTPDeploymentMode reports which mode is active.
 
 .EXAMPLE
     Remove-SfosSPXTemplate -Name 'PartnerTemplate' -WhatIf
@@ -12166,18 +11959,12 @@ function Remove-SfosSPXTemplate {
     Reads which of the two email shapes a Sophos Firewall is running.
 
 .DESCRIPTION
-    Returns the mail deployment mode. MTAMode 'ON' means the firewall accepts and delivers mail
-    itself and the SMTP policy, exception policy, MTA address group and MTA data control list
-    cmdlets are the ones that can write. 'OFF' means legacy mode, where the anti-spam rules, the
-    SMTP malware scanning policies and the legacy address group, data control and SPX objects
-    take that role.
-
-    Reading this object is the only reliable way to tell the modes apart: the objects of the
-    inactive shape stay readable, so finding populated rules or policies says nothing about
-    which mode is running.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly. The cmdlet only reads; nothing on the firewall is changed.
+    Returns the mail deployment mode. MTAMode 'ON' means the firewall accepts and delivers
+    mail itself, and the SMTP policy, exception policy, MTA address group and MTA data
+    control list cmdlets are the ones that can write; 'OFF' means legacy mode, where the
+    anti-spam rules, the SMTP malware scanning policies and the legacy address group, data
+    control and SPX objects take that role. Read only; requires an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -12213,6 +12000,11 @@ function Remove-SfosSPXTemplate {
 
 .OUTPUTS
     System.Management.Automation.PSCustomObject with the property MTAMode.
+
+.NOTES
+    Reading this object is the only reliable way to tell the modes apart: the objects of the
+    inactive shape stay readable, so finding populated rules or policies says nothing about
+    which mode is running.
 
 .EXAMPLE
     Get-SfosSMTPDeploymentMode
@@ -12277,18 +12069,11 @@ function Get-SfosSMTPDeploymentMode {
 
 .DESCRIPTION
     Sets the mail deployment mode. 'ON' puts the firewall into MTA mode, where it accepts and
-    delivers mail itself; 'OFF' puts it into legacy mode, where it scans mail in passing.
-
-    This decides which half of the email area accepts writes. Measured against a live appliance:
-    the change takes effect immediately and without a reboot - a write that was refused with
-    status 545 before the switch goes through afterwards, and the objects of the other shape
-    start refusing in its place. Objects of the inactive shape stay readable either way, so
-    nothing is lost by switching, but everything configured for one shape stops taking effect
-    while the other is active.
-
-    This is a device-wide change to how the appliance handles mail for everyone behind it, which
-    is why it asks for confirmation before writing. Read both shapes before switching and compare
-    afterwards.
+    delivers mail itself; 'OFF' puts it into legacy mode, where it scans mail in passing. This
+    is a device-wide change: everything configured for one shape stops taking effect while
+    the other is active, so this cmdlet asks for confirmation before writing. Requires an
+    open connection from Connect-SfosFirewall or explicit connection parameters, and write
+    permission for the Email area.
 
 .PARAMETER MTAMode
     Required. ON for MTA mode, OFF for legacy mail scanning.
@@ -12324,6 +12109,13 @@ function Get-SfosSMTPDeploymentMode {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the change.
+
+.NOTES
+    Measured against a live appliance: the change takes effect immediately and without a
+    reboot - a write that was refused with status 545 before the switch goes through
+    afterwards, and the objects of the other shape start refusing in its place. Objects of
+    the inactive shape stay readable either way, so nothing is lost by switching. Read both
+    shapes before switching and compare afterwards.
 
 .EXAMPLE
     Set-SfosSMTPDeploymentMode -MTAMode OFF -WhatIf

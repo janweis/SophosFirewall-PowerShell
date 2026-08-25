@@ -173,15 +173,12 @@ function Get-SfosNotification {
     Updates the mail server notification settings on a Sophos Firewall.
 
 .DESCRIPTION
-    Sets the Notification singleton (System > Administration > Notification Settings): the
-    mail server the firewall uses to send system-generated notification e-mails. The cmdlet
-    reads the current settings first and sends every field back, overriding only what you
-    pass. Fields you do not pass keep their current value. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
-    administrative permission.
-
-    -SmtpPassword is sent only when you pass it; the firewall never reports the stored
-    password back, so there is no current value to keep.
+    Updates the mail server notification settings (System > Administration > Notification
+    Settings) on a Sophos Firewall: the mail server the firewall uses to send
+    system-generated notification e-mails. The cmdlet reads the current settings first and
+    sends every field back, overriding only what you pass; fields you do not pass keep their
+    current value. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER MailServer
     Optional. Mail server IPv4 or IPv6 address, or FQDN. If omitted, the current value is
@@ -259,6 +256,11 @@ function Get-SfosNotification {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    -SmtpPassword is sent only when you pass it; the firewall never reports the stored
+    password back, so the cmdlet has no current value to preserve. Whether omitting
+    -SmtpPassword leaves the stored secret in place or clears it is not confirmed.
 
 .EXAMPLE
     Set-SfosNotification -SenderAddress 'firewall-alerts@example.test' -WhatIf
@@ -820,17 +822,12 @@ function Get-SfosTime {
     Updates the system date and time configuration on a Sophos Firewall.
 
 .DESCRIPTION
-    Sets the Time singleton (System > Administration > Time Configuration). The cmdlet
-    reads the current settings first and sends TimeZone and the full clock back, overriding
-    only what you pass. Fields you do not pass keep their current value. NTP fields and
-    -SyncNow are included only when you pass them. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with administrative permission.
-
-    Every call resends the clock fields, so a time-zone-only change also re-applies the
-    clock reading taken a moment earlier. Changing the time zone briefly restarts the
-    management service; the appliance becomes reachable again on its own a short time
-    later, with the clock recalculated for the new zone.
+    Sets the Time singleton (System > Administration > Time Configuration): the appliance's
+    clock, time zone and NTP configuration. The cmdlet reads the current settings first and
+    sends TimeZone and the full clock back, overriding only what you pass; fields you do not
+    pass keep their current value. NTP fields and -SyncNow are included only when you pass
+    them. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER TimeZone
     Optional. IANA time zone name, for example 'Europe/Berlin'. If omitted, the current
@@ -903,6 +900,12 @@ function Get-SfosTime {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    Changing the time zone briefly restarts the management service; the appliance becomes
+    reachable again on its own a short time later, with the clock recalculated for the new
+    zone. Every call resends the clock fields, so a time-zone-only change also re-applies the
+    clock reading taken a moment earlier.
 
 .EXAMPLE
     Set-SfosTime -TimeZone 'Europe/Berlin' -WhatIf
@@ -1055,16 +1058,11 @@ function Set-SfosTime {
     Retrieves SNMP community objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the SNMP community objects that are defined on the firewall. An SNMP community
-    object holds an SNMP v1/v2c community string and the manager hosts allowed to use it.
-    Use this cmdlet to review the existing objects or to feed them into another cmdlet
-    through the pipeline. The cmdlet only reads; nothing on the firewall is changed. It
-    needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly.
-
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
+    Returns the SNMP community objects that are defined on the firewall - the SNMP v1/v2c
+    community strings and the manager hosts allowed to use them. Use this cmdlet to review
+    the existing objects or to feed them into another cmdlet through the pipeline. The
+    cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. If omitted,
@@ -1121,6 +1119,11 @@ function Set-SfosTime {
     properties Name, CommunityString, CommunityStringHashForm, Description,
     AuthorizedHostIpv4, AuthorizedHostIpv6, AcceptQueries and SendTraps. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no object matches.
+
+.NOTES
+    Filters combine with AND: results match every filter you supply. The firewall itself
+    evaluates only one filter server-side; the rest are applied again on the client against
+    that pre-filtered result.
 
 .EXAMPLE
     Get-SfosSNMPCommunity
@@ -1815,16 +1818,11 @@ function Remove-SfosSNMPCommunity {
     Retrieves SNMPv3 user objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the SNMPv3 user objects that are defined on the firewall. An SNMPv3 user object
-    holds an SNMP v3 USM user name together with its authentication and privacy
-    credentials. Use this cmdlet to review the existing objects or to feed them into
-    another cmdlet through the pipeline. The cmdlet only reads; nothing on the firewall is
-    changed. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly.
-
-    You can combine both filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
+    Returns the SNMPv3 user objects that are defined on the firewall - SNMP v3 USM user
+    names together with their authentication and privacy credentials. Use this cmdlet to
+    review the existing objects or to feed them into another cmdlet through the pipeline.
+    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. If omitted,
@@ -1874,6 +1872,11 @@ function Remove-SfosSNMPCommunity {
     AuthenticationPasswordHashForm, EncryptionAlgorithm, EncryptionPassword,
     EncryptionPasswordHashForm, AcceptQueries and SendTraps. Returns System.Xml.XmlElement
     when -AsXml is used, and an empty array when no object matches.
+
+.NOTES
+    Filters combine with AND: results match every filter you supply. The firewall itself
+    evaluates only one filter server-side; the rest are applied again on the client against
+    that pre-filtered result.
 
 .EXAMPLE
     Get-SfosSNMPv3User
@@ -3247,21 +3250,13 @@ function Get-SfosApplianceAccess {
     Updates which zones may reach each management service of a Sophos Firewall.
 
 .DESCRIPTION
-    Sets the device access matrix under SYSTEM > Administration > Device Access. For each of
-    the 14 management services you pass the list of zones that are allowed to reach it. Use
-    this cmdlet to open a service for an additional zone, or to close one that should no
-    longer be reachable.
-
-    The cmdlet reads the current matrix first and sends all 14 services back. Services you do
-    not pass keep their current zone list, and a service you do pass is replaced by exactly
-    the zones you name. The change takes effect immediately; no reload is needed. It needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission.
-
-    The Https and SSH lists carry your own management access. If you remove the zone that
-    your web admin or API session comes from, the appliance can no longer be reached over the
-    network and the change cannot be undone remotely. Check the current matrix with
-    Get-SfosApplianceAccess before you write, and use -WhatIf to preview the call.
+    Sets the device access matrix under SYSTEM > Administration > Device Access: for each of
+    the 14 management services, the list of zones allowed to reach it. The cmdlet reads the
+    current matrix first and sends all 14 services back; a service you do not pass keeps its
+    current zone list, and a service you do pass is replaced by exactly the zones you name.
+    The change takes effect immediately, without a reload, and needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    administrative permission.
 
 .PARAMETER Https
     Optional. Zone names allowed to reach the web admin console over HTTPS. Replaces the
@@ -3351,6 +3346,12 @@ function Get-SfosApplianceAccess {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    The Https and SSH lists carry your own management access. Removing the zone that your web
+    admin or API session comes from makes the appliance unreachable over the network, and the
+    change cannot be undone remotely. Check the current matrix with Get-SfosApplianceAccess
+    before you write, and use -WhatIf to preview the call.
 
 .EXAMPLE
     Set-SfosApplianceAccess -Ping 'LAN','WiFi','DMZ' -WhatIf
@@ -3656,11 +3657,6 @@ function Get-SfosAdminSettings {
     It needs an open connection from Connect-SfosFirewall, or the connection parameters
     supplied directly, and an account with administrative permission.
 
-    -HTTPSport controls the port the current API and web admin session is reachable on. A
-    wrong value can make the appliance unreachable, with no way to revert the change
-    remotely. Check the current value with Get-SfosAdminSettings before you write, and use
-    -WhatIf to preview the call.
-
 .PARAMETER HTTPSport
     Optional. HTTPS port for the web admin console, 1 to 65535. If omitted, the current
     value is kept.
@@ -3714,6 +3710,12 @@ function Get-SfosAdminSettings {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    -HTTPSport controls the port the current API and web admin session is reachable on. A
+    wrong value can make the appliance unreachable, with no way to revert the change
+    remotely. Check the current value with Get-SfosAdminSettings before you write, and use
+    -WhatIf to preview the call.
 
 .EXAMPLE
     Set-SfosWebAdminSettings -PortalRedirectMode 'fqdn' -WhatIf
@@ -3829,11 +3831,6 @@ function Set-SfosWebAdminSettings {
     connection from Connect-SfosFirewall, or the connection parameters supplied directly,
     and an account with administrative permission.
 
-    -BlockLogin, -UnsucccessfulAttempt, -Duration and -ForMinutes together control when the
-    currently connected admin account itself is locked out. A value that locks out your own
-    account leaves no way to sign back in until the block expires. Check the current values
-    with Get-SfosAdminSettings before you write, and use -WhatIf to preview the call.
-
 .PARAMETER LogoutSession
     Optional. Inactivity timeout in minutes before the admin session is logged out, 1 to
     120, or the literal string 'Disable'. If omitted, the current value is kept.
@@ -3888,6 +3885,12 @@ function Set-SfosWebAdminSettings {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    -BlockLogin, -UnsucccessfulAttempt, -Duration and -ForMinutes together control when the
+    currently connected admin account itself is locked out. A value that locks out your own
+    account leaves no way to sign back in until the block expires. Check the current values
+    with Get-SfosAdminSettings before you write, and use -WhatIf to preview the call.
 
 .EXAMPLE
     Set-SfosLoginSecurity -LogoutSession '30' -WhatIf
@@ -4286,10 +4289,10 @@ function Set-SfosLoginDisclaimer {
     Returns the HostnameSettings block of the AdminSettings singleton (System >
     Administration > Settings > Hostname Settings): the appliance host name and its
     free-text description. Use this cmdlet to review the current value or to feed it into
-    Set-SfosHostname. Get-SfosAdminSettings returns the same two fields together with every
-    other administration setting; use this cmdlet when only the host name is of interest.
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Set-SfosHostname; Get-SfosAdminSettings returns the same two fields together with every
+    other administration setting, so use this cmdlet when only the host name is of
+    interest. The cmdlet only reads; nothing on the firewall is changed. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -4535,13 +4538,10 @@ function Set-SfosHostname {
     Resets the appliance to factory defaults and starts it up again with the language you
     choose as the default. The underlying API field is named DefaultConfigurationLanguage
     and looks like a language setting, but it triggers a full factory reset, not a language
-    change. This erases the current configuration; the only way back is restoring the
+    change - this erases the current configuration, and the only way back is restoring the
     appliance from a backup taken beforehand. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly, and an account
     with administrative permission.
-
-    The cmdlet asks for confirmation before it runs, unless -Confirm:$false is passed. Run
-    it only against an appliance you deliberately intend to reset.
 
 .PARAMETER DefaultLanguage
     Required. The language the reset appliance starts up in. Documented values: English,
@@ -4581,6 +4581,10 @@ function Set-SfosHostname {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    The cmdlet asks for confirmation before it runs, unless -Confirm:$false is passed. Run
+    it only against an appliance you deliberately intend to reset.
 
 .EXAMPLE
     Reset-SfosToFactoryDefaults -DefaultLanguage German -WhatIf
@@ -4791,12 +4795,9 @@ function Get-SfosLocalServiceACL {
 .DESCRIPTION
     Creates a rule that controls which zones and source hosts may reach a set of management
     services, under System > Administration > Local Service ACL. This entity controls the
-    same admin, API, SSH and SNMP access the current session uses. A rule that drops or
-    excludes the zone or host you manage from can cut off management access, with no local
-    way to undo it if there is no other path to the appliance. Check the effect with -WhatIf
-    before you create a rule that could affect your own access. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-    account with administrative permission.
+    same admin, API, SSH and SNMP access the current session uses. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+    and an account with administrative permission.
 
 .PARAMETER RuleName
     Required. Name of the rule, up to 60 characters, no commas.
@@ -4852,6 +4853,11 @@ function Get-SfosLocalServiceACL {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     create.
+
+.NOTES
+    A rule that drops or excludes the zone or host you manage from can cut off management
+    access, with no local way to undo it if there is no other path to the appliance. Check
+    the effect with -WhatIf before you create a rule that could affect your own access.
 
 .EXAMPLE
     New-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Service HTTPS -SourceZone 'LAN' -Action accept -WhatIf
@@ -4977,10 +4983,7 @@ function New-SfosLocalServiceACL {
     Sets an existing rule that controls which zones and source hosts may reach a set of
     management services. The cmdlet reads the current rule first and sends every field
     back, overriding only what you pass. This entity controls the same admin, API, SSH and
-    SNMP access the current session uses. A change that drops or excludes the zone or host
-    you manage from can cut off management access, with no local way to undo it if there is
-    no other path to the appliance. Check the effect with -WhatIf before you change a rule
-    that could affect your own access. It needs an open connection from
+    SNMP access the current session uses. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly, and an account
     with administrative permission.
 
@@ -5040,6 +5043,11 @@ function New-SfosLocalServiceACL {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    A change that drops or excludes the zone or host you manage from can cut off management
+    access, with no local way to undo it if there is no other path to the appliance. Check
+    the effect with -WhatIf before you change a rule that could affect your own access.
 
 .EXAMPLE
     Set-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Action drop -WhatIf
@@ -5181,11 +5189,8 @@ function Set-SfosLocalServiceACL {
 .DESCRIPTION
     Deletes a rule that controls which zones and source hosts may reach a set of management
     services. This entity controls the same admin, API, SSH and SNMP access the current
-    session uses. Removing a rule that currently permits the zone or host you manage from
-    can cut off management access, with no local way to undo it if there is no other path
-    to the appliance. Check the effect with -WhatIf before you remove a rule that could
-    affect your own access. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly, and an account with administrative permission.
+    session uses. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER RuleName
     Required. Name of the rule to remove.
@@ -5223,6 +5228,12 @@ function Set-SfosLocalServiceACL {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     removal.
+
+.NOTES
+    Removing a rule that currently permits the zone or host you manage from can cut off
+    management access, with no local way to undo it if there is no other path to the
+    appliance. Check the effect with -WhatIf before you remove a rule that could affect your
+    own access.
 
 .EXAMPLE
     Remove-SfosLocalServiceACL -RuleName 'AllowLANHttps' -WhatIf
@@ -5324,15 +5335,10 @@ function Remove-SfosLocalServiceACL {
 
 .DESCRIPTION
     Returns the Netflow collector servers configured on the firewall (System >
-    Administration > Netflow). Each server is returned with its name, target address and
-    UDP port. Use this cmdlet to review the current list before changing it with
-    Set-SfosNetFlowConfiguration. The cmdlet only reads; nothing on the firewall is changed.
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly.
-
-    On an appliance where no Netflow server has ever been configured, the firewall reports
-    no data for this setting; the cmdlet returns an empty array in that case rather than an
-    error.
+    Administration > Netflow), each with its name, target address and UDP port. Use this
+    cmdlet to review the current list before changing it with Set-SfosNetFlowConfiguration.
+    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -5373,6 +5379,11 @@ function Remove-SfosLocalServiceACL {
     with the properties ServerName, NetflowServer and NetflowServerPort. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no server is
     configured.
+
+.NOTES
+    On an appliance where no Netflow server has ever been configured, the firewall reports
+    no data for this setting; the cmdlet returns an empty array in that case rather than an
+    error.
 
 .EXAMPLE
     Get-SfosNetFlowConfiguration
@@ -5456,18 +5467,12 @@ function Get-SfosNetFlowConfiguration {
 
 .DESCRIPTION
     Sets the list of Netflow collector servers under System > Administration > Netflow. The
-    three parameters are parallel arrays: the first entry of -ServerName, -NetflowServer and
-    -NetflowServerPort together describe one server, the second entries describe the next
-    server, and so on. The cmdlet reads the current list first; any of the three arrays you
-    do not pass keeps its current values, so you can change only the port of one server
-    while leaving the names and addresses of every server untouched. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
-    and an account with administrative permission.
-
-    The setting applies device-wide: there is one server list for the whole appliance, not
-    one per zone or interface. Passing an empty array to all three parameters removes every
-    configured server; there is no separate cmdlet to remove a single server or the whole
-    list.
+    three parameters -ServerName, -NetflowServer and -NetflowServerPort are parallel arrays:
+    matching entries together describe one server. The cmdlet reads the current list first;
+    any of the three arrays you do not pass keeps its current values, so you can change only
+    the port of one server while leaving the names and addresses of every server untouched.
+    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with administrative permission.
 
 .PARAMETER ServerName
     Optional. Name of each Netflow server, one entry per server, 1 to 32 characters, no
@@ -5517,6 +5522,12 @@ function Get-SfosNetFlowConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    The setting applies device-wide: there is one server list for the whole appliance, not
+    one per zone or interface. Passing an empty array to all three parameters removes every
+    configured server; there is no separate cmdlet to remove a single server or the whole
+    list.
 
 .EXAMPLE
     Set-SfosNetFlowConfiguration -ServerName 'Collector1' -NetflowServer '10.0.0.50' -NetflowServerPort 2055 -WhatIf
@@ -5650,9 +5661,6 @@ function Set-SfosNetFlowConfiguration {
     connection parameters supplied directly, and the account's current password for
     verification.
 
-    Anyone who uses this account to sign in to the web admin console must use the new
-    password there afterward.
-
 .PARAMETER CurrentPassword
     Required. Current password of the built-in admin account, as a SecureString, up to 70
     characters.
@@ -5693,6 +5701,10 @@ function Set-SfosNetFlowConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    Anyone who uses this account to sign in to the web admin console must use the new
+    password there afterward.
 
 .EXAMPLE
     $current = Read-Host -AsSecureString 'Current admin password'
@@ -5835,18 +5847,11 @@ function Set-SfosAdminPassword {
 
 .DESCRIPTION
     Restarts the appliance through its web admin console; the Sophos Firewall XML API has no
-    restart operation. Requires an account with administrative permission and a reason, which
-    the appliance records with the restart. This access path is undocumented and can change
-    or break on a firmware update without notice.
-
-    The appliance drops its own web admin console connection while it restarts, so the cmdlet
-    cannot tell whether it actually came back up - confirm the restart at the appliance
-    itself, by watching the management port drop and come back, or by checking the appliance
-    directly.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with administrative permission. The cmdlet asks for
-    confirmation before it runs, unless -Confirm:$false is passed.
+    restart operation. This access path is undocumented and can change or break on a
+    firmware update without notice. It needs an open connection from Connect-SfosFirewall,
+    or the connection parameters supplied directly, and an account with administrative
+    permission, and a reason which the appliance records with the restart. The cmdlet asks
+    for confirmation before it runs, unless -Confirm:$false is passed.
 
 .PARAMETER Reason
     Required. Free text recorded with the restart, the same entry the web admin console asks
@@ -5903,7 +5908,8 @@ function Set-SfosAdminPassword {
 .NOTES
     The appliance drops the connection while it restarts, which the cmdlet treats as the
     expected outcome rather than an error. Confirm the restart at the appliance itself, not
-    from the cmdlet's return.
+    from the cmdlet's return - by watching the management port drop and come back, or by
+    checking the appliance directly.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -5967,26 +5973,12 @@ function Restart-SfosFirewall {
 .DESCRIPTION
     Shuts the appliance down through its web admin console; the Sophos Firewall XML API has
     no shutdown operation. This access path is undocumented and can change or break on a
-    firmware update without notice.
-
-    Requires an account with administrative permission and a reason, which the appliance
-    records with the shutdown. A request without a reason is answered as though it had
-    succeeded and has no effect - the appliance simply stays up. The web admin console's own
-    dialog marks the field as required for the same reason.
-
-    There is no cmdlet to power the appliance back on: once it shuts down it stays off until
-    someone switches it on physically, or through the hypervisor/virtualization console for a
-    virtual appliance. Confirm that out-of-band access before running this cmdlet against
-    anything other than a lab appliance you can walk up to or reach through its
-    virtualization platform.
-
-    The appliance drops its own web admin console connection while it shuts down, so a
-    dropped connection or a timed-out response after the request was sent is treated as
-    success, not as an error.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with administrative permission. The cmdlet asks for
-    confirmation before it runs, unless -Confirm:$false is passed.
+    firmware update without notice. There is no cmdlet to power the appliance back on: once
+    it shuts down it stays off until someone switches it on physically, or through the
+    hypervisor/virtualization console for a virtual appliance. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+    account with administrative permission, and a reason which the appliance records with
+    the shutdown.
 
 .PARAMETER Reason
     Required. Free text recorded with the shutdown, the same entry the web admin console
@@ -6043,9 +6035,13 @@ function Restart-SfosFirewall {
     cmdlet to turn it back on.
 
 .NOTES
-    The appliance drops the connection while it shuts down, which the cmdlet treats as the
-    expected outcome rather than an error. Confirm the shutdown at the appliance itself,
-    not from the cmdlet's return.
+    A request without a reason is answered as though it had succeeded and has no effect -
+    the appliance simply stays up; the web admin console's own dialog marks the field as
+    required for the same reason. Confirm out-of-band power access (physical or
+    hypervisor/virtualization console) before running this cmdlet against anything other
+    than a lab appliance you can reach that way. The appliance drops the connection while it
+    shuts down, which the cmdlet treats as the expected outcome rather than an error.
+    Confirm the shutdown at the appliance itself, not from the cmdlet's return.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -6222,12 +6218,11 @@ function Send-SfosAPIAccessPatch {
 .DESCRIPTION
     Returns whether the Sophos Firewall XML management API is switched on and which IP host
     objects are allowed to reach it (SYSTEM > Administration > API access in the web admin
-    console). This setting is not part of the XML API itself - it is read through the
-    appliance's undocumented web admin REST interface, because the vendor's XML API has no
-    operation for this screen. As an undocumented interface it can change or break on a
-    firmware update without notice. The cmdlet only reads; nothing on the firewall is
-    changed. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with administrative permission.
+    console). This setting is read through the appliance's undocumented web admin REST
+    interface, because the vendor's XML API has no operation for this screen. The cmdlet
+    only reads; nothing on the firewall is changed. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with administrative permission.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -6268,6 +6263,10 @@ function Send-SfosAPIAccessPatch {
     System.Management.Automation.PSCustomObject. One object with Enabled (whether the XML
     API is switched on), AllowedHost (the names of the IP host objects permitted to reach
     it) and UpdatedAt (when the setting was last changed on the appliance, in UTC).
+
+.NOTES
+    This access path is undocumented and can change or break on a firmware update without
+    notice.
 
 .EXAMPLE
     Get-SfosAPIAccess
@@ -6350,9 +6349,7 @@ function Get-SfosAPIAccess {
 
 .DESCRIPTION
     Sets apiAccess to true through the web admin REST interface, leaving the allowed host
-    list unchanged. This is a read-modify-write: the current allowed host list is read first
-    and sent back together with the new apiAccess value, because a write to this resource
-    replaces both fields. The web admin console requires at least one allowed host while API
+    list unchanged. The web admin console requires at least one allowed host while API
     access is on, so this cmdlet throws without writing anything if the list is currently
     empty - add a host with Add-SfosAPIAccessAllowedHost first. This access path is
     undocumented and can change or break on a firmware update without notice. It needs an
@@ -6396,6 +6393,11 @@ function Get-SfosAPIAccess {
 
 .OUTPUTS
     None.
+
+.NOTES
+    This is a read-modify-write: the current allowed host list is read first and sent back
+    together with the new apiAccess value, because a write to this resource replaces both
+    fields.
 
 .EXAMPLE
     Enable-SfosAPIAccess -WhatIf
@@ -6457,22 +6459,13 @@ function Enable-SfosAPIAccess {
 
 .DESCRIPTION
     Sets apiAccess to false through the web admin REST interface, leaving the allowed host
-    list unchanged. This is a read-modify-write: the current allowed host list is read first
-    and sent back together with the new apiAccess value, because a write to this resource
-    replaces both fields.
-
-    After this cmdlet completes, no cmdlet in this module suite can reach the appliance's
-    management API any longer - Connect-SfosFirewall and every domain cmdlet that depends on
-    it will fail, including the ones in this module. The only ways back are the web admin
-    console itself or the appliance's command-line console; there is no cmdlet in this suite
-    that can turn API access on again once it is off, because doing so also needs API access.
-    Confirm that out-of-band access is available before running this against anything other
-    than a lab appliance.
-
-    This access path is undocumented and can change or break on a firmware update without
-    notice. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with administrative permission. The cmdlet
-    asks for confirmation before it runs, unless -Confirm:$false is passed.
+    list unchanged. After this cmdlet completes, no cmdlet in this module suite can reach
+    the appliance's management API any longer - Connect-SfosFirewall and every domain
+    cmdlet that depends on it will fail, including the ones in this module. The only ways
+    back are the web admin console itself or the appliance's command-line console; there is
+    no cmdlet in this suite that can turn API access on again once it is off, because doing
+    so also needs API access. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -6527,6 +6520,12 @@ function Enable-SfosAPIAccess {
     This cannot be undone from this module suite. Recovery needs the web admin console or the
     appliance's command-line console.
 
+    This is a read-modify-write: the current allowed host list is read first and sent back
+    together with the new apiAccess value, because a write to this resource replaces both
+    fields. This access path is undocumented and can change or break on a firmware update
+    without notice. Confirm that out-of-band access is available before running this
+    against anything other than a lab appliance.
+
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -6573,18 +6572,13 @@ function Disable-SfosAPIAccess {
 
 .DESCRIPTION
     Adds one or more existing IP host objects, by name, to the list of hosts allowed to
-    reach the Sophos Firewall XML management API, through the web admin REST interface. This
-    is a read-modify-write: the current allowed host list is read first and sent back
-    together with the new name, because a write to this resource replaces the whole list. A
+    reach the Sophos Firewall XML management API, through the web admin REST interface. A
     name already present in the list is left as it is and reported with -Verbose, not
-    treated as an error. The list accepts at most 64 hosts; adding beyond that limit throws
-    without writing anything.
-
-    This cmdlet does not create the IP host object itself - it must already exist. Use
-    Get-SfosIPHost to find or confirm the name of an existing object. This access path is
-    undocumented and can change or break on a firmware update without notice. It needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission.
+    treated as an error; the list accepts at most 64 hosts, and adding beyond that limit
+    throws without writing anything. This cmdlet does not create the IP host object itself -
+    it must already exist; use Get-SfosIPHost to find or confirm the name. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+    and an account with administrative permission.
 
 .PARAMETER Name
     Required. The name of one or more existing IP host objects to add to the allowed host
@@ -6628,6 +6622,12 @@ function Disable-SfosAPIAccess {
 
 .OUTPUTS
     None.
+
+.NOTES
+    This is a read-modify-write: the current allowed host list is read first and sent back
+    together with the new name, because a write to this resource replaces the whole list.
+    This access path is undocumented and can change or break on a firmware update without
+    notice.
 
 .EXAMPLE
     Add-SfosAPIAccessAllowedHost -Name 'MonitoringHost' -WhatIf
@@ -6709,22 +6709,12 @@ function Add-SfosAPIAccessAllowedHost {
 
 .DESCRIPTION
     Removes one or more IP host objects, by name, from the list of hosts allowed to reach
-    the Sophos Firewall XML management API, through the web admin REST interface. This is a
-    read-modify-write: the current allowed host list is read first and the reduced list is
-    sent back, because a write to this resource replaces the whole list. A name that is not
-    currently in the list throws, naming the host, rather than silently doing nothing.
-
-    While API access is switched on, the appliance requires at least one allowed host. If
-    removing a name would leave the list empty and API access is still on, this cmdlet
-    throws without writing anything - removing the last host would end API access for every
-    cmdlet in this module suite, with no way back except the web admin console or the
-    appliance's command-line console. Disable API access first, or add a replacement host
-    before removing the last one.
-
-    This access path is undocumented and can change or break on a firmware update without
-    notice. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with administrative permission. The cmdlet
-    asks for confirmation before it runs, unless -Confirm:$false is passed.
+    the Sophos Firewall XML management API, through the web admin REST interface. A name
+    that is not currently in the list throws, naming the host, rather than silently doing
+    nothing. This access path is undocumented and can change or break on a firmware update
+    without notice. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission, and asks
+    for confirmation before it runs unless -Confirm:$false is passed.
 
 .PARAMETER Name
     Required. The name of one or more IP host objects to remove from the allowed host list.
@@ -6782,6 +6772,13 @@ function Add-SfosAPIAccessAllowedHost {
 .NOTES
     Refuses to remove the last remaining allowed host while API access is switched on,
     because doing so would end this module suite's own access to the appliance.
+
+    While API access is switched on, the appliance requires at least one allowed host.
+    Removing the last host would end API access for every cmdlet in this module suite, with
+    no way back except the web admin console or the appliance's command-line console;
+    disable API access first, or add a replacement host before removing the last one. This
+    is a read-modify-write: the current allowed host list is read first and the reduced list
+    is sent back, because a write to this resource replaces the whole list.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -6871,15 +6868,12 @@ function Remove-SfosAPIAccessAllowedHost {
 .DESCRIPTION
     Returns a single summary of what identifies the appliance: its host name and
     description, model, serial number, firmware version, and the API/IPS-catalog/WiFi6
-    details carried on every XML API response. There is no single Sophos entity for this -
-    the host name and the three API-response attributes come from the documented XML API,
-    while the model, serial number and firmware version are read from the web admin
-    interface's start page, because the XML API has no operation that returns them. That
-    part is undocumented and can change or break silently on a firmware update; a value this
-    cmdlet cannot find is returned as $null rather than guessed. The cmdlet only reads;
-    nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with administrative permission for the web admin part.
+    details carried on every XML API response. The model, serial number and firmware
+    version come from an undocumented part of the web admin interface and are returned as
+    $null when not found, rather than guessed. The cmdlet only reads; nothing on the
+    firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission
+    for the web admin part.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -6921,6 +6915,13 @@ function Remove-SfosAPIAccessAllowedHost {
     Model, SerialNumber, FirmwareVersion, FirmwareVersionRaw, ApiVersion,
     IpsCatalogVersion and WiFi6Capable. Model, SerialNumber, FirmwareVersion and
     FirmwareVersionRaw are $null if the web admin start page did not carry them.
+
+.NOTES
+    There is no single Sophos entity for this: the host name and the three API-response
+    attributes come from the documented XML API, while the model, serial number and
+    firmware version are read from the web admin interface's start page, because the XML
+    API has no operation that returns them. That part is undocumented and can change or
+    break silently on a firmware update.
 
 .EXAMPLE
     Get-SfosApplianceInfo

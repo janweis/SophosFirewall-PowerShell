@@ -73,10 +73,6 @@
     cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly.
 
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
-
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
     substring match, not a wildcard pattern. If omitted, the name is not used to filter.
@@ -129,6 +125,11 @@
     LocalSubnet, RemoteNetworkList, LocalID, RemoteID and Status. PresharedKey is returned as
     a hashed value, never as the plaintext key. Returns System.Xml.XmlElement when -AsXml is
     used, and an empty array when no object matches.
+
+.NOTES
+    You can combine several filters. The firewall itself evaluates only the first one
+    server-side, so every filter you supply is also applied on the client; the result
+    always matches all filters you gave.
 
 .EXAMPLE
     Get-SfosIPsecConnection
@@ -644,11 +645,8 @@ function New-SfosIPsecConnection {
     first and sends the complete entity back, changing only the fields you pass; fields you
     omit keep their current value. It needs an open connection from Connect-SfosFirewall, or
     the connection parameters supplied directly, and an account with permission to change
-    VPN objects.
-
-    Passing -Status also activates or deactivates the connection. This action is only sent
-    when you set -Status explicitly, because the connection's active state is not part of
-    what Get-SfosIPsecConnection reports back.
+    VPN objects. Passing -Status also activates or deactivates the connection, which takes
+    effect on tunnel traffic immediately.
 
 .PARAMETER Name
     Required. Name of the IPsec connection to update. Must not contain a hyphen. Accepts
@@ -752,6 +750,11 @@ function New-SfosIPsecConnection {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    The activation or deactivation triggered by -Status is only sent when you set it
+    explicitly, because the connection's active state is not part of what
+    Get-SfosIPsecConnection reports back and so cannot be read back and preserved.
 
 .EXAMPLE
     Set-SfosIPsecConnection -Name 'ExampleTunnel' -Status Active -WhatIf
@@ -1144,11 +1147,10 @@ function Remove-SfosIPsecConnection {
 
 .DESCRIPTION
     Returns the VPN profiles defined under VPN > IPsec profiles. A VPN profile is an IKE
-    policy that IPsec connections reference for their phase-1 and phase-2 settings. Some
-    profiles are predefined by the firewall. Use this cmdlet to review existing profiles or
-    feed them into another cmdlet through the pipeline. The cmdlet only reads; nothing on
-    the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly.
+    policy that IPsec connections reference for their phase-1 and phase-2 settings. Use this
+    cmdlet to review existing profiles or feed them into another cmdlet through the
+    pipeline. The cmdlet only reads; nothing on the firewall is changed. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only profiles whose name contains the given text anywhere. This is a
@@ -1193,6 +1195,10 @@ function Remove-SfosIPsecConnection {
     such as Name, KeyingMethod, and the phase-1/phase-2 fields the firewall stores for it.
     Returns System.Xml.XmlElement when -AsXml is used, and an empty array when no object
     matches.
+
+.NOTES
+    Some profiles are predefined by the firewall and appear in the results alongside custom
+    ones.
 
 .EXAMPLE
     Get-SfosVPNProfile
@@ -1334,15 +1340,9 @@ function Get-SfosVPNProfile {
 .DESCRIPTION
     Creates a VPN profile under VPN > IPsec profiles, defining the phase-1 and phase-2 IKE
     settings that IPsec connections reference. Only the Automatic keying method is
-    implemented; Manual keying is accepted by -KeyingMethod but its associated fields are
-    not sent. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with permission to change VPN objects.
-
-    Although the vendor documentation marks several phase-1 and phase-2 fields optional, the
-    firewall rejects a create request that omits them. Supply -SupportedDHGroup,
-    -DeadPeerDetection, -CheckPeerAfterEvery, -WaitForResponseUpto,
-    -ActionWhenPeerUnreachable and -PFSGroup, or use the defaults this cmdlet already sends
-    for them.
+    implemented; -KeyingMethod Manual is accepted but its associated fields are not sent. It
+    needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with permission to change VPN objects.
 
 .PARAMETER Name
     Required. Name of the profile, 1 to 60 characters.
@@ -1463,6 +1463,13 @@ function Get-SfosVPNProfile {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    The vendor documentation marks several phase-1 and phase-2 fields as optional, but the
+    firewall rejects a create request that omits them. Supply -SupportedDHGroup,
+    -DeadPeerDetection, -CheckPeerAfterEvery, -WaitForResponseUpto,
+    -ActionWhenPeerUnreachable and -PFSGroup explicitly, or rely on the defaults this cmdlet
+    already sends for them.
 
 .EXAMPLE
     New-SfosVPNProfile -Name 'BranchProfile' -AuthenticationMode MainMode `
@@ -3747,12 +3754,9 @@ function Get-SfosSSLVPNPolicy {
 .DESCRIPTION
     Creates a Tunnel or Clientless policy under VPN > SSL VPN (Remote Access) > Policies. It
     needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with permission to change VPN objects.
-
-    Naming a group in -Member writes back onto the referenced UserGroup: the call changes
-    that group's own SSL VPN policy assignment as a side effect. Use a dedicated test
-    group while trying this cmdlet out; to undo the change on a group, set its policy
-    assignment back to its original value with Set-SfosUserGroup (Authentication module).
+    supplied directly, and an account with permission to change VPN objects. Naming a group
+    in -Member writes back onto that UserGroup, changing its SSL VPN policy assignment as a
+    side effect.
 
 .PARAMETER Name
     Required. Name of the policy. Must not contain a comma.
@@ -3833,6 +3837,11 @@ function Get-SfosSSLVPNPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    Use a dedicated test group while trying -Member out. To undo the change, set the
+    group's policy assignment back to its original value with Set-SfosUserGroup
+    (Authentication module).
 
 .EXAMPLE
     New-SfosSSLVPNPolicy -Name 'MyTunnelPolicy' -PolicyType Tunnel -Member 'MyTestGroup' `
@@ -3969,14 +3978,10 @@ function New-SfosSSLVPNPolicy {
 .DESCRIPTION
     Updates a Tunnel or Clientless policy under VPN > SSL VPN (Remote Access) > Policies.
     Reads the current object first and sends the complete entity back, changing only the
-    fields you pass; fields you omit keep their current value. It needs an open connection
+    fields you pass; other fields keep their current value. It needs an open connection
     from Connect-SfosFirewall, or the connection parameters supplied directly, and an
-    account with permission to change VPN objects.
-
-    Naming a group in -Member writes back onto the referenced UserGroup: the call changes
-    that group's own SSL VPN policy assignment as a side effect. Use a dedicated test
-    group while trying this cmdlet out; to undo the change on a group, set its policy
-    assignment back to its original value with Set-SfosUserGroup (Authentication module).
+    account with permission to change VPN objects. Naming a group in -Member writes back
+    onto that UserGroup, changing its SSL VPN policy assignment as a side effect.
 
 .PARAMETER Name
     Required. Name of the policy to update. Accepts pipeline input by property name.
@@ -4057,6 +4062,11 @@ function New-SfosSSLVPNPolicy {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    Use a dedicated test group while trying -Member out. To undo the change, set the
+    group's policy assignment back to its original value with Set-SfosUserGroup
+    (Authentication module).
 
 .EXAMPLE
     Set-SfosSSLVPNPolicy -Name 'MyClientlessPolicy' -Description 'Updated' -WhatIf
@@ -4226,11 +4236,7 @@ function Set-SfosSSLVPNPolicy {
     Reads the object first, to resolve -PolicyType when not passed and to throw a clear
     error if it does not exist. It needs an open connection from Connect-SfosFirewall, or
     the connection parameters supplied directly, and an account with permission to change
-    VPN objects.
-
-    If a user group still has this policy assigned, the removal fails. Clear the group's
-    policy assignment first with Set-SfosUserGroup (Authentication module), then remove the
-    policy.
+    VPN objects. The removal fails if a user group still has this policy assigned.
 
 .PARAMETER Name
     Required. Name of the policy to remove. Accepts pipeline input by property name.
@@ -4271,6 +4277,10 @@ function Set-SfosSSLVPNPolicy {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the policy cannot be removed.
+
+.NOTES
+    Clear the referencing user group's policy assignment first with Set-SfosUserGroup
+    (Authentication module), then remove the policy.
 
 .EXAMPLE
     Remove-SfosSSLVPNPolicy -Name 'MyClientlessPolicy' -WhatIf
@@ -4361,13 +4371,8 @@ function Remove-SfosSSLVPNPolicy {
     Returns the SSL VPN bookmarks defined under VPN > SSL VPN (Remote Access) > Bookmarks. A
     bookmark is a shortcut to an internal resource, such as RDP or a web application, offered
     to Clientless SSL VPN users. Use this cmdlet to review existing bookmarks or feed them
-    into another cmdlet through the pipeline. The cmdlet only reads; nothing on the firewall
-    is changed. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly.
-
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
+    into another cmdlet through the pipeline. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only bookmarks whose name contains the given text anywhere. This is a
@@ -4416,6 +4421,11 @@ function Remove-SfosSSLVPNPolicy {
     Enable, the stored password is returned as PasswordHash and PasswordHashForm, never as
     plain text. Returns System.Xml.XmlElement when -AsXml is used, and an empty array when
     no object matches.
+
+.NOTES
+    You can combine several filters. The firewall itself evaluates only the first one
+    server-side, so every filter you supply is also applied on the client; the result
+    always matches all filters you gave.
 
 .EXAMPLE
     Get-SfosSSLBookmark -NameLike 'Intranet'
@@ -6323,12 +6333,10 @@ function New-SfosSiteToSiteClient {
 .DESCRIPTION
     Updates a client connection under VPN > SSL VPN (Site-to-site) > Client connections.
     Reads the current object first and sends the complete entity back, changing only the
-    fields you pass; most fields you omit keep their current value. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
-    and an account with permission to change VPN objects.
-
-    -FilePassword and -ProxySecurePassword are the exception: if you omit them, they are not
-    resent, so an existing password may not be preserved across an update.
+    fields you pass. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with permission to change VPN
+    objects. -FilePassword and -ProxySecurePassword are the exception: if you omit them,
+    they are not resent, so an existing password may not be preserved across an update.
 
 .PARAMETER Name
     Required. Name of the connection to update. Accepts pipeline input by property name.
@@ -6719,10 +6727,6 @@ function Remove-SfosSiteToSiteClient {
     It needs an open connection from Connect-SfosFirewall, or the connection parameters
     supplied directly.
 
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
-
 .PARAMETER NameLike
     Optional. Returns only connections whose name contains the given text anywhere. This is
     a substring match, not a wildcard pattern. If omitted, the name is not used to filter.
@@ -6764,6 +6768,11 @@ function Remove-SfosSiteToSiteClient {
 .OUTPUTS
     System.Management.Automation.PSCustomObject. One object per server connection. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no object matches.
+
+.NOTES
+    You can combine several filters. The firewall itself evaluates only the first one
+    server-side, so every filter you supply is also applied on the client; the result
+    always matches all filters you gave.
 
 .EXAMPLE
     Get-SfosSiteToSiteServer -NameLike 'Branch'
@@ -7519,14 +7528,11 @@ function Get-SfosL2TPConfiguration {
 
 .DESCRIPTION
     Updates the L2TP settings under VPN > L2TP, a device-wide singleton. Reads the current
-    object first and sends the complete entity back, changing only the fields you pass;
-    fields you omit keep their current value. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with permission to change VPN objects.
-
-    Once -StartIP, -EndIP and -PrimaryDNSServer have been set for the first time, the
-    unconfigured state cannot be restored afterward through this API; there is no value
-    that clears them back to empty. Confirm the values before you write them.
+    object first and sends the complete entity back, changing only the fields you pass. It
+    needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with permission to change VPN objects. Once -StartIP,
+    -EndIP and -PrimaryDNSServer have been set for the first time, the unconfigured state
+    cannot be restored afterward through this API.
 
 .PARAMETER L2TPGeneralSettings
     Optional. Enables L2TP: Enable or Disable. If omitted, the current value is kept.
@@ -7593,6 +7599,10 @@ function Get-SfosL2TPConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    There is no value that clears the IP range and DNS fields back to empty once set.
+    Confirm the values before writing them.
 
 .EXAMPLE
     Set-SfosL2TPConfiguration -StartIP '203.0.113.10' -EndIP '203.0.113.20' `
@@ -7965,10 +7975,6 @@ function Remove-SfosL2TPConfigurationMember {
     cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly.
 
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
-
 .PARAMETER NameLike
     Optional. Returns only connections whose name contains the given text anywhere. This is
     a substring match, not a wildcard pattern. If omitted, the name is not used to filter.
@@ -8010,6 +8016,11 @@ function Remove-SfosL2TPConfigurationMember {
 .OUTPUTS
     System.Management.Automation.PSCustomObject. One object per L2TP connection. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no object matches.
+
+.NOTES
+    You can combine several filters. The firewall itself evaluates only the first one
+    server-side, so every filter you supply is also applied on the client; the result
+    always matches all filters you gave.
 
 .EXAMPLE
     Get-SfosL2TPConnection
@@ -8411,14 +8422,12 @@ function New-SfosL2TPConnection {
 
 .DESCRIPTION
     Updates an L2TP connection under VPN > L2TP > Connections. Reads the current object
-    first and sends the complete entity back, changing only the fields you pass; fields you
-    omit keep their current value. It needs an open connection from Connect-SfosFirewall, or
-    the connection parameters supplied directly, and an account with permission to change
-    VPN objects.
-
-    -PresharedKey and -LocalCertificate are the exception: whichever one the resolved
-    -AuthenticationType needs, you must supply it explicitly on every call. It is not read
-    back from the current object.
+    first and sends the complete entity back, changing only the fields you pass. It needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with permission to change VPN objects. -PresharedKey and
+    -LocalCertificate are the exception: whichever one the resolved -AuthenticationType
+    needs must be supplied explicitly on every call, since it is not read back from the
+    current object.
 
 .PARAMETER Name
     Required. Name of the connection to update. Accepts pipeline input by property name.
@@ -8969,14 +8978,11 @@ function Get-SfosPPTPConfiguration {
 
 .DESCRIPTION
     Updates the PPTP settings under VPN > PPTP, a device-wide singleton. Reads the current
-    object first and sends the complete entity back, changing only the fields you pass;
-    fields you omit keep their current value. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with permission to change VPN objects.
-
-    Once -StartIP, -EndIP and -PrimaryDNSServer have been set for the first time, the
-    unconfigured state cannot be restored afterward through this API; there is no value
-    that clears them back to empty. Confirm the values before you write them.
+    object first and sends the complete entity back, changing only the fields you pass. It
+    needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with permission to change VPN objects. Once -StartIP,
+    -EndIP and -PrimaryDNSServer have been set for the first time, the unconfigured state
+    cannot be restored afterward through this API.
 
 .PARAMETER PPTPGeneralSettings
     Optional. Enables PPTP: Enable or Disable. If omitted, the current value is kept.
@@ -9043,6 +9049,10 @@ function Get-SfosPPTPConfiguration {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     request.
+
+.NOTES
+    There is no value that clears the IP range and DNS fields back to empty once set.
+    Confirm the values before writing them.
 
 .EXAMPLE
     Set-SfosPPTPConfiguration -StartIP '203.0.113.30' -EndIP '203.0.113.40' `

@@ -83,13 +83,6 @@
     only reads; nothing on the firewall is changed. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly.
 
-    A default gateway that the firewall derives from an interface, for example a DHCP
-    lease, is not a gateway object and is not returned here.
-
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
-
 .PARAMETER NameLike
     Optional. Returns only gateways whose name contains the given text anywhere. This is a
     substring match, not a wildcard pattern. If omitted, the name is not used to filter.
@@ -142,6 +135,13 @@
     MailNotification, Interval, Timeout, FailureRetries and MonitoringConditionList.
     Returns System.Xml.XmlElement when -AsXml is used, and an empty array when no object
     matches.
+
+.NOTES
+    A default gateway that the firewall derives from an interface, for example a DHCP
+    lease, is not a gateway object and is not returned by this cmdlet.
+
+    The firewall evaluates at most one filter; every filter you supply is therefore
+    reapplied on the client, so the result always matches all filters you gave.
 
 .EXAMPLE
     Get-SfosGatewayHost
@@ -487,11 +487,6 @@ function New-SfosGatewayHost {
     value. It needs an open connection from Connect-SfosFirewall, or the connection
     parameters supplied directly, and an account with write permission for routing objects.
 
-    -Healthcheck controls whether Interval, Timeout, FailureRetries and
-    MonitoringCondition are sent. When you switch it from OFF to ON in the same call, pass
-    -Interval, -Timeout, -FailureRetries and -MonitoringCondition too, because there is no
-    previous value to fall back to.
-
 .PARAMETER Name
     Required. Name of the gateway to update. Accepts pipeline input by property name.
 
@@ -565,6 +560,12 @@ function New-SfosGatewayHost {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    -Healthcheck controls whether Interval, Timeout, FailureRetries and
+    MonitoringCondition are sent to the firewall. When switching it from OFF to ON in the
+    same call, pass -Interval, -Timeout, -FailureRetries and -MonitoringCondition too,
+    because there is no previous value on the firewall to fall back to.
 
 .EXAMPLE
     Set-SfosGatewayHost -Name 'ISP1' -MailNotification ON -WhatIf
@@ -1507,13 +1508,9 @@ function Remove-SfosHealthCheckProfile {
 
 .DESCRIPTION
     Returns the enabled state of the health check attached to a gateway or SD-WAN profile,
-    or standing alone for a profile that is not attached to either. A record tied to a
-    gateway or SD-WAN profile is named HealthCheckObject_GW_<GatewayName> or
-    HealthCheckObject_SDWAN_<ProfileName>; a standalone profile keeps its own name. The
-    cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
+    or standing alone for a profile that is not attached to either. The cmdlet only reads;
+    nothing on the firewall is changed. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    Filters are applied on the client, against the full list of records.
 
 .PARAMETER NameLike
     Optional. Returns only records whose name contains the given text anywhere. This is a
@@ -1557,6 +1554,13 @@ function Remove-SfosHealthCheckProfile {
     System.Management.Automation.PSCustomObject. One object per record, with the properties
     Name and Status (ON or OFF). Returns System.Xml.XmlElement when -AsXml is used, and an
     empty array when no record matches.
+
+.NOTES
+    A record tied to a gateway or SD-WAN profile is named HealthCheckObject_GW_<GatewayName>
+    or HealthCheckObject_SDWAN_<ProfileName>, not the gateway's or profile's own name; a
+    standalone profile keeps its own name.
+
+    Filters are applied on the client, against the full list of records.
 
 .EXAMPLE
     Get-SfosHealthCheckProfileStatus
@@ -2739,22 +2743,9 @@ function Remove-SfosSDWANProfile {
         Returns, per SD-WAN profile and per gateway in that profile's gateway preference
         list, the connection count and data volume the firewall has measured, and the
         gateway's configured load-balancing weight. This is the same data the web admin
-        console shows on Routing > SD-WAN Routes > SD-WAN Profile Status, read here instead
-        of Get-SfosSDWANProfile because it is a live measurement, not part of the profile's
-        own configuration. The cmdlet only reads; nothing on the firewall is changed. It
-        needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly.
-
-        This is not part of the documented XML API. It signs in to the web admin console the
-        way a browser does, is undocumented, and can change or break on a firmware update
-        without notice. Without -ProfileName or -ProfileId, every SD-WAN profile the firewall
-        currently knows about is read; on a firewall with no SD-WAN profile configured, this
-        returns an empty array rather than an error.
-
-        Profile and gateway names are resolved from the same web admin screen that supplies
-        the performance figures, not from Get-SfosSDWANProfile - both ProfileName and
-        GatewayName are $null if a name cannot be resolved for an id the appliance reports,
-        which happens for an id no longer associated with any current profile or gateway.
+        console shows on Routing > SD-WAN Routes > SD-WAN Profile Status. The cmdlet only
+        reads; nothing on the firewall is changed. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER ProfileName
         Optional. Returns figures only for SD-WAN profiles with this exact name. Accepts
@@ -2816,6 +2807,20 @@ function Remove-SfosSDWANProfile {
         meaningful when the profile's RoutingStrategy, see Get-SfosSDWANProfile, is
         Loadbalancing). Returns an empty array when no SD-WAN profile is configured, or when
         -ProfileName/-ProfileId match nothing.
+
+        .NOTES
+        This data does not come from the documented XML API. The cmdlet signs in to the web
+        admin console the way a browser does, which is undocumented and can change or break
+        on a firmware update without notice.
+
+        Without -ProfileName or -ProfileId, every SD-WAN profile the firewall currently
+        knows about is read; a firewall with no SD-WAN profile configured returns an empty
+        array rather than an error.
+
+        Profile and gateway names are resolved from the same web admin screen that supplies
+        the performance figures, not from Get-SfosSDWANProfile. ProfileName and GatewayName
+        are $null if a name cannot be resolved for an id the appliance reports, which
+        happens for an id no longer associated with any current profile or gateway.
 
         .EXAMPLE
         Get-SfosSDWANPerformance
@@ -2993,11 +2998,9 @@ function Get-SfosSDWANPerformance {
         route matches traffic by source, destination, service, user or application and
         sends it over a chosen gateway or SD-WAN profile. Use this cmdlet to review the
         existing routes or to feed them into another cmdlet through the pipeline. The
-        cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        The Status property returned here is the route's own enabled flag, separate from
-        the record returned by Get-SfosSDWANPolicyRouteStatus for the same route.
+        cmdlet only reads; nothing on the firewall is changed, and it needs an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly.
 
         .PARAMETER NameLike
         Optional. Returns only routes whose name contains the given text anywhere. This is
@@ -3046,6 +3049,10 @@ function Get-SfosSDWANPerformance {
         BackupGateway, Healthcheck, Interface, DSCPMarking and Status. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object
         matches.
+
+        .NOTES
+        The Status property returned here is the route's own enabled flag, separate from
+        the record returned by Get-SfosSDWANPolicyRouteStatus for the same route.
 
         .EXAMPLE
         Get-SfosSDWANPolicyRoute
@@ -4510,11 +4517,9 @@ function New-SfosUnicastRoute {
         Updates a static route on a Sophos Firewall.
 
         .DESCRIPTION
-        Changes one or more fields of an existing static route. Because an update fails on
-        this entity, the cmdlet removes the route identified by -DestinationIP and -Netmask
-        and recreates it with the merged field values, so the route briefly does not exist
-        during the call. If the recreate step fails, the route is left removed rather than
-        silently reverted. It needs an open connection from Connect-SfosFirewall, or the
+        Changes one or more fields of an existing static route. The cmdlet removes the
+        route identified by -DestinationIP and -Netmask and recreates it with the merged
+        field values. It needs an open connection from Connect-SfosFirewall, or the
         connection parameters supplied directly, and an account with write permission for
         routing objects.
 
@@ -4584,6 +4589,11 @@ function New-SfosUnicastRoute {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         removal or the recreate.
+
+        .NOTES
+        An update fails on this entity on the firewall, so the cmdlet removes the existing
+        route and recreates it; the route briefly does not exist during the call. If the
+        recreate step fails, the route is left removed rather than silently reverted.
 
         .EXAMPLE
         Set-SfosUnicastRoute -DestinationIP '203.0.113.0' -Netmask '255.255.255.0' -Description 'Backup path via Port1' -WhatIf
@@ -4863,12 +4873,8 @@ function Remove-SfosUnicastRoute {
         has no name; it is identified by the combination of source address and multicast
         address. Use this cmdlet to review the existing routes or to feed them into
         another cmdlet through the pipeline. The cmdlet only reads; nothing on the
-        firewall is changed. It needs an open connection from Connect-SfosFirewall, or
+        firewall is changed, and it needs an open connection from Connect-SfosFirewall, or
         the connection parameters supplied directly.
-
-        You can combine both filters. The firewall itself evaluates only the
-        SourceIPAddress filter, so both filters are applied again on the client. The
-        result therefore always matches both filters you gave.
 
         .PARAMETER SourceIPAddressLike
         Optional. Returns only routes whose source address contains the given text
@@ -4921,6 +4927,11 @@ function Remove-SfosUnicastRoute {
         DestinationInterfaceList. DestinationInterfaceList is a list of objects with
         Interface and TunnelType. Returns System.Xml.XmlElement when -AsXml is used, and
         an empty array when no object matches.
+
+        .NOTES
+        The firewall evaluates only the SourceIPAddress filter; both filters you supply are
+        therefore reapplied on the client, so the result always matches both filters you
+        gave.
 
         .EXAMPLE
         Get-SfosMulticastRoute

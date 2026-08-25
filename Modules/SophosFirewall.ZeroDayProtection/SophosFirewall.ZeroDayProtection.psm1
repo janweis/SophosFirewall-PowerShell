@@ -169,13 +169,9 @@ function Get-SfosZeroDayProtectionSettings {
     Updates the device-wide zero-day protection settings: the cloud datacenter used for
     sandbox analysis and the file types excluded from that analysis. It needs an open
     connection from Connect-SfosFirewall, or the connection parameters supplied directly,
-    and an account with permission to change the zero-day protection settings. The cmdlet
-    reads the current settings first and resends every field, overriding only what you
-    explicitly pass, so a field you do not pass keeps its current value - the firewall
-    replaces the whole object on every update and clears a field that is not sent.
-
-    Changing the datacenter may cause the loss of analysis for files that are currently
-    being processed by zero-day protection (Sophos admin help).
+    and an account with permission to change the zero-day protection settings. A field
+    you do not pass keeps its current value; changing the datacenter can interrupt
+    analyses that are currently in progress.
 
 .PARAMETER DataCenterLocation
     Optional. Cloud datacenter used for sandbox analysis. If omitted, the current value is
@@ -224,6 +220,14 @@ function Get-SfosZeroDayProtectionSettings {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the
     update.
+
+.NOTES
+    The firewall replaces the whole ZeroDayProtectionSettings object on every update. The
+    cmdlet reads the current settings first and resends every field, so a field you omit
+    is preserved rather than cleared.
+
+    Changing DataCenterLocation may cause the loss of analysis for files that are
+    currently being processed by zero-day protection (Sophos admin help).
 
 .EXAMPLE
     Set-SfosZeroDayProtectionSettings -DataCenterLocation 'eu.sandbox.sophos.com' -WhatIf

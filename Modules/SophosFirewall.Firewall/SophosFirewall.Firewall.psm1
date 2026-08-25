@@ -297,23 +297,12 @@ function ConvertTo-SfosFirewallRuleXml {
     Retrieves FirewallRule objects from the Sophos Firewall.
 
 .DESCRIPTION
-    Returns the firewall rules that are defined on the firewall. A firewall rule controls
-    which traffic the appliance permits or denies between zones and networks, and in which
-    order the rules are evaluated. Use this cmdlet to review the existing rules or to feed
-    them into another cmdlet through the pipeline. The cmdlet only reads; nothing on the
-    firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly.
-
-    Only the top-level fields (Name, Description, IPFamily, Status, Position, Section, After,
-    Before, PolicyType) are returned for every rule. The NetworkPolicy property, which carries
-    the actual match and action fields, is populated only when PolicyType is Network; for
-    PolicyType User or HTTPBased, NetworkPolicy is $null and the rule's own fields are only
-    visible with -AsXml. The Status property is the rule's own Enable/Disable flag, not an
-    indicator of API success or failure.
-
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result always matches all
-    filters you gave.
+    Returns the firewall rules defined on the appliance, in evaluation order, with their
+    top-level fields (Name, Description, IPFamily, Status, Position, Section, After, Before,
+    PolicyType). Use this cmdlet to review the existing rulebase or to feed rules into another
+    cmdlet through the pipeline. It only reads; nothing on the firewall changes. It needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied directly.
+    You can combine several filters; the result always matches all of them.
 
 .PARAMETER NameLike
     Optional. Returns only rules whose name contains the given text anywhere. This is a
@@ -365,6 +354,16 @@ function ConvertTo-SfosFirewallRuleXml {
     PolicyType and NetworkPolicy. NetworkPolicy is $null unless PolicyType is Network.
     Returns System.Xml.XmlElement when -AsXml is used, and an empty array when no rule
     matches.
+
+.NOTES
+    NetworkPolicy, which carries the actual match and action fields, is populated only for
+    PolicyType Network. For PolicyType User or HTTPBased it is $null and the rule's own
+    fields are visible only with -AsXml.
+
+    Status is the rule's own Enable/Disable flag, not an indicator of API success or failure.
+
+    The firewall itself evaluates at most one of several filters server-side; every filter
+    passed here is re-applied on the client so the result matches all of them.
 
 .EXAMPLE
     Get-SfosFirewallRule
@@ -581,14 +580,9 @@ function Resolve-SfosNetworkPolicyFieldValue {
 .DESCRIPTION
     Creates the object that New-SfosFirewallRule -NetworkPolicy and Set-SfosFirewallRule
     -NetworkPolicy expect. The cmdlet performs no API call; it only builds an in-memory
-    object from named parameters, one per NetworkPolicy field, each with a documented
-    default.
-
-    Pass an existing NetworkPolicy through -InputObject, for example the NetworkPolicy
-    property returned by Get-SfosFirewallRule, to use it as a base. Without -InputObject
-    every field falls back to its default. With -InputObject, only the parameters you pass
-    explicitly override the base; every other field is copied from -InputObject unchanged,
-    so you can change one field without resetting the rest of the policy.
+    object from named parameters, one per NetworkPolicy field. Pass an existing NetworkPolicy
+    through -InputObject, for example the NetworkPolicy property returned by
+    Get-SfosFirewallRule, to use it as a base and override only the fields you pass explicitly.
 
 .PARAMETER InputObject
     Optional. An existing NetworkPolicy object to use as a base, for example the
@@ -709,6 +703,13 @@ function Resolve-SfosNetworkPolicyFieldValue {
 .OUTPUTS
     System.Management.Automation.PSCustomObject. A NetworkPolicy object with the same
     property shape Get-SfosFirewallRule returns.
+
+.NOTES
+    Every field you do not pass, and that -InputObject does not supply, takes its own
+    documented default rather than staying unset. Building the object without -InputObject
+    and feeding it to Set-SfosFirewallRule therefore resets every field you did not name to
+    that default on the existing rule; base the object on -InputObject with the
+    NetworkPolicy property from Get-SfosFirewallRule when you only mean to change one field.
 
 .EXAMPLE
     New-SfosFirewallRuleNetworkPolicy -SourceZone "LAN" -DestinationZone "WAN"
@@ -918,17 +919,12 @@ function New-SfosFirewallRuleNetworkPolicy {
     Creates a new firewall rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a firewall rule using the Sophos Firewall API. A firewall rule controls which
-    traffic the appliance permits or denies between zones and networks, and in which order
-    the rules are evaluated. Only PolicyType Network is supported; build the NetworkPolicy
-    subtree with New-SfosFirewallRuleNetworkPolicy first. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
-    permission to change firewall rules.
-
-    -Status and -Position are mandatory, so neither whether the rule is active nor where it
-    sits in the evaluation order is left to a default. Inserting a rule at Position Top moves
-    every existing rule down by one position and changes the evaluation order of the whole
-    rule base.
+    Creates a firewall rule on the appliance and inserts it into the rule base at the
+    requested position. Only PolicyType Network is supported; build the NetworkPolicy subtree
+    with New-SfosFirewallRuleNetworkPolicy first. The rule takes effect on live traffic as
+    soon as it is created. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with permission to change
+    firewall rules.
 
 .PARAMETER Name
     Required. Name of the firewall rule. 1 to 60 characters, no commas.
@@ -998,6 +994,13 @@ function New-SfosFirewallRuleNetworkPolicy {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    Inserting a rule at Position Top moves every existing rule down by one position, changing
+    the evaluation order of the whole rule base.
+
+    A rule created with -Position Bottom is stored internally as After the last existing
+    rule; Get-SfosFirewallRule later reports its Position as After, not Bottom.
 
 .EXAMPLE
     $np = New-SfosFirewallRuleNetworkPolicy -SourceZone "LAN" -DestinationZone "WAN"
@@ -1117,19 +1120,10 @@ function New-SfosFirewallRule {
     Updates an existing firewall rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Updates a firewall rule using the Sophos Firewall API. You can supply the target rule
-    name directly or through the pipeline. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
-    permission to change firewall rules.
-
-    The firewall replaces the whole rule on update; any field not sent in the request is
-    cleared. This is especially sensitive for Position, After and Before: an update that does
-    not resend them would move the rule and reorder the whole rule base. The cmdlet reads the
-    current rule first and, unless you pass -Position explicitly, resends the existing
-    Position, After and Before unchanged, together with every other field you did not pass.
-
-    Only rules with PolicyType Network can be updated; any other PolicyType throws before a
-    request is sent.
+    Updates an existing firewall rule on the appliance. You can supply the target rule name
+    directly or through the pipeline. The change takes effect on live traffic as soon as it
+    is written. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with permission to change firewall rules.
 
 .PARAMETER Name
     Required. Name of the target rule. Accepts pipeline input.
@@ -1312,6 +1306,15 @@ function New-SfosFirewallRule {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    The firewall replaces the whole rule object on update; any field the request does not
+    send is cleared. The cmdlet reads the current rule first and resends every field you did
+    not pass unchanged, including Position, After and Before, so a call that only changes one
+    field does not also move the rule or reorder the rule base.
+
+    Only rules with PolicyType Network can be updated; any other PolicyType throws before a
+    request is sent.
 
 .EXAMPLE
     Set-SfosFirewallRule -Name "Allow-LAN-to-WAN" -Description "Updated" -WhatIf
@@ -1740,16 +1743,11 @@ function Remove-SfosFirewallRule {
         Retrieves firewall rule group objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the firewall rule groups that are defined on the firewall. A firewall rule
-        group collects several firewall rules under one name, for easier review and
-        management. Use this cmdlet to review the existing groups or to feed them into
-        another cmdlet through the pipeline. The cmdlet only reads; nothing on the firewall is
-        changed. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result always matches
-        all filters you gave.
+        Returns the firewall rule groups defined on the firewall. A firewall rule group
+        collects several firewall rules under one name, for easier review and management. It
+        only reads; nothing on the firewall changes. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly. You can combine
+        several filters; the result always matches all of them.
 
         .PARAMETER NameLike
         Optional. Returns only groups whose name contains the given text anywhere. This is a
@@ -1798,6 +1796,10 @@ function Remove-SfosFirewallRule {
         the properties Name, Description, SecurityPolicyList, Policytype, SourceZones and
         DestinationZones. Returns System.Xml.XmlElement when -AsXml is used, and an empty
         array when no group matches.
+
+        .NOTES
+        The firewall itself evaluates at most one of several filters server-side; every
+        filter passed here is re-applied on the client so the result matches all of them.
 
         .EXAMPLE
         Get-SfosFirewallRuleGroup
@@ -2121,14 +2123,10 @@ function New-SfosFirewallRuleGroup {
         Updates an existing firewall rule group on a Sophos Firewall.
 
         .DESCRIPTION
-        Updates a firewall rule group. You can supply the target group name directly or
-        through the pipeline. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to change
-        firewall rule groups.
-
-        The firewall replaces the whole group on update; any field not sent in the request is
-        cleared. The cmdlet reads the current group first and keeps whatever you do not
-        explicitly pass. To clear a field, pass it explicitly with an empty value.
+        Updates an existing firewall rule group. You can supply the target group name
+        directly or through the pipeline. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+        with permission to change firewall rule groups.
 
         .PARAMETER Name
         Required. Name of the target group. Accepts pipeline input.
@@ -2185,6 +2183,15 @@ function New-SfosFirewallRuleGroup {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        The firewall replaces the whole group object on update; any field the request does
+        not send is cleared. The cmdlet reads the current group first and keeps whatever you
+        do not explicitly pass; to clear a field, pass it explicitly with an empty value.
+
+        The -Members value is sent as a full replacement, but on this firmware the
+        SecurityPolicyList is append-only: shortening the list does not remove members, it
+        only reorders them. Use Remove-SfosFirewallRuleGroupMember to actually remove one.
 
         .EXAMPLE
         Set-SfosFirewallRuleGroup -Name "Branch-Office-Rules" -Description "Updated description" -WhatIf
@@ -2720,16 +2727,12 @@ function Add-SfosFirewallRuleGroupMember {
         Removes member rules from an existing firewall rule group on a Sophos Firewall.
 
         .DESCRIPTION
-        Removes firewall rules from the member list of a firewall rule group. It needs an
-        open connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly, and an account with permission to change firewall rule groups.
-
-        The member list update on the firewall only adds members; sending a shorter list does
-        not remove anything, it only reorders the list. This cmdlet reads the group back
-        after the update and raises an error if the members it was asked to remove are still
-        present, instead of reporting a success that did not happen. A rule leaves its group
-        automatically when the rule itself is deleted, and a group cannot be deleted while it
-        still has members.
+        Removes firewall rules from the member list of a firewall rule group and verifies
+        that the removal actually took effect. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+        with permission to change firewall rule groups. A rule leaves its group automatically
+        when the rule itself is deleted, and a group cannot be deleted while it still has
+        members.
 
         .PARAMETER Name
         Required. Name of the target group. Accepts pipeline input.
@@ -2771,6 +2774,12 @@ function Add-SfosFirewallRuleGroupMember {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the members are not actually
         removed.
+
+        .NOTES
+        The member list update on the firewall only adds members; sending a shorter list does
+        not remove anything, it only reorders the list. This cmdlet therefore reads the group
+        back after the update and raises an error if any requested member is still present,
+        rather than reporting a success that did not happen.
 
         .EXAMPLE
         Remove-SfosFirewallRuleGroupMember -Name "Branch-Office-Rules" -Members "Allow-Branch-DNS" -WhatIf
@@ -2969,17 +2978,11 @@ function Remove-SfosFirewallRuleGroupMember {
         Retrieves NAT rules from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the NAT rules that are defined on the firewall. A NAT rule translates the
-        source or destination address of matching traffic. Use this cmdlet to review the
-        existing rules or to feed them into another cmdlet through the pipeline. The cmdlet
-        only reads; nothing on the firewall is changed. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly. The Status
-        property is the rule's own Enable/Disable flag, not an indicator of API success or
-        failure.
-
-        You can combine several filters. The firewall itself evaluates at most one of them, so
-        every filter you supply is applied again on the client. The result always matches all
-        filters you gave.
+        Returns the NAT rules defined on the firewall. A NAT rule translates the source or
+        destination address of matching traffic. It only reads; nothing on the firewall
+        changes. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly. You can combine several filters; the result always
+        matches all of them.
 
         .PARAMETER NameLike
         Optional. Returns only rules whose name contains the given text anywhere. This is a
@@ -3029,6 +3032,13 @@ function Remove-SfosFirewallRuleGroupMember {
         LinkedFirewallrule, TranslatedSource, TranslatedDestination, TranslatedService,
         OverrideInterfaceNATPolicy, InboundInterfaces and OutboundInterfaces. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no rule matches.
+
+        .NOTES
+        The Status property is the rule's own Enable/Disable flag, not an indicator of API
+        success or failure.
+
+        The firewall itself evaluates at most one of several filters server-side; every
+        filter passed here is re-applied on the client so the result matches all of them.
 
         .EXAMPLE
         Get-SfosNATRule
@@ -3415,15 +3425,10 @@ function New-SfosNATRule {
         Updates an existing NAT rule on a Sophos Firewall.
 
         .DESCRIPTION
-        Updates a NAT rule. You can supply the target rule name directly or through the
-        pipeline. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly, and an account with permission to change NAT rules.
-
-        The firewall replaces the whole rule on update; any field not sent in the request is
-        cleared. The cmdlet reads the current rule first and keeps whatever you do not
-        explicitly pass, Position, After and Before included, so a one-field change never
-        moves the rule in the evaluation order. To clear a field, pass it explicitly with an
-        empty value.
+        Updates an existing NAT rule. You can supply the target rule name directly or through
+        the pipeline. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly, and an account with permission to change NAT
+        rules.
 
         .PARAMETER Name
         Required. Name of the target rule. Accepts pipeline input.
@@ -3512,6 +3517,17 @@ function New-SfosNATRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        The firewall replaces the whole rule object on update; any field the request does not
+        send is cleared. The cmdlet reads the current rule first and keeps whatever you do
+        not explicitly pass, Position, After and Before included, so a one-field change never
+        moves the rule in the evaluation order. To clear a field, pass it explicitly with an
+        empty value.
+
+        OriginalSourceNetworks, OriginalDestinationNetworks, OriginalServices, NATMethod,
+        HealthCheck, LoadBalance and InterfaceNATPolicyList are not exposed by this cmdlet;
+        updating a rule that uses any of them clears that field on the firewall.
 
         .EXAMPLE
         Set-SfosNATRule -Name "SNAT-LAN-to-WAN" -Description "Updated description" -WhatIf
@@ -4028,18 +4044,10 @@ function ConvertTo-SfosSSLTLSInspectionRuleEntityXml {
         Retrieves SSL/TLS inspection rules from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the SSL/TLS inspection rules that are defined on the firewall. Use this
-        cmdlet to review the existing rules or to feed them into another cmdlet through the
-        pipeline. The cmdlet only reads; nothing on the firewall is changed. It needs an open
-        connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        The firewall's built-in rule ('Exclusions by website or category') is returned like
-        any other rule, with IsDefault set to Yes. Check IsDefault before scripting bulk
-        changes; New-, Set- and Remove-SfosSSLTLSInspectionRule refuse to modify or remove it.
-
-        Every returned rule carries the shape Set-SfosSSLTLSInspectionRule expects for its
-        list parameters, so a rule read back from this cmdlet can be piped straight into
-        Set-SfosSSLTLSInspectionRule.
+        Returns the SSL/TLS inspection rules defined on the firewall. Use this cmdlet to
+        review the existing rules or to feed them into another cmdlet through the pipeline.
+        It only reads; nothing on the firewall changes. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only rules whose name contains the given text anywhere. This is a
@@ -4085,6 +4093,15 @@ function ConvertTo-SfosSSLTLSInspectionRuleEntityXml {
         Identity, DestinationZones, DestinationNetworks, Services, Website (an array of
         objects with Name and Type), DecryptAction and DecryptionProfile. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no rule matches.
+
+        .NOTES
+        The firewall's built-in rule ('Exclusions by website or category') is returned like
+        any other rule, with IsDefault set to Yes. Check IsDefault before scripting bulk
+        changes; New-, Set- and Remove-SfosSSLTLSInspectionRule refuse to modify or remove it.
+
+        Every returned rule carries the shape Set-SfosSSLTLSInspectionRule expects for its
+        list parameters, so a rule read back from this cmdlet can be piped straight into
+        Set-SfosSSLTLSInspectionRule.
 
         .EXAMPLE
         Get-SfosSSLTLSInspectionRule
@@ -4224,14 +4241,6 @@ function Get-SfosSSLTLSInspectionRule {
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with permission to change SSL/TLS inspection rules.
 
-        -Enable has no default and must be supplied explicitly on every call, because it
-        controls whether the rule is live on the firewall.
-
-        Creating a rule through this cmdlet is currently rejected by the firewall for every
-        combination of fields tried. Use the web admin console to create SSL/TLS inspection
-        rules; once a rule exists, Get-, Set- and Remove-SfosSSLTLSInspectionRule work against
-        it normally.
-
         .PARAMETER Name
         Required. Name of the rule. 1 to 60 characters, no commas.
 
@@ -4316,6 +4325,14 @@ function Get-SfosSSLTLSInspectionRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         create.
+
+        .NOTES
+        -Enable has no default and must be supplied explicitly on every call, because it
+        controls whether the rule is live on the firewall.
+
+        Creating a rule through this cmdlet is rejected by the firewall for every combination
+        of fields tried; create the rule in the web admin console instead. Once a rule
+        exists, Get-, Set- and Remove-SfosSSLTLSInspectionRule work against it normally.
 
         .EXAMPLE
         $website = [PSCustomObject]@{ Name = 'Banking'; Type = 'Web Category' }
@@ -4435,21 +4452,10 @@ function New-SfosSSLTLSInspectionRule {
         Updates an existing SSL/TLS inspection rule on a Sophos Firewall.
 
         .DESCRIPTION
-        Updates a SSL/TLS inspection rule. You can supply the target rule name directly or
-        through the pipeline. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly, and an account with permission to change
-        SSL/TLS inspection rules. This cmdlet does not reposition rules.
-
-        The firewall replaces the whole rule on update; any field not sent in the request is
-        cleared. The cmdlet reads the current rule first and keeps whatever you do not
-        explicitly pass. The list parameters (SourceZones, SourceNetworks, Identity,
-        DestinationZones, DestinationNetworks, Services, Website) are wholesale replacements
-        when supplied, not merges; to add one zone to an existing list, pass the full desired
-        list.
-
-        The firewall's built-in rule ('Exclusions by website or category', IsDefault Yes) is
-        refused by this cmdlet, because it is the only built-in TLS bypass rule and an
-        accidental change to it is not recoverable through this module.
+        Updates an existing SSL/TLS inspection rule. You can supply the target rule name
+        directly or through the pipeline. This cmdlet does not reposition rules. It needs an
+        open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly, and an account with permission to change SSL/TLS inspection rules.
 
         .PARAMETER Name
         Required. Name of the target rule. Accepts pipeline input.
@@ -4537,6 +4543,18 @@ function New-SfosSSLTLSInspectionRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        The firewall replaces the whole rule on update; any field the request does not send
+        is cleared. The cmdlet reads the current rule first and keeps whatever you do not
+        explicitly pass. The list parameters (SourceZones, SourceNetworks, Identity,
+        DestinationZones, DestinationNetworks, Services, Website) are wholesale replacements
+        when supplied, not merges; to add one entry to an existing list, pass the full
+        desired list.
+
+        The firewall's built-in rule ('Exclusions by website or category', IsDefault Yes) is
+        refused by this cmdlet, because it is the only built-in TLS bypass rule and an
+        accidental change to it is not recoverable through this module.
 
         .EXAMPLE
         Set-SfosSSLTLSInspectionRule -Name "Bypass-Banking" -DecryptionProfile "Maximum compatibility" -WhatIf
@@ -4700,12 +4718,8 @@ function Set-SfosSSLTLSInspectionRule {
         .DESCRIPTION
         Deletes an SSL/TLS inspection rule by name. It needs an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with permission to change SSL/TLS inspection rules.
-
-        The cmdlet reads the rule before deleting it and refuses to remove the firewall's
-        built-in rule ('Exclusions by website or category', IsDefault Yes), because it is the
-        only built-in TLS bypass rule and cannot be restored if removed by mistake. The read
-        also turns an attempt to remove a rule that does not exist into a clear "was not
+        with permission to change SSL/TLS inspection rules. The cmdlet reads the rule before
+        deleting it, so an attempt on a rule that does not exist fails with a clear "was not
         found" instead of a firewall error code.
 
         .PARAMETER Name
@@ -4745,6 +4759,11 @@ function Set-SfosSSLTLSInspectionRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         removal.
+
+        .NOTES
+        The cmdlet refuses to remove the firewall's built-in rule ('Exclusions by website or
+        category', IsDefault Yes), because it is the only built-in TLS bypass rule and cannot
+        be restored if removed by mistake.
 
         .EXAMPLE
         Remove-SfosSSLTLSInspectionRule -Name "Bypass-Banking" -WhatIf
@@ -4965,17 +4984,11 @@ function Get-SfosSSLTLSInspectionSettings {
         Updates the SSL/TLS inspection settings on a Sophos Firewall.
 
         .DESCRIPTION
-        Updates the device-wide SSL/TLS inspection settings. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with permission to change the SSL/TLS inspection settings. The cmdlet reads the
-        current settings first and resends every field, overriding only what you explicitly
-        pass, so fields you do not pass keep their current value.
-
-        Every field of this entity applies device-wide and takes effect immediately for every
-        HTTPS connection through the firewall; there is no per-rule scope. Disabling
-        SSLTLSEngine or SSLTLSInspection turns SSL/TLS inspection off for the whole appliance.
-        Review the current settings with Get-SfosSSLTLSInspectionSettings and use -WhatIf
-        before applying a change.
+        Updates the device-wide SSL/TLS inspection settings, which apply to every HTTPS
+        connection through the firewall with no per-rule scope, and take effect immediately.
+        It needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and an account with permission to change the SSL/TLS inspection
+        settings.
 
         .PARAMETER RSACA
         Optional. Name of the RSA CA certificate used for re-signing during decryption. If
@@ -5044,6 +5057,14 @@ function Get-SfosSSLTLSInspectionSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        The cmdlet reads the current settings first and resends every field, overriding only
+        what you explicitly pass, so fields you do not pass keep their current value.
+
+        Disabling SSLTLSEngine or SSLTLSInspection turns SSL/TLS inspection off for the whole
+        appliance. Review the current settings with Get-SfosSSLTLSInspectionSettings and use
+        -WhatIf before applying a change.
 
         .EXAMPLE
         Set-SfosSSLTLSInspectionSettings -RSACA "MyIssuingCA" -WhatIf

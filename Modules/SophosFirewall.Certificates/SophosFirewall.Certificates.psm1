@@ -194,25 +194,12 @@ function New-SfosCertificateUploadPayload {
     Retrieves Certificate objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns Certificate objects (SYSTEM > Certificates > Certificate). A Certificate object
-    holds a certificate and, usually, its private key, uploaded either as a single PKCS#12
-    file or as a separate certificate/key pair - see New-SfosCertificate.
-
-    A Get that matches at least one object answers as a downloaded file
-    (application/octet-stream, a tar archive holding Entities.xml plus the certificate/key
-    files); a Get that matches nothing answers as plain XML with "No. of records Zero.".
-    This cmdlet handles both shapes and always returns PowerShell objects built from
-    Entities.xml, never the archive itself - use Export-SfosCertificate to get the actual
-    certificate/key files onto disk.
-
-    If the archive's internal structure breaks before every object was read - the firewall
-    is known to corrupt the tar header of an object whose name has non-ASCII characters -
-    ConvertFrom-SfosArchive (SophosFirewall.Core) already emits a warning naming the last
-    object read cleanly. That warning is not suppressed here; Entities.xml itself, and so
-    every object this cmdlet lists, is unaffected by that corruption.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Returns Certificate objects (SYSTEM > Certificates > Certificate) from the firewall's
+    certificate store, each holding a certificate and, usually, its private key. A matching
+    Get answers as a downloaded archive rather than XML; this cmdlet reads that archive and
+    returns PowerShell objects built from its manifest - use Export-SfosCertificate to write
+    the actual certificate/key files to disk. The cmdlet only reads; it needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. This is a
@@ -269,6 +256,17 @@ function New-SfosCertificateUploadPayload {
     Get-SfosCertificate -NameLike 'Portal'
 
     Lists all Certificate objects whose name contains 'Portal'.
+
+.NOTES
+    A Get that matches at least one object answers as a downloaded file
+    (application/octet-stream, an archive holding a manifest plus the certificate/key
+    files); a Get that matches nothing answers as plain XML instead.
+
+    If a certificate's name contains non-ASCII characters, the firewall can corrupt the
+    archive's internal file structure for objects stored after it; ConvertFrom-SfosArchive
+    (SophosFirewall.Core) then emits a warning naming the last object whose file was read
+    cleanly. The manifest itself, and so every object this cmdlet lists, is unaffected by
+    that corruption.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/Certificate/Certificate.html
@@ -363,22 +361,17 @@ function Get-SfosCertificate {
     Creates a Certificate object on a Sophos Firewall by uploading certificate material.
 
 .DESCRIPTION
-    Uploads a certificate to SYSTEM > Certificates > Certificate, either as a single PKCS#12
-    (.pfx/.p12) file or as a separate PEM certificate and unencrypted private key. Exactly one
-    of the two shapes must be used per call; PowerShell enforces this through parameter sets.
-
-    The documentation also lists Action values for generating a self-signed certificate, a
-    CSR, or requesting a Let's Encrypt certificate. None of those were reproducible against a
-    live firewall - every candidate Action value tried was rejected - so this cmdlet only
-    implements the upload path, which is measured to work.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Certificates area.
+    Creates a Certificate object by uploading certificate material, either as a single
+    PKCS#12 (.pfx/.p12) file or as a separate PEM certificate and unencrypted private key.
+    Exactly one of the two shapes must be used per call; PowerShell enforces this through
+    parameter sets. Only the upload path is implemented; generating a certificate on the
+    appliance is not supported. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with write permission for the
+    Certificates area.
 
 .PARAMETER Name
-    Required. Name of the Certificate object. The Add operation's own documentation limits
-    this to 50 characters; the Delete operation's documentation for the same field says 60 -
-    the two disagree, so this cmdlet uses the stricter Add limit of 50.
+    Required. Name of the Certificate object, up to 50 characters (the stricter of two
+    conflicting documented limits).
 
 .PARAMETER PfxFilePath
     Required in the PKCS#12 form. Path to a local .pfx/.p12 file containing the certificate
@@ -447,6 +440,11 @@ function Get-SfosCertificate {
     New-SfosCertificate -Name 'PortalCertificate' -CertificateFilePath 'C:\certs\portal.pem' -PrivateKeyFilePath 'C:\certs\portal.key'
 
     Uploads a certificate and its unencrypted private key as two separate PEM files.
+
+.NOTES
+    The documentation also lists Action values for generating a self-signed certificate, a
+    CSR, or requesting a Let's Encrypt certificate. Every candidate Action value tried was
+    rejected by a live firewall, so only the upload path is implemented here.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/Certificate/operations/AddCertificate%26UpdateCertificate.html
@@ -539,12 +537,10 @@ function New-SfosCertificate {
     Replaces the certificate material of an existing Certificate object on a Sophos Firewall.
 
 .DESCRIPTION
-    Certificate has no field-by-field update: the whole certificate (and, usually, its
-    private key) is replaced by whatever is uploaded, so this cmdlet always sends complete
-    new material - there is nothing to read back and merge. It first confirms the named
-    object exists and throws a clear "was not found" error if it does not, then re-uploads
-    with operation="update" using the same PKCS#12/PEM shapes as New-SfosCertificate.
-
+    Replaces the certificate material of an existing Certificate object. Certificate has no
+    field-by-field update: the whole certificate, and usually its private key, is replaced by
+    whatever is uploaded, using the same PKCS#12/PEM shapes as New-SfosCertificate. It first
+    confirms the named object exists and throws a clear "was not found" error if it does not.
     It needs an open connection from Connect-SfosFirewall, or the connection parameters
     supplied directly, and an account with write permission for the Certificates area.
 
@@ -716,15 +712,13 @@ function Set-SfosCertificate {
     Removes a Certificate object from a Sophos Firewall.
 
 .DESCRIPTION
-    Removes a Certificate object. Removal is measured to work for real against a live
-    firewall - the object is gone from a following Get, not just reported as removed.
-
-    Never remove the certificate the current connection authenticates with, and never remove
-    a certificate that is still referenced elsewhere (a Web Server, an authentication policy,
-    ...); the firewall documents dedicated failure codes for exactly that ("child exists").
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Certificates area.
+    Removes a Certificate object from the firewall's certificate store. Never remove the
+    certificate the current connection authenticates with, and never remove a certificate
+    that is still referenced elsewhere (a Web Server, an authentication policy, and similar);
+    the firewall reports a dedicated failure status for a referenced object instead of
+    removing it. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with write permission for the Certificates
+    area.
 
 .PARAMETER Name
     Required. Name of the object to remove.
@@ -773,6 +767,10 @@ function Set-SfosCertificate {
     Remove-SfosCertificate -Name 'PortalCertificate'
 
     Removes the named object. The cmdlet asks for confirmation before it writes.
+
+.NOTES
+    Removal is confirmed against a live firewall: the object no longer appears in a
+    following Get, rather than merely being reported as removed.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/Certificate/operations/Delete%20Certificate.html
@@ -830,19 +828,12 @@ function Remove-SfosCertificate {
     Writes the certificate and private key files of a Certificate object to disk.
 
 .DESCRIPTION
-    A Get on Certificate answers as a downloaded tar archive, not as fields - the actual
-    certificate and (usually) private key bytes only exist in that archive, never in the
-    PSCustomObject Get-SfosCertificate returns. This cmdlet is named Export- rather than
-    following the Export-Sfos<Entity>s / bulk-CSV convention used elsewhere in this module
-    family (see the project rules, naming section), because it exports one object's actual
-    file content to disk, not a CSV summary of many objects.
-
-    It requests the single named object with an exact-match server-side filter, extracts the
-    archive to -Path via ConvertFrom-SfosArchive (SophosFirewall.Core), and returns the full
-    paths of every file written.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly.
+    Writes the certificate and, usually, private key file of a single named Certificate
+    object to disk. A Get on Certificate answers as a downloaded archive rather than fields,
+    so the actual file content only exists there, never in the object Get-SfosCertificate
+    returns; this cmdlet extracts that archive to -Path via ConvertFrom-SfosArchive
+    (SophosFirewall.Core) and returns the full path of every file written. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Name
     Required. Name of the Certificate object to export.
@@ -896,6 +887,12 @@ function Remove-SfosCertificate {
 
     Writes the certificate (and private key, if the object has one) to the given directory
     and returns the file paths.
+
+.NOTES
+    The cmdlet is named Export-SfosCertificate rather than following the plural
+    Export-Sfos<Entity>s bulk-CSV convention used elsewhere in this module family, because it
+    writes one object's actual certificate/key files to disk, not a CSV summary of many
+    objects.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/Certificate/Certificate.html
@@ -1082,23 +1079,13 @@ function ConvertTo-SfosCertificateAuthorityEntityXml {
     Retrieves Certificate Authority objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns Certificate Authority objects (SYSTEM > Certificates > Certificate Authorities).
-    A matching Get answers with a tar archive (application/octet-stream), never with plain
-    XML - only a Get with zero matches answers as XML. This cmdlet reads the archive's
-    Entities.xml for the object list; it never reads the archive's per-object certificate
-    files, because at least one factory-shipped CA (a name with non-ASCII characters)
-    reproducibly desyncs the tar block chain for every file stored after it on this
-    firmware, while Entities.xml itself stays intact and complete. When that happens, a
-    warning names the last object whose file could still be read; the object list returned
-    by this cmdlet is unaffected by it. Use Export-SfosCertificateAuthority to retrieve one
-    object's actual certificate file.
-
-    Because an unfiltered Get on this entity can be large (several hundred built-in trust
-    anchors) and is where the archive defect above was found, prefer -NameLike when you
-    only need specific objects.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Returns Certificate Authority objects (SYSTEM > Certificates > Certificate Authorities)
+    from the firewall's trust store. A matching Get answers as a downloaded archive rather
+    than XML; this cmdlet reads the object list from the archive's manifest and never reads
+    the certificate files themselves - use Export-SfosCertificateAuthority for that. An
+    unfiltered Get can be large (several hundred built-in trust anchors), so prefer -NameLike
+    for specific objects. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. Sent to the
@@ -1154,6 +1141,13 @@ function ConvertTo-SfosCertificateAuthorityEntityXml {
     Get-SfosCertificateAuthority | Where-Object HasPrivateKey
 
     Lists every Certificate Authority object that was uploaded with its own signing key.
+
+.NOTES
+    At least one factory-shipped certificate authority has a name with non-ASCII characters
+    that reproducibly desyncs the archive's internal file structure for every file stored
+    after it; the manifest itself, and therefore the object list this cmdlet returns, stays
+    intact. When this happens, a warning names the last file that could still be read.
+    Filtering with -NameLike to the objects you actually need avoids the affected entry.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/CertificateAuthority/CertificateAuthority.html
@@ -1247,16 +1241,12 @@ function Get-SfosCertificateAuthority {
     Creates a Certificate Authority object on a Sophos Firewall.
 
 .DESCRIPTION
-    Uploads a certificate authority (trust anchor, optionally with its signing private key)
-    as a new Certificate Authority object (SYSTEM > Certificates > Certificate Authorities).
-    This is a true multipart file upload: the request XML references the files by name, the
-    files themselves travel as separate parts of the same request. Both files are checked
-    for existence before anything is sent. Type is a read-only field on this entity and is
-    never sent - the firewall always records an uploaded object as 'Uploaded' regardless of
-    whether a private key was supplied.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Certificates area.
+    Creates a Certificate Authority object by uploading a trust anchor certificate,
+    optionally together with its signing private key. Both files are checked for existence
+    before anything is sent. The firewall always records an uploaded object's Type as
+    'Uploaded'; Type is read-only and cannot be set. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for the Certificates area.
 
 .PARAMETER Name
     Required. Name of the object.
@@ -1316,6 +1306,10 @@ function Get-SfosCertificateAuthority {
 
     Uploads a trust-anchor-only Certificate Authority. The cmdlet asks for confirmation
     before it writes.
+
+.NOTES
+    The upload is a true multipart request: the request XML references the files by name,
+    and the files themselves travel as separate parts of the same request.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/CertificateAuthority/operations/AddCertificateAuthority%26EditCertificateAuthority.html
@@ -1399,20 +1393,12 @@ function New-SfosCertificateAuthority {
     Updates a Certificate Authority object on a Sophos Firewall.
 
 .DESCRIPTION
-    Replaces a Certificate Authority object's certificate (and, optionally, its private key)
-    with a freshly uploaded file. Unlike most Set-* cmdlets in this suite, this is not a
-    read-modify-write of text fields: Get-SfosCertificateAuthority can report that an
-    object's private key file exists, but it cannot read back the key's actual bytes, so
-    there is nothing this cmdlet could resend on the caller's behalf. -CACertFilePath is
-    therefore mandatory on every call, matching the only update shape measured against a
-    live appliance (the same file, or a new one, re-uploaded in full). If the object
-    currently has a private key and you do not pass -CAPrivateKeyFilePath again, the
-    resulting private-key state of the object after the update is unverified - resupply the
-    key file whenever the object has one. Format is the one field this cmdlet can preserve
-    from the object it reads first, so it is optional here.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for the Certificates area.
+    Replaces a Certificate Authority object's certificate, and optionally its private key,
+    with a freshly uploaded file. -CACertFilePath is mandatory on every call: the certificate
+    (and, where present, the key) is always re-uploaded in full. Format is preserved from the
+    existing object when not specified. It needs an open connection from Connect-SfosFirewall,
+    or the connection parameters supplied directly, and an account with write permission for
+    the Certificates area.
 
 .PARAMETER Name
     Required. Name of the target object.
@@ -1475,6 +1461,13 @@ function New-SfosCertificateAuthority {
 
     Replaces the stored certificate with a renewed one. The cmdlet asks for confirmation
     before it writes.
+
+.NOTES
+    Unlike most Set-* cmdlets in this suite, this is not a read-modify-write of text fields:
+    the private key's actual bytes cannot be read back from the firewall, so nothing can be
+    resent on the caller's behalf. If the object currently has a private key and
+    -CAPrivateKeyFilePath is not supplied again, the resulting private-key state after the
+    update is unverified - resupply the key file whenever the object has one.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/CertificateAuthority/operations/AddCertificateAuthority%26EditCertificateAuthority.html
@@ -1849,21 +1842,12 @@ function Export-SfosCertificateAuthority {
     Retrieves Certificate Revocation List (CRL) objects from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns CRL objects (SYSTEM > Certificates > Certificate Revocation Lists). A matching
-    Get answers with a tar archive (application/octet-stream), the same file-response shape
-    as CertificateAuthority; this cmdlet reads the object list from the archive's
-    Entities.xml, the same way Get-SfosCertificateAuthority does.
-
-    Only Get-SfosCRL is provided for this entity. Uploading a CRL through the documented
-    Add CRL operation was measured, repeatedly and with several structurally valid CRL
-    files (including one deliberately expired one, to check whether the content is
-    evaluated at all), to fail with a generic firewall error regardless of content - the
-    dedicated "CRL expired" status the API documents for that case was never reached. There
-    is no known way to create, update or remove a CRL object through this API on the
-    firmware this was measured against, so New-/Set-/Remove-SfosCRL are not implemented.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
+    Returns Certificate Revocation List (CRL) objects (SYSTEM > Certificates > Certificate
+    Revocation Lists). A matching Get answers as a downloaded archive, the same shape as
+    CertificateAuthority; this cmdlet reads the object list from the archive's manifest. Only
+    Get-SfosCRL is provided for this entity - there is no supported way to create, update or
+    remove a CRL object through this API. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only objects whose name contains the given text anywhere. Sent to the
@@ -1914,6 +1898,11 @@ function Export-SfosCertificateAuthority {
 
     Lists every Certificate Revocation List object on the firewall of the current
     connection.
+
+.NOTES
+    Uploading a CRL through the documented Add CRL operation fails with a generic firewall
+    error regardless of content, including a deliberately expired file, so New-, Set- and
+    Remove-SfosCRL are not implemented.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/SYSTEM/Certificates/CertificateCRL/CertificateCRL.html

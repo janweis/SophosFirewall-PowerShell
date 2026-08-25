@@ -94,14 +94,9 @@
         .DESCRIPTION
         Returns the URL group objects that are defined on the firewall. A URL group bundles
         one or more URLs under a single name for use in web filter policy rules and
-        exceptions. Use this cmdlet to review the existing groups or to feed them into
-        another cmdlet through the pipeline. The cmdlet only reads; nothing on the firewall
-        is changed. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        exceptions. The cmdlet only reads; nothing on the firewall is changed. It needs an
+        open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -151,6 +146,10 @@
         System.Management.Automation.PSCustomObject. One object per URL group, with the
         properties Name, Description and URLlist. Returns System.Xml.XmlElement when -AsXml
         is used, and an empty array when no object matches.
+
+        .NOTES
+        The firewall evaluates only the first filter server-side; every additional filter
+        given here is applied again on the client, combined with AND.
 
         .EXAMPLE
         Get-SfosWebFilterURLGroup
@@ -1097,14 +1096,9 @@ function Remove-SfosWebFilterURLGroupMember {
         .DESCRIPTION
         Returns the file type objects that are defined on the firewall. A file type object
         groups file extensions and MIME headers under a single name, for use as a category
-        in web filter policy rules. Use this cmdlet to review the existing objects or to
-        feed them into another cmdlet through the pipeline. The cmdlet only reads; nothing
-        on the firewall is changed. It needs an open connection from Connect-SfosFirewall,
-        or the connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        in web filter policy rules. The cmdlet only reads; nothing on the firewall is
+        changed. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -1155,6 +1149,10 @@ function Remove-SfosWebFilterURLGroupMember {
         properties Name, Description, FileExtensionList and MIMEHeaderList. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object
         matches.
+
+        .NOTES
+        The firewall evaluates only the first filter server-side; every additional filter
+        given here is applied again on the client, combined with AND.
 
         .EXAMPLE
         Get-SfosFileType
@@ -1466,10 +1464,6 @@ function New-SfosFileType {
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with write permission.
 
-        This cmdlet has no -Template parameter. The firewall never returns the template
-        value of an existing object, so it can only be set when the object is created, with
-        New-SfosFileType.
-
         .PARAMETER Name
         Required. Name of the file type object to update.
 
@@ -1520,6 +1514,11 @@ function New-SfosFileType {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        This cmdlet has no -Template parameter: the firewall never returns the template
+        value of an existing object, so it can only be set on creation, with
+        New-SfosFileType.
 
         .EXAMPLE
         Set-SfosFileType -Name 'ArchiveFiles' -Description 'Common archive formats' -WhatIf
@@ -1817,20 +1816,12 @@ function Remove-SfosFileType {
 
         .DESCRIPTION
         Returns the web filter category objects that are defined on the firewall. A web
-        filter category matches traffic either locally, by domain or keyword, or
-        externally, by a URL list, and is used as a category in web filter policy rules.
-        Use this cmdlet to review the existing objects or to feed them into another cmdlet
-        through the pipeline. The cmdlet only reads; nothing on the firewall is changed. It
-        needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly.
-
-        This cmdlet manages the category objects themselves - their name, domains, keywords
-        and URL list. To find out which category the firewall would classify a given address
-        into, use Resolve-SfosWebFilterCategory instead.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        filter category matches traffic locally, by domain or keyword, or externally, by a
+        URL list. This cmdlet manages the category objects themselves; to find out which
+        category the firewall would classify a given address into, use
+        Resolve-SfosWebFilterCategory instead. The cmdlet only reads; nothing on the
+        firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -1883,6 +1874,10 @@ function Remove-SfosFileType {
         DomainList, KeywordList, URLList, OverrideDefaultDeniedMessage,
         DefaultDeniedMessage and Notification. Returns System.Xml.XmlElement when -AsXml is
         used, and an empty array when no object matches.
+
+        .NOTES
+        The firewall evaluates only the first filter server-side; every additional filter
+        given here is applied again on the client, combined with AND.
 
         .EXAMPLE
         Get-SfosWebFilterCategory
@@ -2767,17 +2762,9 @@ function Remove-SfosWebFilterCategory {
         .DESCRIPTION
         Asks the firewall how it currently classifies a given URL or domain, the same lookup
         the web admin console performs on the Web > Categories screen. Use this to check why
-        a site is allowed or blocked before changing a web filter policy, or to confirm a
-        newly added local or external category is actually being matched. This is the reverse
-        of Get-SfosWebFilterCategory, which reads the category objects themselves rather than
-        classifying an address; the two are deliberately separate cmdlets and cross-reference
-        each other. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly, and it only reads - nothing on the firewall is changed.
-
-        This is not part of the documented XML API. It signs in to the web admin console the
-        way a browser does, is undocumented, and can change or break on a firmware update
-        without notice. Several addresses can be piped in at once; the web admin session is
-        opened once and reused for every address, not reopened per lookup.
+        a site is allowed or blocked, or to confirm a newly added category is matched. It
+        needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and only reads - nothing on the firewall is changed.
 
         .PARAMETER Url
         Required. One or more addresses to classify - a bare domain (for example
@@ -2828,6 +2815,14 @@ function Remove-SfosWebFilterCategory {
         An address the firewall does not recognise or cannot classify yields no object for
         that address, not an error - collect the results to see which addresses produced
         nothing.
+
+        .NOTES
+        This cmdlet reaches the web admin console rather than the documented XML API - it
+        signs in the way a browser does, is undocumented, and can change or break on a
+        firmware update without notice. It is the reverse of Get-SfosWebFilterCategory,
+        which reads the category objects themselves rather than classifying an address.
+        Several addresses can be piped in at once; the web admin session is opened once and
+        reused for every address, not reopened per lookup.
 
         .EXAMPLE
         Resolve-SfosWebFilterCategory -Url 'www.example.com'
@@ -3967,17 +3962,9 @@ function Remove-SfosUserActivityMember {
         .DESCRIPTION
         Returns the web filter exception objects that are defined on the firewall. A web
         filter exception lets matching traffic bypass one or more web filtering checks, for
-        example HTTPS decryption or virus scanning. Use this cmdlet to review the existing
-        objects or to feed them into another cmdlet through the pipeline. The cmdlet only
-        reads; nothing on the firewall is changed. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        Some exceptions are predefined by Sophos and marked with IsDefault. Check this
-        property before changing objects in bulk.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        example HTTPS decryption or virus scanning. The cmdlet only reads; nothing on the
+        firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+        connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -4031,6 +4018,12 @@ function Remove-SfosUserActivityMember {
         DestinationIPAddress, EnableURLRegex, URLRegex, EnableWebCat, WebCategory and
         IsDefault. Returns System.Xml.XmlElement when -AsXml is used, and an empty array
         when no object matches.
+
+        .NOTES
+        Some exceptions are predefined by Sophos and marked with IsDefault; check this
+        property before changing objects in bulk. The firewall evaluates only the first
+        filter server-side, so every additional filter given here is applied again on the
+        client, combined with AND.
 
         .EXAMPLE
         Get-SfosWebFilterException
@@ -4432,10 +4425,6 @@ function New-SfosWebFilterException {
         or the connection parameters supplied directly, and an account with write
         permission.
 
-        Predefined exceptions are flagged IsDefault in the output of
-        Get-SfosWebFilterException and can be changed like any other object. Check
-        IsDefault before changing objects in bulk.
-
         .PARAMETER Name
         Required. Name of the web filter exception to update.
 
@@ -4525,6 +4514,11 @@ function New-SfosWebFilterException {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Predefined exceptions are flagged IsDefault in the output of
+        Get-SfosWebFilterException and can be changed like any other object; check IsDefault
+        before changing objects in bulk.
 
         .EXAMPLE
         Set-SfosWebFilterException -Name 'Example' -Desc 'Updated description' -WhatIf
@@ -5223,18 +5217,9 @@ function ConvertTo-SfosWebFilterPolicyEntityXml {
         .DESCRIPTION
         Returns the web filter policy objects that are defined on the firewall. A web
         filter policy groups rules that decide how HTTP and HTTPS traffic is handled, and
-        is applied to a firewall rule. Use this cmdlet to review the existing policies or
-        to feed them into another cmdlet through the pipeline. The cmdlet only reads;
-        nothing on the firewall is changed. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        Each returned RuleList entry has the same shape produced by
-        New-SfosWebFilterPolicyRule, so a rule read back here can be reused directly with
-        Add-SfosWebFilterPolicyRule or passed to Set-SfosWebFilterPolicy -Rule.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        is applied to a firewall rule. The cmdlet only reads; nothing on the firewall is
+        changed. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -5292,6 +5277,13 @@ function ConvertTo-SfosWebFilterPolicyEntityXml {
         HTTPSAction, FollowHTTPAction, Schedule, PolicyRuleEnabled, CCLRuleEnabled,
         ExceptionList, UserList and CCLList. Returns System.Xml.XmlElement when -AsXml is
         used, and an empty array when no object matches.
+
+        .NOTES
+        Each returned RuleList entry has the same shape produced by
+        New-SfosWebFilterPolicyRule, so a rule read back here can be reused directly with
+        Add-SfosWebFilterPolicyRule or passed to Set-SfosWebFilterPolicy -Rule. The firewall
+        evaluates only the first filter server-side; every additional filter given here is
+        applied again on the client, combined with AND.
 
         .EXAMPLE
         Get-SfosWebFilterPolicy
@@ -5723,10 +5715,6 @@ function New-SfosWebFilterPolicy {
         needed, to clear it. It needs an open connection from Connect-SfosFirewall, or the
         connection parameters supplied directly, and an account with write permission.
 
-        Predefined policies, such as 'Default Policy', are not flagged and can be
-        overwritten like any other object, including their rule list. Confirm the name
-        before running this against a policy you did not create yourself.
-
         .PARAMETER Name
         Required. Name of the web filter policy to update.
 
@@ -5838,6 +5826,11 @@ function New-SfosWebFilterPolicy {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Predefined policies, such as 'Default Policy', are not flagged and can be
+        overwritten like any other object, including their rule list. Confirm the name
+        before running this against a policy you did not create yourself.
 
         .EXAMPLE
         Set-SfosWebFilterPolicy -Name 'Basic-Policy' -DefaultAction Deny -WhatIf
@@ -6232,11 +6225,6 @@ function New-SfosWebFilterPolicyCategory {
         cmdlets. The firewall evaluates rules in the order they are stored, so build them
         in the order they must apply.
 
-        To change one field of an existing rule without resetting the rest, pipe the rule
-        in through -InputObject and pass only the field you want to change; every
-        parameter you do not pass then keeps the value from -InputObject instead of
-        falling back to its default.
-
         .PARAMETER InputObject
         Optional. An existing rule to use as the base, as returned in the RuleList
         property of Get-SfosWebFilterPolicy. Only the parameters you pass explicitly
@@ -6286,6 +6274,12 @@ function New-SfosWebFilterPolicyCategory {
         HTTPAction, HTTPSAction, FollowHTTPAction, Schedule, PolicyRuleEnabled,
         CCLRuleEnabled, ExceptionList, UserList and CCLList properties, matching the shape
         Get-SfosWebFilterPolicy returns for each RuleList entry.
+
+        .NOTES
+        To change one field of an existing rule without resetting the rest, pipe the rule
+        in through -InputObject and pass only the field you want to change; every
+        parameter you do not pass then keeps the value from -InputObject instead of
+        falling back to its default.
 
         .EXAMPLE
         $category = New-SfosWebFilterPolicyCategory -ID 'Extreme' -Type WebCategory
@@ -6585,10 +6579,6 @@ function Add-SfosWebFilterPolicyRule {
         rules and their order. It needs an open connection from Connect-SfosFirewall, or
         the connection parameters supplied directly, and an account with write permission.
 
-        Predefined policies, such as 'Default Policy', are not flagged and lose a rule
-        like any other object; confirm the name before running this against a policy you
-        did not create yourself.
-
         .PARAMETER Name
         Required. Name of the web filter policy to change.
 
@@ -6633,6 +6623,11 @@ function Add-SfosWebFilterPolicyRule {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        Predefined policies, such as 'Default Policy', are not flagged and lose a rule
+        like any other object; confirm the name before running this against a policy you
+        did not create yourself.
 
         .EXAMPLE
         Remove-SfosWebFilterPolicyRule -Name 'Basic-Policy' -Index 0 -WhatIf
@@ -6740,15 +6735,10 @@ function Remove-SfosWebFilterPolicyRule {
         Returns the surfing quota policy objects that are defined on the firewall. A
         surfing quota policy limits browsing time and is either Cyclic, a recurring hour
         budget per day, week, month or year, or NonCyclic, a one-off validity window with a
-        total hour budget. The firewall returns only the fields that match the policy's
-        cycle type. Use this cmdlet to review the existing objects or to feed them into
-        another cmdlet through the pipeline. The cmdlet only reads; nothing on the
-        firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        total hour budget; the firewall returns only the fields that match the policy's
+        cycle type. The cmdlet only reads; nothing on the firewall is changed. It needs an
+        open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -6800,6 +6790,10 @@ function Remove-SfosWebFilterPolicyRule {
         with the properties Name, CycleType, CycleHours, CycleMinutes, PerDay, Validity,
         MaximumHours, Minutes and Description. Returns System.Xml.XmlElement when -AsXml is
         used, and an empty array when no object matches.
+
+        .NOTES
+        The firewall evaluates only the first filter server-side; every additional filter
+        given here is applied again on the client, combined with AND.
 
         .EXAMPLE
         Get-SfosSurfingQuotaPolicy
@@ -6923,13 +6917,12 @@ function Get-SfosSurfingQuotaPolicy {
         Creates a surfing quota policy on a Sophos Firewall.
 
         .DESCRIPTION
-        Creates a surfing quota policy, which limits the internet browsing time allowed
-        for a user. A policy is either Cyclic, a recurring hour budget per day, week,
-        month or year, set with -CycleHours, -CycleMinutes and -PerDay, or NonCyclic, a
-        one-off validity window with a total hour budget, set with -Validity,
-        -MaximumHours and -Minutes. -CycleType selects which of the two field groups
-        applies. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly, and an account with write permission.
+        Creates a surfing quota policy that limits browsing time for a user. A policy is
+        either Cyclic, a recurring hour budget set with -CycleHours, -CycleMinutes and
+        -PerDay, or NonCyclic, a one-off validity window set with -Validity, -MaximumHours
+        and -Minutes; -CycleType selects which field group applies. It needs an open
+        connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly, and an account with write permission.
 
         .PARAMETER Name
         Required. Name of the new policy. 1 to 60 characters, no comma.
@@ -7154,10 +7147,6 @@ function New-SfosSurfingQuotaPolicy {
         Connect-SfosFirewall, or the connection parameters supplied directly, and an
         account with write permission.
 
-        If -CycleType changes the policy from Cyclic to NonCyclic or back, the fields that
-        belong to the new type must be supplied; the firewall does not carry values over
-        from the previous type.
-
         .PARAMETER Name
         Required. Name of the surfing quota policy to update.
 
@@ -7233,6 +7222,11 @@ function New-SfosSurfingQuotaPolicy {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        If -CycleType changes the policy from Cyclic to NonCyclic or back, the fields that
+        belong to the new type must be supplied; the firewall does not carry values over
+        from the previous type.
 
         .EXAMPLE
         Set-SfosSurfingQuotaPolicy -Name 'Daily-Quota' -CycleType Cyclic -CycleHours 3 -CycleMinutes 0 -PerDay Days -WhatIf
@@ -7549,16 +7543,11 @@ function Remove-SfosSurfingQuotaPolicy {
 
         .DESCRIPTION
         Returns the content condition list objects that are defined on the firewall. A
-        content condition list is a named set of regular expressions that other web
-        filter rules can reference by content match. Use this cmdlet to review the
-        existing objects or to feed them into another cmdlet through the pipeline. The
+        content condition list is a named set of regular expressions that other web filter
+        rules can reference by content match. A content condition list is identified by
+        Key, not by Name; Set-* and Remove-* for this entity address the object by Key. The
         cmdlet only reads; nothing on the firewall is changed. It needs an open connection
         from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        A content condition list is identified by Key, not by Name; Set-* and Remove-*
-        for this entity address the object by Key. Only Key is sent to the firewall as a
-        server-side filter; -NameLike and -DescriptionLike are always applied on the
-        client.
 
         .PARAMETER KeyLike
         Optional. Returns only objects whose key contains the given text anywhere. This
@@ -7615,6 +7604,10 @@ function Remove-SfosSurfingQuotaPolicy {
         list, with the properties Name, Key, Description and ContentList. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object
         matches.
+
+        .NOTES
+        Only Key is sent to the firewall as a server-side filter; -NameLike and
+        -DescriptionLike are always applied on the client.
 
         .EXAMPLE
         Get-SfosContentConditionList
@@ -7744,11 +7737,6 @@ function Get-SfosContentConditionList {
         Connect-SfosFirewall, or the connection parameters supplied directly, and an
         account with write permission.
 
-        This cmdlet has no -Key parameter. The firewall derives the Key itself from the
-        name and does not accept a supplied one. Read the actual Key back with
-        Get-SfosContentConditionList after creating the object; Set-SfosContentConditionList
-        and Remove-SfosContentConditionList address the object by that Key, not by Name.
-
         .PARAMETER Name
         Required. Name of the new content condition list. 1 to 255 characters, no comma.
 
@@ -7793,6 +7781,12 @@ function Get-SfosContentConditionList {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         create.
+
+        .NOTES
+        This cmdlet has no -Key parameter: the firewall derives the Key itself from the
+        name and does not accept a supplied one. Read the actual Key back with
+        Get-SfosContentConditionList after creating the object; Set-SfosContentConditionList
+        and Remove-SfosContentConditionList address the object by that Key, not by Name.
 
         .EXAMPLE
         New-SfosContentConditionList -Name 'Sensitive-Terms' -ContentStrings 'foo','bar' -WhatIf
@@ -8882,11 +8876,6 @@ function Set-SfosMalwareProtection {
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly.
 
-        TopImageFile and BottomImageFile (the top/bottom images of the block/warn page) can
-        be uploaded with Set-SfosWebFilterSettings, but the firewall never returns them: this
-        cmdlet's output has no TopImageFile or BottomImageFile property, so an uploaded image
-        cannot be read back or verified through the API.
-
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
         current connection is used.
@@ -8930,6 +8919,12 @@ function Set-SfosMalwareProtection {
         DefaultFiletypeWarnedMessage, OverrideDefaultOverrideMessage,
         DefaultOverrideMessage, OverrideDefaultQuotaMessage, DefaultQuotaMessage and
         PUAWhitelist. Returns System.Xml.XmlElement when -AsXml is used.
+
+        .NOTES
+        TopImageFile and BottomImageFile (the top/bottom images of the block/warn page) can
+        be uploaded with Set-SfosWebFilterSettings, but the firewall never returns them: this
+        cmdlet's output has no TopImageFile or BottomImageFile property, so an uploaded image
+        cannot be read back or verified through the API.
 
         .EXAMPLE
         Get-SfosWebFilterSettings
@@ -9030,15 +9025,6 @@ function Get-SfosWebFilterSettings {
         not pass keeps its current value. It needs an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly, and an
         account with write permission.
-
-        TopImageFile and BottomImageFile upload the top/bottom image of the block/warn page
-        alongside the request, using the multipart transport of SophosFirewall.Core
-        (Invoke-SfosApi -MultipartFile). The Sophos API accepts jpg/jpeg only. These two
-        fields are write-only: Get-SfosWebFilterSettings never returns them, so this cmdlet
-        cannot read back or preserve a previously uploaded image, and there is no way to
-        verify through the API that an upload took effect. Passing neither parameter leaves
-        both image fields out of the request entirely; whether that clears a previously set
-        image on the firewall is unmeasured, because there is no read path to check it with.
 
         .PARAMETER WebCaching
         Optional. Whether web caching is active, for example Enable or Disable,
@@ -9150,6 +9136,13 @@ function Get-SfosWebFilterSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        TopImageFile and BottomImageFile upload the top/bottom image of the block/warn page
+        alongside the request (jpg/jpeg only) and are write-only: Get-SfosWebFilterSettings
+        never returns them, so a previously uploaded image cannot be read back, preserved or
+        verified through the API. Whether omitting both parameters clears a previously set
+        image is unmeasured, because there is no read path to check it with.
 
         .EXAMPLE
         Set-SfosWebFilterSettings -WebCaching 'Enable' -WhatIf
@@ -9974,15 +9967,11 @@ function Set-SfosWebFilterAdvancedSettings {
 
         .DESCRIPTION
         Returns the default web filter notification settings singleton: the free-text and
-        HTML notification messages shown to end users, such as blocked-page text and
-        zero-day analysis progress text. There is exactly one instance of this object per
-        firewall. The API defines no fixed set of fields for this object, so the returned
-        object carries one property for each field the firewall actually returns. The
-        cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-        from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        Each value is returned as plain text, with any embedded HTML intact, and can be
-        passed back into Set-SfosDefaultWebFilterNotificationSettings unmodified.
+        HTML notification messages shown to end users, such as blocked-page text. The API
+        defines no fixed field set, so the returned object carries one property per field
+        the firewall actually returns. The cmdlet only reads; nothing on the firewall is
+        changed. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly.
 
         .PARAMETER Firewall
         Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -10024,6 +10013,10 @@ function Set-SfosWebFilterAdvancedSettings {
         System.Management.Automation.PSCustomObject. An object with one property per
         message field returned by the firewall. Returns System.Xml.XmlElement when -AsXml
         is used.
+
+        .NOTES
+        Each value is returned as plain text, with any embedded HTML intact, and can be
+        passed back into Set-SfosDefaultWebFilterNotificationSettings unmodified.
 
         .EXAMPLE
         Get-SfosDefaultWebFilterNotificationSettings
@@ -10107,11 +10100,9 @@ function Get-SfosDefaultWebFilterNotificationSettings {
 
         .DESCRIPTION
         Changes one or more of the free-text and HTML notification messages shown to end
-        users. Because this object carries a large, firmware-defined set of message
-        fields, this cmdlet takes a single -Message hashtable instead of one parameter per
-        field. The cmdlet reads the current field names and values first, validates every
-        key in -Message against them, and sends the whole object back complete, so a field
-        you do not name in -Message keeps its current value. It needs an open connection
+        users. This object carries a large, firmware-defined set of message fields, so this
+        cmdlet takes a single -Message hashtable instead of one parameter per field; a
+        field not named in -Message keeps its current value. It needs an open connection
         from Connect-SfosFirewall, or the connection parameters supplied directly, and an
         account with write permission.
 
@@ -10158,6 +10149,11 @@ function Get-SfosDefaultWebFilterNotificationSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update, or if -Message contains a field name that does not exist.
+
+        .NOTES
+        The cmdlet reads the current field names and values first and validates every key
+        in -Message against them; an unknown key throws before anything is sent to the
+        firewall.
 
         .EXAMPLE
         Set-SfosDefaultWebFilterNotificationSettings -Message @{ Warning = 'Achtung!' } -WhatIf
@@ -10379,11 +10375,6 @@ function Get-SfosWebFilterNotificationSettings {
         keeps its current value. It needs an open connection from Connect-SfosFirewall, or
         the connection parameters supplied directly, and an account with write permission.
 
-        This setting applies to every user behind the appliance. Turning an override off
-        reverts the block or warning page shown to users appliance-wide; read the current
-        values back with Get-SfosWebFilterNotificationSettings before changing them, so
-        they can be restored.
-
         .PARAMETER OverrideDefaultWarnedMessage
         Optional. Whether the default warned message is overridden, replacing the current
         value. Observed values: 'Enable', 'Disable'. If omitted, the current value is kept.
@@ -10432,6 +10423,12 @@ function Get-SfosWebFilterNotificationSettings {
         .OUTPUTS
         None. The cmdlet writes no output and raises an error if the firewall rejects the
         update.
+
+        .NOTES
+        This setting applies to every user behind the appliance. Turning an override off
+        reverts the block or warning page shown to users appliance-wide; read the current
+        values back with Get-SfosWebFilterNotificationSettings before changing them, so they
+        can be restored.
 
         .EXAMPLE
         Set-SfosWebFilterNotificationSettings -OverrideDefaultWarnedMessage 'Enable' -WhatIf

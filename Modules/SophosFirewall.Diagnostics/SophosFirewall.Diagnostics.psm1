@@ -206,21 +206,14 @@ function Get-SfosSupportAccess {
     Switches remote support access on or off on a Sophos Firewall.
 
 .DESCRIPTION
-    Turns support access on or off and, while turning it on, sets how long it stays open.
+    Turns support access on or off and, while switching it on, sets how long it stays open.
     Support access lets Sophos support reach the web admin console and the shell of the
-    firewall over TCP port 22, without the administrator's own credentials, until it is
+    firewall over TCP port 22 without the administrator's own credentials, until it is
     switched off again or the chosen duration runs out. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with permission to change support access.
-
-    The cmdlet reads the current state first. ConfigOption is always sent, even when you
-    do not pass it: the firewall accepts a request that omits it, answers success, and
-    leaves the setting in a state neither Enable nor Disable, which this module treats as
-    a write it must not make. GrantAccessFor is sent only while the resolved ConfigOption
-    is Enable, because the firewall only reports a duration while access is switched on -
-    there is nothing to preserve while it is off. Switching from Disable to Enable without
-    passing -GrantAccessFor therefore does not keep a previous duration; the firewall sets
-    its own default of one week.
+    with permission to change support access. The cmdlet reads the current state first and
+    writes back a complete request, so an omitted -ConfigOption keeps the current setting
+    rather than clearing it.
 
 .PARAMETER ConfigOption
     Optional. Switches support access on (Enable) or off (Disable). If omitted, the current
@@ -282,6 +275,17 @@ function Get-SfosSupportAccess {
     Set-SfosSupportAccess -ConfigOption Disable -Confirm:$false
 
     Switches support access off again. Always leave it off when it is no longer needed.
+
+.NOTES
+    ConfigOption is always sent on write, even when not passed on the command line: the
+    firewall accepts a request that omits it, answers success, and leaves the setting in a
+    state neither Enable nor Disable, which this cmdlet treats as a write it must not make -
+    it resolves the current value first and throws rather than send that.
+
+    GrantAccessFor is sent only while the resolved ConfigOption is Enable, because the
+    firewall reports no duration while access is off - there is nothing to preserve across a
+    Disable-to-Enable switch. Switching on without -GrantAccessFor therefore lands on the
+    firewall's own default of one week, not any previously used value.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1196,12 +1200,10 @@ function Get-SfosLogRecordSet {
 
 .DESCRIPTION
     Returns the log viewer's own list of categories, each with the condition the web admin
-    console uses to decide which log records belong to it. This is the self-description that
-    -Category on Get-SfosLog accepts; use it to see what a category key actually matches, or to
-    confirm the set of keys is still current after a firmware update. This is not part of the
-    XML API; it signs in to the web admin console instead, the same way Get-SfosLog does. Opens
-    its own web admin console session; the session and its CSRF token are not reused across
-    calls.
+    console uses to decide which log records belong to it. Use it to see what a -Category key
+    on Get-SfosLog actually matches, or to confirm the set of keys is still current after a
+    firmware update. Signs in to the web admin console the same way Get-SfosLog does; nothing
+    on the firewall is changed.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -1257,7 +1259,9 @@ function Get-SfosLogRecordSet {
 
 .NOTES
     Reading the log viewer's category catalog is not part of the documented XML API. It uses
-    the web admin console the way a browser does and can change with a firmware update.
+    the web admin console the way a browser does and can change with a firmware update. Each
+    call opens its own web admin console session; the session and its CSRF token are not
+    reused across calls.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1651,42 +1655,14 @@ function Invoke-SfosLogViewerFollowPoll {
 .DESCRIPTION
     Returns the log records an administrator sees under Log Viewer in the web admin console.
     The Sophos Firewall XML API has no equivalent read, so this cmdlet signs in to the web
-    admin console instead and needs an account permitted to view logs there. The console
-    offers no server-side filtering: -Category and -Since are evaluated on the client after the
-    records are fetched, and the built-in field filters (-LogType, -LogComponent, -LogSubtype,
-    -Status, -User, -SourceIP, -DestinationIP, -SourcePort, -DestinationPort, -Protocol, -AnyIP,
-    -AnyPort, -MessageLike, -Text, and their Exclude* counterparts) are matched on each record's
-    raw text before it is decoded, so a record that cannot match one of them is never decoded.
-    Nothing on the firewall is changed.
-
-    -Category and the field filters are AND-combined: a record has to satisfy every one of them
-    to be returned. Several values on one field filter are OR-combined: -Status Deny,Reject
-    keeps a record with either status. Every filter listed above has an Exclude* counterpart
-    (-ExcludeStatus, -ExcludeSourceIP, and so on) that keeps everything except a match on the
-    same terms - several values on one Exclude* parameter are OR-combined the same way, so
-    -ExcludeStatus Allow,Reject drops a record matching either one, and an Exclude* filter never
-    drops a record that does not carry the field it inspects at all: -ExcludeMessageLike does
-    not discard the many records that have no message field.
-
-    The Any prefix means "either side": -AnyIP and -AnyPort each compare against both sides of a
-    connection at once - -AnyIP matches src_ip or dst_ip, -AnyPort matches src_port or dst_port -
-    so a single value finds an address or port regardless of whether it was the source or the
-    destination side. Every side-specific filter above has such a counterpart: -SourceIP and
-    -DestinationIP pin down one side of an address, -AnyIP checks both; -SourcePort and
-    -DestinationPort pin down one side of a port, -AnyPort checks both. -AnyPort, not -Port,
-    because -Port is already this cmdlet's connection parameter (the TCP management port). Every
-    field filter does exact or substring text matching on one field each; a range comparison such
-    as a port range, or arithmetic across fields, is still a job for Where-Object after the
-    cmdlet.
-
-    -Text is different from every filter above: it is not tied to one wire field. It matches
-    when the search text appears in the value of any field the record carries, and only in a
-    value - never in a field name. A naive search over the record's whole raw text would treat
-    the field name "dst_port" as a hit for -Text 'port' and return every record regardless of
-    its actual content; -Text is built to search values only, so it does not do that. -Protocol
-    matches the wire field protocol exactly, but its values are not consistent across the log:
-    some protocols are logged by name (TCP, UDP), others by number - see -Protocol's own help
-    for why this cmdlet does not translate between the two.
+    admin console instead and needs an account permitted to view logs there; nothing on the
+    firewall is changed. -Category and -Since are evaluated after the records are fetched,
+    while every field filter (-LogType, -LogComponent, -LogSubtype, -Status, -User, -SourceIP,
+    -DestinationIP, -SourcePort, -DestinationPort, -Protocol, -AnyIP, -AnyPort, -MessageLike,
+    -Text, and their Exclude* counterparts) matches on each record's raw text before it is
+    decoded, so a record that cannot match is never decoded. -Category and every field filter
+    are AND-combined; several values on one filter are OR-combined. See the individual
+    parameters below for what each one matches and how its Exclude* counterpart behaves.
 
 .PARAMETER Category
     Optional. One of the log viewer's own category keys. Default 'all', which returns every
@@ -2056,6 +2032,14 @@ function Invoke-SfosLogViewerFollowPoll {
     Reading the Log Viewer is not part of the documented XML API. It uses the web admin
     console the way a browser does and can change with a firmware update.
 
+    The console offers no server-side filtering. Matching a field filter against each
+    record's raw text before decoding is markedly faster than fetching and decoding first,
+    which is why the field filters above are built that way rather than as a plain
+    Where-Object over decoded output.
+
+    A category is not the same thing as a log type - see -Category for the full comparison
+    and why one log type can span several categories, or one category span several log types.
+
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -2306,22 +2290,13 @@ function Get-SfosLog {
     Captures log records from a Sophos Firewall's web admin console log viewer into a file.
 
 .DESCRIPTION
-    Fetches log records the same way Get-SfosLog does - the same category pre-filter, the same
-    client-side -Since cutoff, and the same built-in field filters matched on the raw record text
-    before decoding - and writes the exact raw text of every selected record to a file, instead of
-    returning them to the pipeline. Once captured, the file can be read repeatedly with
-    Import-SfosLog, applying different field filters each time, without contacting the appliance
-    again: useful when the log viewer's own retention window might rotate a record out before a
-    second question about it occurs, or when the appliance should not be queried again for every
-    follow-up filter. Nothing on the firewall is changed.
-
-    The file also records when the capture was taken (the newest captured record's own timestamp,
-    on the appliance's own clock - this cmdlet has no other way to ask the appliance for its
-    current time, so the field is left out entirely when nothing was captured, rather than
-    substituted with the exporting machine's own clock), which firewall it came from, which
-    category was requested and which field filters and -Since cutoff were already applied during
-    the capture. Import-SfosLog reads that record back and warns about it, so a filtered capture
-    is never mistaken for a complete one.
+    Fetches log records the same way Get-SfosLog does - the same category, -Since cutoff and
+    built-in field filters - and writes the exact raw text of every selected record to a file
+    instead of returning them to the pipeline. Once captured, the file can be read repeatedly
+    with Import-SfosLog, applying a different field filter each time, without contacting the
+    appliance again. The file also records the capture time, the source firewall, and which
+    category, filters and -Since cutoff were already applied, so Import-SfosLog can warn when
+    it is reading a filtered rather than a complete capture. Nothing on the firewall is changed.
 
 .PARAMETER Path
     Required. Path of the file to write. Refused without -Force if a file already exists there.
@@ -2507,6 +2482,16 @@ function Get-SfosLog {
     Captures everything the appliance's log retention holds, overwriting a previous capture at the
     same path.
 
+.NOTES
+    Capturing once and filtering repeatedly with Import-SfosLog avoids querying the appliance
+    again for every follow-up question, and protects against the log viewer's own retention
+    window rotating a record out before a second question about it is asked.
+
+    The recorded capture time is the newest captured record's own timestamp, on the
+    appliance's own clock - this cmdlet has no other way to ask the appliance for its current
+    time, so the field is left out entirely when nothing was captured, rather than substituted
+    with the exporting machine's own clock.
+
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
@@ -2682,22 +2667,12 @@ function Export-SfosLog {
     Reads log records back out of a file written by Export-SfosLog.
 
 .DESCRIPTION
-    Returns the log records captured by an earlier Export-SfosLog call, applying the same built-in
-    field filters Get-SfosLog offers - matched with the very same helpers Get-SfosLog itself uses,
-    so filtering a captured file never disagrees with filtering the appliance live. Does not
-    contact any firewall; everything comes from -Path. This is the point of capturing a log once
-    with Export-SfosLog and reading it back with this cmdlet as many times as needed, with a
-    different field filter each time, instead of asking the appliance again for every question.
-
-    -Category, -Since, -MaxRecords and -All are not parameters here: they already determined which
-    records ended up in the file when Export-SfosLog ran, and cannot be widened afterwards without
-    contacting the appliance again. If the file was captured with any of them narrowing the
-    result, or with any field filter already applied at capture time, this cmdlet warns and names
-    exactly what was already applied, so a filtered capture is never mistaken for a complete one.
-
-    -Text, like on Get-SfosLog, searches only field values, never field names: a search term
-    that happens to be part of a field's name (for example 'port' inside dst_port) does not by
-    itself make every record in the file match.
+    Returns the log records captured by an earlier Export-SfosLog call, applying the same
+    built-in field filters Get-SfosLog offers. Does not contact any firewall; everything comes
+    from -Path, so a capture can be filtered as many times as needed with a different field
+    filter each time. -Category, -Since, -MaxRecords and -All are not parameters here, because
+    they already determined which records ended up in the file when Export-SfosLog ran and
+    cannot be widened without contacting the appliance again.
 
 .PARAMETER Path
     Required. Path of the file written by Export-SfosLog.
@@ -2829,6 +2804,15 @@ function Export-SfosLog {
 
     Reads the capture back, keeping only the records where '192.0.2.10' appears in the value of
     any field, without contacting the firewall again.
+
+.NOTES
+    Warns and names exactly what was already applied when the file was captured with a
+    narrowing category, -Since cutoff or field filter, so a filtered capture is never mistaken
+    for a complete one.
+
+    -Text, like on Get-SfosLog, searches only field values, never field names: a search term
+    that happens to be part of a field's name (for example 'port' inside dst_port) does not by
+    itself make every record in the file match.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3056,18 +3040,12 @@ function Select-SfosCliDeviceConsole {
     Runs one or more commands on a Sophos Firewall's device console and returns their output.
 
 .DESCRIPTION
-    Sends each command to the device console prompt and returns the text the console printed in
-    response. Opens a device console session with Connect-SfosCliConsole when -CliSession is not
-    supplied, and closes that session again once every command has run or as soon as a command
-    fails; passing an existing -CliSession instead keeps that session open for further use once
-    this cmdlet returns. Only the admin and support accounts can open the device console, and the
-    console asks for that account's password again as a separate step, even though the caller
-    already authenticated to reach it.
-
-    The device console runs every command immediately, without a confirmation prompt of its own,
-    and its main menu carries an entry that shuts down or restarts the appliance. Review a
-    command before sending it - this cmdlet's own -WhatIf/-Confirm only guards the sending of the
-    command, not what the device console does with it once received.
+    Sends each command to the device console prompt and returns the console's response text.
+    Opens a device console session with Connect-SfosCliConsole when -CliSession is not
+    supplied and closes it again once done; an existing -CliSession is left open instead. Only
+    the admin and support accounts can open the device console, and it asks for that account's
+    password again as a separate step. Commands run immediately, with no confirmation of their
+    own.
 
 .PARAMETER Command
     Required, accepts pipeline input. One or more command lines to send to the device console,
@@ -3150,6 +3128,12 @@ function Select-SfosCliDeviceConsole {
     'show version', 'show system diagnostic' | Invoke-SfosCliConsoleCommand -Confirm:$false
 
     Runs two commands over a single device console session and returns one string per command.
+
+.NOTES
+    The device console's main menu carries an entry that shuts down or restarts the appliance
+    without asking again. Review a command before sending it - this cmdlet's own
+    -WhatIf/-Confirm only guards the sending of the command, not what the device console does
+    with it once received.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3242,28 +3226,13 @@ function Invoke-SfosCliConsoleCommand {
     Opens an interactive keyboard session on a Sophos Firewall's device console.
 
 .DESCRIPTION
-    Hands the keyboard to the device console and passes every keystroke and console response
-    through, the same way an administrator would work at a physical or serial console, until the
-    caller ends the session with Ctrl+Q; Ctrl+C is not treated as a request to end this cmdlet
-    but is forwarded to the appliance as a Break. Opens a device console session with Connect-
-    SfosCliConsole when -CliSession is not supplied, and closes that session again once the
-    interactive session ends; passing an existing -CliSession instead keeps that session open for
-    further use once this cmdlet returns. Only the admin and support accounts can open the device
-    console, and the console asks for that account's password again as a separate step, even
-    though the caller already authenticated to reach it.
-
-    Without -DeviceConsole, the session starts at the CLI console's main menu, exactly where
-    Connect-SfosCliConsole leaves it; press 4 there yourself to reach the device console, where
-    commands actually run. With -DeviceConsole, this cmdlet selects that entry automatically
-    before handing over the keyboard, so the session starts at the device console prompt instead.
-
-    The main menu runs every entry immediately, without a confirmation prompt of its own, and
-    carries an entry that shuts down or restarts the appliance - that entry is reachable from
-    this interactive session exactly as it would be at a physical console.
-
-    Requires an interactive host with real keyboard input and a visible console. Running this
-    cmdlet with redirected input or output throws before opening a session, instead of waiting
-    indefinitely for a key press that will never arrive.
+    Hands the keyboard to the device console and passes every keystroke and response through,
+    as at a physical console, until the caller ends the session with Ctrl+Q. Opens its own
+    device console session via Connect-SfosCliConsole when -CliSession is not supplied,
+    closing it again when the session ends; an existing -CliSession is left open instead. Only
+    the admin and support accounts can open the device console, which asks for that account's
+    password again as a separate step. Requires an interactive host with real keyboard input
+    and a visible console.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -3330,6 +3299,23 @@ function Invoke-SfosCliConsoleCommand {
     Enter-SfosCliConsole -Firewall '192.0.2.1' -Username 'admin' -Password (Read-Host -AsSecureString) -SkipCertificateCheck -DeviceConsole
 
     Opens the session directly at the device console prompt, without stopping at the main menu.
+
+.NOTES
+    Without -DeviceConsole, the session starts at the CLI console's main menu, exactly where
+    Connect-SfosCliConsole leaves it; press 4 yourself to reach the device console, where
+    commands actually run. With -DeviceConsole, this cmdlet selects that entry automatically
+    before handing over the keyboard, so the session starts at the device console prompt
+    instead.
+
+    The main menu runs every entry immediately, without a confirmation prompt of its own, and
+    carries an entry that shuts down or restarts the appliance - that entry is reachable from
+    this interactive session exactly as it would be at a physical console.
+
+    Ctrl+C is not treated as a request to end this cmdlet; it is forwarded to the appliance as
+    a Break. Ctrl+Q is the only way to end the session.
+
+    Running this cmdlet with redirected input or output throws before opening a session,
+    instead of waiting indefinitely for a key press that will never arrive.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3539,18 +3525,14 @@ function Get-SfosHealthCheckPolicyItem {
     Retrieves the results of the Sophos Firewall's firewall health check.
 
 .DESCRIPTION
-    Returns every compliance check the firewall health check evaluates, each reporting whether
-    the appliance currently meets it, which security standards it belongs to, and whether an
-    administrator has overridden its status. This data does not come from the Sophos Firewall
-    XML API: it is read through the appliance's undocumented JSON REST interface, the same one
-    the web admin console itself uses to build the health check screen. Because the vendor does
-    not document this interface, it can change or break on a firmware update without notice.
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    All filtering happens after the read completes, on this cmdlet's own results: the interface
-    offers no server-side filtering for this data. Several values on one filter parameter are
-    combined with OR; different filter parameters are combined with AND.
+    Returns every compliance check the firewall health check evaluates, reporting whether the
+    appliance currently meets it, which security standards it belongs to, and whether an
+    administrator has overridden its status. Read through the appliance's undocumented JSON
+    REST interface, the same one the web admin console uses to build the health check screen;
+    it can change or break on a firmware update without notice. The cmdlet only reads and
+    needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly. All filtering happens after the read completes: several values on one filter
+    parameter are OR-combined, different filter parameters are AND-combined.
 
 .PARAMETER PolicyKey
     Optional. Returns only the checks whose PolicyKey exactly matches one of the given values
@@ -3722,19 +3704,12 @@ function Get-SfosHealthCheck {
 
 .DESCRIPTION
     Returns how many firewall health checks are compliant, non-compliant and overridden, in
-    total and broken down by severity. Use it to see the overall compliance picture at a glance
-    instead of counting the results of Get-SfosHealthCheck yourself. This data does not come
-    from the Sophos Firewall XML API: it is read through the appliance's undocumented JSON REST
-    interface, the same one the web admin console itself uses to build the health check screen.
-    Because the vendor does not document this interface, it can change or break on a firmware
-    update without notice. The cmdlet only reads; nothing on the firewall is changed. It needs
-    an open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly.
-
-    An overridden check is counted as compliant in Compliant/NonCompliant and separately
-    reported in Overridden: overriding a check hides a real deficiency from this summary, which
-    is the entire purpose of an override, so a rising Overridden count deserves the same
-    attention as a rising NonCompliant count.
+    total and broken down by severity - the overall compliance picture at a glance, instead of
+    counting the results of Get-SfosHealthCheck yourself. Read through the appliance's
+    undocumented JSON REST interface, the same one the web admin console uses to build the
+    health check screen; it can change or break on a firmware update without notice. The
+    cmdlet only reads and needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -3786,6 +3761,11 @@ function Get-SfosHealthCheck {
     (Get-SfosHealthCheckSummary).BySeverity | Where-Object Severity -eq 'high'
 
     Shows the compliance counts for high-severity checks only.
+
+.NOTES
+    An overridden check is counted as compliant in Compliant/NonCompliant and separately
+    reported in Overridden: overriding a check hides a real deficiency from this summary, so a
+    rising Overridden count deserves the same attention as a rising NonCompliant count.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3868,20 +3848,12 @@ function Get-SfosHealthCheckSummary {
     Marks one or more firewall health checks as compliant regardless of their actual evaluated
     status (-Overridden $true), or removes a previously set override so the check reports its
     real evaluated status again (-Overridden $false). An overridden check counts as compliant
-    everywhere Get-SfosHealthCheck and Get-SfosHealthCheckSummary report compliance, which means
-    a real, unresolved deficiency stops being visible in those results until the override is
-    cleared. This data does not come from the Sophos Firewall XML API: it is written through the
-    appliance's undocumented JSON REST interface, the same one the web admin console itself uses
-    to build the health check screen. Because the vendor does not document this interface, it
-    can change or break on a firmware update without notice. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
-    administrative permission.
-
-    The cmdlet reads the current policy list once, resolves each given PolicyKey to the check's
-    internal identifier, and writes only the checks whose current override state does not
-    already match -Overridden - a check already in the requested state is left untouched and
-    reported with Write-Verbose. Each write is checked against the appliance's own response and
-    this cmdlet throws if the resulting state does not match what was requested.
+    everywhere Get-SfosHealthCheck and Get-SfosHealthCheckSummary report compliance, so a real,
+    unresolved deficiency stops being visible in those results until the override is cleared.
+    Written through the appliance's undocumented JSON REST interface, the same one the web
+    admin console uses to build the health check screen; it can change or break on a firmware
+    update without notice. Needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER PolicyKey
     Required. One or more health check keys to update (for example NdrEssentials), as reported
@@ -3947,6 +3919,13 @@ function Get-SfosHealthCheckSummary {
     Get-SfosHealthCheck -Status nonCompliant | Set-SfosHealthCheckOverride -Overridden $true -WhatIf
 
     Shows, without writing anything, which currently non-compliant checks would be overridden.
+
+.NOTES
+    Reads the current policy list once per invocation, resolves each PolicyKey to the check's
+    internal identifier, and writes only checks whose current override state does not already
+    match -Overridden; a check already in the requested state is left untouched and reported
+    with Write-Verbose. Each write is checked against the appliance's own response, and this
+    cmdlet throws if the resulting state does not match what was requested.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -4032,13 +4011,11 @@ function Set-SfosHealthCheckOverride {
 .DESCRIPTION
     Returns the current state of every internal service the appliance runs (for example
     IPSEngine, Antivirus, WebServer), or, with -Overall, a single summarised health value for
-    the whole appliance. This is the same status the web admin console shows on its dashboard
-    service status widget. The data does not come from the Sophos Firewall XML API: it is read
-    through the appliance's undocumented web admin console interface, the same one the console
-    itself uses to build that widget. Because the vendor does not document this interface, it
-    can change or break on a firmware update without notice. The cmdlet only reads; nothing on
-    the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-    connection parameters supplied directly.
+    the whole appliance - the same status the web admin console shows on its dashboard service
+    status widget. Read through the appliance's undocumented web admin console interface, the
+    same one the console itself uses to build that widget; it can change or break on a
+    firmware update without notice. The cmdlet only reads and needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Overall
     Optional. Returns a single object with the appliance's overall service health instead of
@@ -4190,16 +4167,13 @@ function Get-SfosServiceStatus {
 
 .DESCRIPTION
     Returns the data points behind one of the appliance's own dashboard graphs - CPU usage,
-    memory usage, load average, policy-wise connections, policy-wise data transfer, or total WAN
-    data transfer by zone - for a chosen time range, exactly as the web admin console itself
-    renders them. Each graph can carry more than one data series (for example CPU usage reports
-    both a "User" and a "SystemConfiguration" series); this cmdlet returns one object per series.
-    The data does not come from the Sophos Firewall XML API: it is read through the appliance's
-    undocumented web admin console interface, the same one the console itself uses to build its
-    dashboard graphs. Because the vendor does not document this interface, it can change or break
-    on a firmware update without notice. The cmdlet only reads; nothing on the firewall is
-    changed. It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly.
+    memory usage, load average, policy-wise connections, policy-wise data transfer, or total
+    WAN data transfer by zone - for a chosen time range, exactly as the web admin console
+    renders them. Each graph can carry more than one data series (for example CPU usage
+    reports a User and a SystemConfiguration series); this cmdlet returns one object per
+    series. Read through the appliance's undocumented web admin console interface, it can
+    change or break on a firmware update without notice. The cmdlet only reads and needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER Type
     Required. The graph to retrieve: cpu, memory, loadavg, policyconn, policydata or zone_total.
@@ -4379,23 +4353,14 @@ function Get-SfosSystemGraph {
 
 .DESCRIPTION
     Returns the same at-a-glance figures the web admin console shows on its dashboard control
-    center widget: uptime, CPU core count, logged-in user counts, wireless access point counts,
-    Security Heartbeat state, firewall rule counts, a day's traffic and threat counters, the
-    current live connection total, the user threat quotient, high availability state, Sophos
-    Central management state, and RED appliance counts. The data does not come from the Sophos
-    Firewall XML API: it is read through the appliance's undocumented web admin console
-    interface, the same one the console itself uses to build the widget. Because the vendor
-    does not document this interface, it can change or break on a firmware update without
-    notice. The cmdlet only reads; nothing on the firewall is changed. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    Every group of figures is read in a single request; only the RED appliance count comes from
-    a second request, because the appliance answers it through a separate control center screen.
-    A group the appliance does not report for this appliance (for example because a feature is
-    not licensed) comes back as $null or with zero values, never as an error.
-
-    Account name and email address are part of the appliance's raw answer for the Sophos Central
-    group but are deliberately not exposed here.
+    center widget - uptime, CPU and user counts, firewall rule counts, a day's traffic and
+    threat counters, high availability and Sophos Central state, and RED appliance counts (see
+    Outputs below for the full list). Read through the appliance's undocumented web admin
+    console interface, the same one the console uses to build the widget; it can change or
+    break on a firmware update without notice. The cmdlet only reads and needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly. A
+    group the appliance does not report (for example because a feature is not licensed) comes
+    back as $null or with zero values, never as an error.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the current
@@ -4461,6 +4426,14 @@ function Get-SfosSystemGraph {
 
     Shows only the firewall rule counts (business, user, network rules, and how many are new,
     unused, disabled or changed).
+
+.NOTES
+    Every group of figures is read in a single request; only the RED appliance count comes
+    from a second request, because the appliance answers it through a separate control center
+    screen.
+
+    Account name and email address are part of the appliance's raw answer for the Sophos
+    Central group but are deliberately not exposed here.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/

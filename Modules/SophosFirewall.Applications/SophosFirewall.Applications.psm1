@@ -196,16 +196,8 @@ function ConvertTo-SfosApplicationFilterPolicyEntityXml {
 
 .DESCRIPTION
     Returns application filter policy objects. An application filter policy is a set of rules
-    that allow, deny or warn on application traffic, and is applied to firewall rules. Each
-    returned rule has the same shape that New-SfosApplicationFilterPolicyRule builds, so a rule
-    read with this cmdlet can be reused directly with Add-SfosApplicationFilterPolicyRule or
-    passed to Set-SfosApplicationFilterPolicy.
-
-    The firewall ships 7 built-in policies ('Allow All', 'Deny All' and five 'Block ...'
-    policies). Treat them as read-only; Set-SfosApplicationFilterPolicy does not warn before
-    overwriting one.
-
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
+    that allow, deny or warn on application traffic, and is applied to firewall rules. The
+    cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
     Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
@@ -253,6 +245,15 @@ function ConvertTo-SfosApplicationFilterPolicyEntityXml {
     ApplicationList, SmartFilter, Action and Schedule. A policy with no rules returns RuleList
     as an empty array. Returns System.Xml.XmlElement when -AsXml is used, and an empty array
     when no policy matches.
+
+.NOTES
+    Each returned rule has the same shape that New-SfosApplicationFilterPolicyRule builds, so a
+    rule read with this cmdlet can be reused directly with Add-SfosApplicationFilterPolicyRule
+    or passed to Set-SfosApplicationFilterPolicy.
+
+    The firewall ships 7 built-in policies ('Allow All', 'Deny All' and five 'Block ...'
+    policies). Treat them as read-only; Set-SfosApplicationFilterPolicy does not warn before
+    overwriting one.
 
 .EXAMPLE
     Get-SfosApplicationFilterPolicy
@@ -372,13 +373,9 @@ function Get-SfosApplicationFilterPolicy {
     Creates an application filter policy, which groups application-matching rules into a policy
     that can be assigned to a firewall rule. Rules can be supplied at creation time with -Rule,
     built with New-SfosApplicationFilterPolicyRule, or added afterwards with
-    Add-SfosApplicationFilterPolicyRule. A policy with no rules at all is accepted.
-
-    DefaultAction cannot be changed after the policy is created; choose it carefully.
-    MicroAppSupport always reads back as 'True', whatever value is sent.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for application filter policies.
+    Add-SfosApplicationFilterPolicyRule. A policy with no rules at all is accepted. It needs an
+    open connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+    and an account with write permission for application filter policies.
 
 .PARAMETER Name
     Required. Name of the policy, 1 to 60 characters, no commas.
@@ -431,6 +428,11 @@ function Get-SfosApplicationFilterPolicy {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    DefaultAction cannot be changed after the policy is created; choose it carefully.
+
+    MicroAppSupport always reads back as 'True', whatever value is sent.
 
 .EXAMPLE
     New-SfosApplicationFilterPolicy -Name 'BranchOfficeApps' -Description 'Empty policy' -DefaultAction Allow -WhatIf
@@ -528,14 +530,10 @@ function New-SfosApplicationFilterPolicy {
 
 .DESCRIPTION
     Updates an application filter policy. You can supply the target policy name directly or
-    through the pipeline.
-
-    The firewall replaces the whole policy on update; any field not sent is cleared. This
-    cmdlet reads the current policy first and keeps whatever the caller does not explicitly
-    pass. DefaultAction cannot be changed after the policy was created; the value sent here has
-    no effect and the original value is kept. The firewall built-in policies have no write
-    protection; this cmdlet overwrites one, including its rule list, without a warning from the
-    firewall.
+    through the pipeline. The firewall replaces the whole policy on update, so this cmdlet
+    reads the current policy first and keeps whatever the caller does not explicitly pass. If
+    the policy is already assigned to a firewall rule, the change affects that rule's traffic
+    immediately.
 
 .PARAMETER Name
     Required. Name of the target policy.
@@ -590,6 +588,13 @@ function New-SfosApplicationFilterPolicy {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    DefaultAction cannot be changed after the policy was created; the value sent here has no
+    effect and the original value is kept.
+
+    The firewall built-in policies have no write protection; this cmdlet overwrites one,
+    including its rule list, without a warning from the firewall.
 
 .EXAMPLE
     Set-SfosApplicationFilterPolicy -Name 'BranchOfficeApps' -Description 'Updated description' -WhatIf
@@ -831,22 +836,9 @@ function Remove-SfosApplicationFilterPolicy {
     Builds the object that New-SfosApplicationFilterPolicy -Rule, Set-SfosApplicationFilterPolicy
     -Rule and Add-SfosApplicationFilterPolicyRule expect. This cmdlet makes no API call; the
     rule only becomes part of a policy once handed to one of those cmdlets. The firewall keeps
-    the rule order as built, so build rules in the order they must be evaluated.
-
-    A rule works in one of two selection modes, controlled by SelectAllRule. With 'Disable', the
-    rule matches the applications named in Application, and the firewall computes Category,
-    Risk, Characteristics and Technology itself from those applications; any value sent for
-    those four parameters is discarded. With 'Enable', the rule matches by Category, Risk,
-    Characteristics and/or Technology, and the firewall computes Application itself from the
-    matching applications; any value sent for Application is discarded. With 'Disable' and no
-    Application entry at all, this cmdlet throws rather than building a rule the firewall would
-    silently drop from the policy.
-
-    There is no fixed list of valid Category, Risk, Characteristics, Technology or Schedule
-    values. A name the firewall does not recognize is not rejected; it is silently dropped (for
-    Category/Risk/Characteristics/Technology) or replaced with 'All The Time' (for Schedule),
-    which results in a rule that matches less than intended. Check the result with
-    Get-SfosApplicationFilterPolicy after using an unfamiliar value.
+    the rule order as built, so build rules in the order they must be evaluated. A rule works in
+    one of two selection modes, controlled by SelectAllRule, that determine which of Category,
+    Risk, Characteristics, Technology and Application the firewall actually uses.
 
 .PARAMETER InputObject
     Optional. An existing rule to use as the base, as returned in the RuleList property of
@@ -900,6 +892,22 @@ function Remove-SfosApplicationFilterPolicy {
     System.Management.Automation.PSCustomObject. An object with SelectAllRule, CategoryList,
     RiskList, CharacteristicsList, TechnologyList, ApplicationList, SmartFilter, Action and
     Schedule, matching the shape Get-SfosApplicationFilterPolicy returns for each rule.
+
+.NOTES
+    With SelectAllRule 'Disable', the rule matches the applications named in Application, and
+    the firewall computes Category, Risk, Characteristics and Technology itself; any value sent
+    for those four parameters is discarded. With 'Enable', the rule matches by Category, Risk,
+    Characteristics and/or Technology, and the firewall computes Application itself; any value
+    sent for Application is discarded.
+
+    With 'Disable' and no Application entry at all, this cmdlet throws rather than building a
+    rule the firewall would silently drop from the policy.
+
+    There is no fixed list of valid Category, Risk, Characteristics, Technology or Schedule
+    values. An unrecognized name is not rejected; it is silently dropped (for
+    Category/Risk/Characteristics/Technology) or replaced with 'All The Time' (for Schedule),
+    which results in a rule that matches less than intended. Check the result with
+    Get-SfosApplicationFilterPolicy after using an unfamiliar value.
 
 .EXAMPLE
     New-SfosApplicationFilterPolicyRule -SelectAllRule Disable -Application 'Lantern' -Action Deny -Schedule 'All The Time'
@@ -1513,17 +1521,10 @@ function Get-SfosApplicationObject {
 .DESCRIPTION
     Creates an application object, a reusable named grouping of applications that can be
     referenced elsewhere, for example from a firewall rule, instead of listing individual
-    applications each time.
-
-    It uses the same two selection modes as a rule inside an application filter policy: with
-    SelectAllRule 'Disable', Application is stored as given and at least one entry is required;
-    with SelectAllRule 'Enable' and a recognized Category, Risk, Characteristics or Technology
-    value, the firewall computes Application from that criterion itself. In both modes,
-    whichever of Category, Risk, Characteristics and Technology is not the active selection
-    criterion is ignored or dropped on write.
-
-    It needs an open connection from Connect-SfosFirewall, or the connection parameters
-    supplied directly, and an account with write permission for application objects.
+    applications each time. It uses the same two selection modes as a rule inside an
+    application filter policy, controlled by SelectAllRule. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for application objects.
 
 .PARAMETER Name
     Required. Name of the application object, 1 to 80 characters, no commas.
@@ -1590,6 +1591,13 @@ function Get-SfosApplicationObject {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the create.
+
+.NOTES
+    With SelectAllRule 'Disable', Application is stored as given and at least one entry is
+    required. With SelectAllRule 'Enable' and a recognized Category, Risk, Characteristics or
+    Technology value, the firewall computes Application from that criterion itself. In both
+    modes, whichever of Category, Risk, Characteristics and Technology is not the active
+    selection criterion is ignored or dropped on write.
 
 .EXAMPLE
     New-SfosApplicationObject -Name 'KnownProxyApp' -SelectAllRule Disable -Application 'Lantern' -WhatIf
@@ -2040,12 +2048,8 @@ function Remove-SfosApplicationObject {
     called "Application Category" in the API). The firewall ships 26 fixed categories; there is
     no create or delete operation, only update, so this module offers Get and Set plus
     Add-/Remove-SfosApplicationFilterCategoryMember for the nested per-application QoS
-    overrides.
-
-    Server-side filtering on Name or Description has no effect for this entity; a filtered
-    request still returns all 26 categories, so NameLike is applied on the client. The cmdlet
-    only reads; nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly.
+    overrides. The cmdlet only reads; nothing on the firewall is changed, and it needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only categories whose name contains the given text anywhere. This is a
@@ -2091,6 +2095,10 @@ function Remove-SfosApplicationObject {
     per-application QoS override returns an empty array for that list until
     Add-SfosApplicationFilterCategoryMember has been used on it. Returns System.Xml.XmlElement
     when -AsXml is used, and an empty array when no category matches.
+
+.NOTES
+    Server-side filtering on Name or Description has no effect for this entity; a filtered
+    request still returns all 26 categories, so NameLike is applied on the client.
 
 .EXAMPLE
     Get-SfosApplicationFilterCategory
@@ -2181,15 +2189,9 @@ function Get-SfosApplicationFilterCategory {
 .DESCRIPTION
     Updates an existing application filter category (PROTECT > Applications > Application
     Filter). There is no create or delete operation for this entity; the 26 categories are
-    fixed, so Name identifies an existing category and cannot itself be changed.
-
-    The cmdlet reads the current category first and writes back every field, overriding only
-    what the caller passed, because the firewall replaces the whole object on update.
-
-    Description cannot be changed on this firmware. The firewall answers success but the value
-    never changes; the cmdlet reads the object back afterwards and throws when a requested
-    Description change did not take effect. A category only accepts a QoS policy whose own
-    PolicyBasedOn is 'Application'; a policy based on 'FirewallRule' or 'User' is rejected.
+    fixed, so Name identifies an existing category and cannot itself be changed. The cmdlet
+    reads the current category first and writes back every field, overriding only what the
+    caller passed, because the firewall replaces the whole object on update.
 
 .PARAMETER Name
     Required. Name of the category to update. Identifies the object; cannot be changed.
@@ -2246,6 +2248,14 @@ function Get-SfosApplicationFilterCategory {
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the update,
     or if a requested Description change was not confirmed on a following read.
+
+.NOTES
+    Description cannot be changed on this firmware. The firewall answers success but the value
+    never changes; the cmdlet reads the object back afterwards and throws when a requested
+    Description change did not take effect.
+
+    A category only accepts a QoS policy whose own PolicyBasedOn is 'Application'; a policy
+    based on 'FirewallRule' or 'User' is rejected.
 
 .EXAMPLE
     Set-SfosApplicationFilterCategory -Name 'Mobile Applications' -QoSPolicy 'None' -WhatIf
@@ -2917,13 +2927,9 @@ function Set-SfosApplicationClassificationAssignment {
     Collects Application/Classification pairs from the pipeline or -InputObject and sends them
     as one batch request (PROTECT > Applications > Application Classification Batch
     Assignment) when the pipeline completes, instead of one request per item like
-    Set-SfosApplicationClassificationAssignment.
-
-    A rejected batch, for example because of an invalid classification value or an application
-    that does not exist, fails for the whole batch with a single error and no detail about
-    which entry caused it. Use Set-SfosApplicationClassificationAssignment if you need to know
-    which entry failed. Only the classification value 'New' is confirmed to work on this
-    firmware.
+    Set-SfosApplicationClassificationAssignment. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    write permission for application classification assignments.
 
 .PARAMETER InputObject
     Required. One or more objects with Application and Classification properties, typically
@@ -2962,6 +2968,14 @@ function Set-SfosApplicationClassificationAssignment {
 
 .OUTPUTS
     None. The cmdlet writes no output and raises an error if the firewall rejects the batch.
+
+.NOTES
+    A rejected batch, for example because of an invalid classification value or an application
+    that does not exist, fails for the whole batch with a single error and no detail about
+    which entry caused it. Use Set-SfosApplicationClassificationAssignment if you need to know
+    which entry failed.
+
+    Only the classification value 'New' is confirmed to work on this firmware.
 
 .EXAMPLE
     Get-SfosApplicationClassificationAssignment -ApplicationLike '10Web' | Set-SfosApplicationClassificationAssignmentBatch -WhatIf

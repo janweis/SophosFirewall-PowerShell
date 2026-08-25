@@ -65,17 +65,11 @@
         Retrieves IP host objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the IP host objects that are defined on the firewall. An IP host object
-        stands for a single address, a network, an address range or a list of addresses,
-        and is used as source or destination in firewall rules and other policies. Use this
-        cmdlet to review the existing objects, to feed them into another cmdlet through the
-        pipeline, or to copy them to a second firewall. The cmdlet only reads; nothing on
-        the firewall is changed. It needs an open connection from Connect-SfosFirewall, or
-        the connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        Returns the IP host objects defined on the firewall. An IP host object represents a
+        single address, a network, an address range, or a list of addresses, and serves as a
+        source or destination in firewall rules and other policies. The cmdlet only reads;
+        nothing on the firewall is changed. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -141,6 +135,11 @@
         properties Name, Description, IPFamily, HostType, IPAddress, Subnet, StartIPAddress,
         EndIPAddress and ListOfIPAddresses. Returns System.Xml.XmlElement when -AsXml is
         used, and an empty array when no object matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosIPHost
@@ -1393,15 +1392,11 @@ function Import-SfosIPHosts {
         Retrieves IP host group objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the IP host groups that are defined on the firewall, including their member
-        list. An IP host group bundles several IP host objects under one name for use in
-        firewall rules and other policies. The cmdlet only reads; nothing on the firewall is
-        changed. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        Returns the IP host groups defined on the firewall, including their member list. An
+        IP host group bundles several IP host objects under one name for use in firewall
+        rules and other policies. The cmdlet only reads; nothing on the firewall is changed.
+        It needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -1451,6 +1446,11 @@ function Import-SfosIPHosts {
         System.Management.Automation.PSCustomObject. One object per IP host group, with the
         properties Name, IPFamily, Description and HostList. Returns System.Xml.XmlElement
         when -AsXml is used, and an empty array when no object matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosIPHostGroup
@@ -2813,16 +2813,12 @@ function Import-SfosIPHostGroups {
         Retrieves FQDN host objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the FQDN host objects that are defined on the firewall. An FQDN host object
-        stands for a domain name that the firewall resolves to its current IP addresses, and
-        is used as source or destination in firewall rules and other policies where the
-        address behind a name changes. The cmdlet only reads; nothing on the firewall is
-        changed. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        Returns the FQDN host objects defined on the firewall. An FQDN host object represents
+        a domain name that the firewall resolves to its current IP addresses, and serves as
+        source or destination in firewall rules and other policies where the address behind a
+        name changes. The cmdlet only reads; nothing on the firewall is changed. It needs an
+        open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -2877,6 +2873,11 @@ function Import-SfosIPHostGroups {
         properties Name, Description, FQDN and FQDNHostGroupList. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object
         matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosFQDNHost
@@ -4000,15 +4001,11 @@ function Import-SfosFQDNHosts {
         Retrieves FQDN host group objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the FQDN host groups that are defined on the firewall, including their
-        member list. An FQDN host group bundles several FQDN host objects under one name for
-        use in firewall rules and other policies. The cmdlet only reads; nothing on the
-        firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        Returns the FQDN host groups defined on the firewall, including their member list. An
+        FQDN host group bundles several FQDN host objects under one name for use in firewall
+        rules and other policies. The cmdlet only reads; nothing on the firewall is changed.
+        It needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -4058,6 +4055,11 @@ function Import-SfosFQDNHosts {
         System.Management.Automation.PSCustomObject. One object per FQDN host group, with the
         properties Name, Description and FQDNHostList. Returns System.Xml.XmlElement when
         -AsXml is used, and an empty array when no object matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosFQDNHostGroup
@@ -5363,16 +5365,12 @@ function Import-SfosFQDNHostGroups {
         Retrieves MAC host objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the MAC host objects that are defined on the firewall. A MAC host object
-        identifies a device by its hardware address instead of an IP address, and is used as
-        source or destination in firewall rules and other policies where the address should
-        not depend on IP assignment. The cmdlet only reads; nothing on the firewall is
-        changed. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        Returns the MAC host objects defined on the firewall. A MAC host object identifies a
+        device by its hardware address instead of an IP address, and serves as source or
+        destination in firewall rules and other policies where the address should not depend
+        on IP assignment. The cmdlet only reads; nothing on the firewall is changed. It needs
+        an open connection from Connect-SfosFirewall, or the connection parameters supplied
+        directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -5427,6 +5425,11 @@ function Import-SfosFQDNHostGroups {
         properties Name, Type, MACAddress, MACList and Description. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object
         matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosMACHost
@@ -6369,7 +6372,7 @@ function Import-SfosMACHosts {
 
 #endregion MACHost
 
-#region CountryGroup 
+#region CountryGroup
 
 # --- CountryGroup ---
 
@@ -6378,15 +6381,11 @@ function Import-SfosMACHosts {
         Retrieves country group objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the country groups that are defined on the firewall. A country group bundles
-        one or more countries, matched by the firewall's Geo-IP database, for use in firewall
-        rules and other policies, for example to restrict access by geography. The cmdlet
-        only reads; nothing on the firewall is changed. It needs an open connection from
+        Returns the country groups defined on the firewall. A country group bundles one or
+        more countries, matched by the firewall's Geo-IP database, for use in firewall rules
+        and other policies, for example to restrict access by geography. The cmdlet only
+        reads; nothing on the firewall is changed. It needs an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -6438,6 +6437,11 @@ function Import-SfosMACHosts {
         member list, named after the underlying CountryList element. Returns
         System.Xml.XmlElement when -AsXml is used, and an empty array when no object
         matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosCountryGroup
@@ -7050,21 +7054,11 @@ function Remove-SfosCountryGroup {
         Retrieves service objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the service objects that are defined on the firewall. A service object
-        stands for a TCP or UDP port or port range, an IP protocol, or an ICMP or ICMPv6
-        type and code, and is used in firewall rules to define the traffic a rule matches.
-        The cmdlet only reads; nothing on the firewall is changed. It needs an open
-        connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly.
-
-        Returns the service's ICMP type as text, for example 'Echo', while New-SfosService
-        and Set-SfosService expect the numeric code. A value read with this cmdlet cannot be
-        passed straight into New-SfosService for an ICMP service.
-
-        You can combine several filters. NameLike, DescriptionLike and TypeLike are sent to
-        the firewall, but it evaluates at most one of them, so every filter you supply is
-        applied again on the client. ProtocolLike, SourcePortLike and DestinationPortLike are
-        always applied on the client. The result always matches all filters you gave.
+        Returns the service objects defined on the firewall. A service object represents a
+        TCP or UDP port or port range, an IP protocol, or an ICMP or ICMPv6 type and code,
+        and firewall rules reference it to define the traffic they match. The cmdlet only
+        reads; nothing on the firewall is changed. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -7134,6 +7128,16 @@ function Remove-SfosCountryGroup {
         type-specific fields (for example SourcePort/DestinationPort/Protocol for a TCP or
         UDP service). Returns System.Xml.XmlElement when -AsXml is used, and an empty array
         when no object matches.
+
+        .NOTES
+        Returns the ICMP or ICMPv6 type as text, for example 'Echo', while New-SfosService
+        and Set-SfosService expect the numeric code; a value read with this cmdlet cannot be
+        passed straight into either for an ICMP service.
+
+        Only NameLike, DescriptionLike or TypeLike is sent to the firewall, and only the
+        first of them is evaluated there; ProtocolLike, SourcePortLike and
+        DestinationPortLike are always applied on the client, together with every other
+        filter you supplied, so the result matches all filters you gave.
 
         .EXAMPLE
         Get-SfosService
@@ -7936,12 +7940,10 @@ function Remove-SfosService {
         .DESCRIPTION
         Retrieves every service object from the firewall and writes it to a CSV or JSON
         file, with the nested ServiceDetails flattened into columns that match the
-        New-SfosService parameter names for the object's type. Only the first detail entry
-        of a service is exported; New-SfosService can only create one detail entry per call,
-        so a service with more than one cannot round-trip through Import-SfosServices in any
-        case. Use this cmdlet for backup, documentation, or as input for Import-SfosServices
-        on the same or a different firewall. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly.
+        New-SfosService parameter names for the object's type. Use this cmdlet for backup,
+        documentation, or as input for Import-SfosServices on the same or a different
+        firewall. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly.
 
         .PARAMETER FilePath
         Required. Full path of the file to write.
@@ -7988,6 +7990,11 @@ function Remove-SfosService {
         System.Management.Automation.PSCustomObject. A summary with the properties
         Operation, ObjectType, Total, Success, Failed, SuccessItems and FailedItems. The
         cmdlet also throws an error if the export itself fails.
+
+        .NOTES
+        Only the first detail entry of a service is exported. New-SfosService can only
+        create one detail entry per call, so a service with more than one entry cannot
+        round-trip through Import-SfosServices in any case.
 
         .EXAMPLE
         Export-SfosServices -FilePath 'C:\Exports\Services.csv'
@@ -8116,13 +8123,7 @@ function Export-SfosServices {
         columns, and creates a service object for each row through New-SfosService. The
         columns are Name, Description, Type, and then Protocol/SrcPort/DstPort for a
         TCPorUDP row, ProtocolName for an IP row, or ICMPType/ICMPCode and
-        ICMPv6Type/ICMPv6Code for the ICMP families.
-
-        A row of Type ICMP or ICMPv6 is always reported as a failed item and no object is
-        created for it: Get-SfosService returns the ICMP type as text (for example 'Echo'),
-        while New-SfosService requires the numeric code, so the two sides cannot be matched
-        automatically. Recreate those services with New-SfosService directly. TCPorUDP and
-        IP rows import without this restriction. The cmdlet needs an open connection from
+        ICMPv6Type/ICMPv6Code for the ICMP families. The cmdlet needs an open connection from
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with administrative permission.
 
@@ -8167,6 +8168,13 @@ function Export-SfosServices {
         System.Management.Automation.PSCustomObject. A summary with the properties
         Operation, ObjectType, Total, Success, Failed, SuccessItems and FailedItems. Each
         entry in FailedItems carries the object Name and the error message.
+
+        .NOTES
+        A row of type ICMP or ICMPv6 is always reported as a failed item and no object is
+        created for it: Get-SfosService returns the ICMP type as text (for example 'Echo'),
+        while New-SfosService requires the numeric code, so the two sides cannot be matched
+        automatically. Recreate those services with New-SfosService directly; TCPorUDP and
+        IP rows import without this restriction.
 
         .EXAMPLE
         Import-SfosServices -FilePath 'C:\Imports\Services.csv'
@@ -8325,15 +8333,10 @@ function Import-SfosServices {
         Retrieves service group objects from a Sophos Firewall.
 
         .DESCRIPTION
-        Returns the service groups that are defined on the firewall. A service group bundles
-        several service objects under one name for use in firewall rules and other policies.
-        The cmdlet only reads; nothing on the firewall is changed. It needs an open
-        connection from Connect-SfosFirewall, or the connection parameters supplied
-        directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        Returns the service groups defined on the firewall. A service group bundles several
+        service objects under one name for use in firewall rules and other policies. The
+        cmdlet only reads; nothing on the firewall is changed. It needs an open connection
+        from Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -8383,6 +8386,11 @@ function Import-SfosServices {
         System.Management.Automation.PSCustomObject. One object per service group, with the
         properties Name, Description and ServiceList. Returns System.Xml.XmlElement when
         -AsXml is used, and an empty array when no object matches.
+
+        .NOTES
+        Only the first filter is evaluated on the firewall; every additional filter you
+        supply is applied again on the client, so combining several filters still returns
+        the objects that match all of them.
 
         .EXAMPLE
         Get-SfosServiceGroup
@@ -8623,7 +8631,7 @@ function New-SfosServiceGroup {
 "@
     }
 
-    # Build final XML    
+    # Build final XML
     $inner = @"
 <Set operation="add">
   <ServiceGroup>
@@ -9170,11 +9178,8 @@ function Add-SfosServiceGroupMember {
         Removes one or more service objects from an existing group, keeping every other
         member. The cmdlet reads the current group first and sends back the reduced member
         list, together with the current description. Names that are not currently members
-        are ignored. The firewall does not allow a service group to end up with no members;
-        removing the last remaining members throws an error instead, and the group has to be
-        deleted with Remove-SfosServiceGroup. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with administrative permission.
+        are ignored. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and an account with administrative permission.
 
         .PARAMETER Name
         Required. Name of the group to remove members from. Accepts pipeline input by value
@@ -9218,6 +9223,11 @@ function Add-SfosServiceGroupMember {
         .OUTPUTS
         None. The cmdlet writes no output and throws an error if the firewall rejects the
         update.
+
+        .NOTES
+        A service group cannot end up with no members: removing the last remaining ones
+        throws an error instead of emptying the group. Delete the group itself with
+        Remove-SfosServiceGroup when no members should remain.
 
         .EXAMPLE
         Remove-SfosServiceGroupMember -Name 'ExampleGroup' -members 'Service1', 'Service2' -WhatIf

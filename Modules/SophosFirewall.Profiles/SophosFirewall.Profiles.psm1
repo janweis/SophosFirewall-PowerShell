@@ -55,19 +55,10 @@
         .DESCRIPTION
         Returns the schedule objects that are defined on the firewall. A schedule describes
         one or more time windows, each made of a day selector, a start time and a stop time,
-        and is used by access time policies and other time-based rules to decide when they
-        apply. Use this cmdlet to review the existing schedules, to feed them into another
-        cmdlet through the pipeline, or to copy them to a second firewall. The cmdlet only
-        reads; nothing on the firewall is changed. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly.
-
-        Several built-in schedules, among them "All the time", are accepted as a reference by
-        other objects but do not exist as a readable schedule object themselves; a Get for
-        one of them returns no result even though it is in active use elsewhere.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        used by access time policies and other time-based rules to decide when they apply.
+        Use this cmdlet to review existing schedules or feed them into another cmdlet through
+        the pipeline. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -150,6 +141,16 @@
 
         Returns the raw XML of the matching object, for example to check a field that the
         standard output does not contain.
+
+        .NOTES
+        Several built-in schedules, among them "All the time", are accepted as a reference by
+        other objects but do not exist as a readable schedule object themselves; a Get for one
+        of them returns no result even though it is in active use elsewhere. Do not validate a
+        schedule name client-side against this cmdlet's output for that reason.
+
+        The firewall evaluates only the first filter key server-side; every filter parameter
+        you supply is therefore also applied client-side, so the result always matches all
+        filters given.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -284,19 +285,12 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Schedule' -Action 'ge
         Creates a schedule object on a Sophos Firewall.
 
         .DESCRIPTION
-        Creates a schedule object of one of two types: Recurring, made of one or more time
-        windows that repeat on the selected days, or OneTime, valid only between a start and
-        an end date. Use this cmdlet to define a time pattern once and reuse it in access
-        time policies and other time-based rules. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with administrative permission.
-
-        Days, StartTime and StopTime are parallel arrays: the first day, start time and stop
-        time together describe one time window, the second entries describe the next window,
-        and so on. All three arrays must have the same number of entries.
-
-        A OneTime schedule runs once between a start and an end date instead of repeating
-        every week. Check the result in the web admin console after creating one.
+        Creates a Recurring schedule, made of one or more time windows that repeat on selected
+        days, or a OneTime schedule valid only between a start and an end date. Use it to
+        define a time pattern once and reuse it in access time policies and other time-based
+        rules. Days, StartTime and StopTime are parallel arrays with matching entry counts.
+        It needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and an account with administrative permission.
 
         .PARAMETER Name
         Required. Name of the new schedule object. 1 to 50 characters, must not contain a
@@ -380,6 +374,11 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Schedule' -Action 'ge
         New-SfosSchedule -Name 'Maintenance Window' -Type OneTime -Days 'Sunday' -StartTime '01:00' -StopTime '03:00' -StartDate '2026-09-06 01:00:00' -EndDate '2026-09-06 03:00:00'
 
         Creates a one-time schedule valid for a single maintenance window.
+
+        .NOTES
+        A OneTime schedule runs once between a start and an end date instead of repeating
+        every week. This shape follows the documentation and sample only; verify the result
+        in the web admin console after creating one.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -522,14 +521,11 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Schedule' -Action 'cr
 
         .DESCRIPTION
         Changes an existing schedule object. The cmdlet reads the current object first and
-        sends back a complete object, keeping every field the caller does not pass. Only the
-        fields you actually supply are changed. It needs an open connection from
-        Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-        with administrative permission.
-
-        Days, StartTime and StopTime always replace the whole list of time windows together;
-        pass all three or none of them. Passing only one of the three throws, because a
-        partial replacement cannot be reconstructed into complete time windows.
+        sends back a complete object, keeping every field the caller does not pass, so only
+        the fields you actually supply are changed. Days, StartTime and StopTime always
+        replace the whole list of time windows together; pass all three or none of them. It
+        needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and an account with administrative permission.
 
         .PARAMETER Name
         Required. Name of the object to update. Accepts pipeline input by value or by
@@ -615,6 +611,10 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Schedule' -Action 'cr
 
         Updates the description of the matching object through the pipeline, keeping its
         existing time windows.
+
+        .NOTES
+        Passing only one or two of Days, StartTime and StopTime throws, because a partial
+        replacement cannot be reconstructed into complete time windows.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -937,13 +937,8 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Schedule' -Action 're
         time policy allows or denies access during the time windows of a referenced schedule,
         and is used by other policies to restrict when they take effect. Use this cmdlet to
         review the existing policies, to feed them into another cmdlet through the pipeline,
-        or to copy them to a second firewall. The cmdlet only reads; nothing on the firewall
-        is changed. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        or to copy them to a second firewall. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only objects whose name contains the given text anywhere. This is
@@ -1024,6 +1019,11 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Schedule' -Action 're
 
         Returns the raw XML of the matching object, for example to check a field that the
         standard output does not contain.
+
+        .NOTES
+        The firewall evaluates only the first filter key server-side; every filter parameter
+        you supply is therefore also applied client-side, so the result always matches all
+        filters given.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1150,11 +1150,6 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'AccessTimePolicy' -Ac
         Connect-SfosFirewall, or the connection parameters supplied directly, and an account
         with administrative permission.
 
-        The Schedule value is a plain reference by name and is not checked against the
-        objects Get-SfosSchedule returns. Several built-in schedules, among them
-        "All the time", are valid targets even though they do not exist as a readable
-        schedule object themselves.
-
         .PARAMETER Name
         Required. Name of the new access time policy. 1 to 50 characters, must not contain a
         comma.
@@ -1220,6 +1215,12 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'AccessTimePolicy' -Ac
 
         Creates a policy that denies access at all times, referencing the built-in
         "All the time" schedule.
+
+        .NOTES
+        The Schedule value is a plain reference by name and is not checked against the
+        objects Get-SfosSchedule returns. Several built-in schedules, among them
+        "All the time", are valid targets even though they do not exist as a readable
+        schedule object themselves.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1686,13 +1687,8 @@ function ConvertTo-SfosDataTransferSizeXml {
         transfer policy caps how much traffic a user or group may move, either as one lifetime
         total or as a repeating cycle, and is applied through a firewall rule or a user
         profile. Use this cmdlet to review the existing policies or to feed them into another
-        cmdlet through the pipeline. The cmdlet only reads; nothing on the firewall is changed.
-        It needs an open connection from Connect-SfosFirewall, or the connection parameters
-        supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        cmdlet through the pipeline. It needs an open connection from Connect-SfosFirewall, or
+        the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only policies whose name contains the given text anywhere. This is
@@ -1768,6 +1764,11 @@ function ConvertTo-SfosDataTransferSizeXml {
 
         Returns the raw XML of the matching policy, for example to check a field that the
         standard output does not contain.
+
+        .NOTES
+        The firewall evaluates only the first filter key server-side; every filter parameter
+        you supply is therefore also applied client-side, so the result always matches all
+        filters given.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1894,14 +1895,9 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DataTransferPolicy' -
         Creates a data transfer policy that caps traffic either as one lifetime total
         (RestrictionBasedOn TotalDataTransfer) or per repeating cycle (RestrictionBasedOn
         IndividualDataTransfer). Use this cmdlet to define a cap once and apply it through a
-        firewall rule or a user profile. It needs an open connection from Connect-SfosFirewall,
-        or the connection parameters supplied directly, and an account with administrative
-        permission.
-
-        Every size limit is optional. Leave it out to make that particular limit unlimited;
-        supply a value in megabytes to cap it. The vendor documentation marks several of these
-        fields mandatory, but the two policies observed on a live appliance both leave most of
-        them empty, so this cmdlet follows the live shape and treats them as optional.
+        firewall rule or a user profile. Every size limit is optional; omit a limit to leave
+        it unlimited. It needs an open connection from Connect-SfosFirewall, or the connection
+        parameters supplied directly, and an account with administrative permission.
 
         .PARAMETER Name
         Required. Name of the new policy. 1 to 50 characters, must not contain a comma.
@@ -2002,6 +1998,13 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DataTransferPolicy' -
         New-SfosDataTransferPolicy -Name 'Daily 10 MB' -RestrictionBasedOn TotalDataTransfer -CycleType Cyclic -CyclePeriod Day -CycleDataTransferInMB 10
 
         Creates a policy that allows 10 MB per day and resets daily.
+
+        .NOTES
+        The vendor documentation marks several size-limit fields mandatory, but the two
+        policies observed on a live appliance both leave most of them empty; this cmdlet
+        follows the live shape and treats them as optional. The IndividualDataTransfer branch
+        is documentation-faithful and was never exercised against a stored object; see the
+        parameters marked "Not observed on a live object" above.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -2591,13 +2594,8 @@ function ConvertTo-SfosBlockedAlgorithmListXml {
         profile controls how the firewall handles TLS inspection for a decrypt rule: which
         certificate problems it blocks, which TLS versions and ciphers it accepts, and which
         algorithms it refuses outright. Use this cmdlet to review the existing profiles or to
-        feed them into another cmdlet through the pipeline. The cmdlet only reads; nothing on
-        the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
-        connection parameters supplied directly.
-
-        You can combine several filters. The firewall itself evaluates at most one of them,
-        so every filter you supply is applied again on the client. The result therefore
-        always matches all filters you gave.
+        feed them into another cmdlet through the pipeline. It needs an open connection from
+        Connect-SfosFirewall, or the connection parameters supplied directly.
 
         .PARAMETER NameLike
         Optional. Returns only profiles whose name contains the given text anywhere. This is
@@ -2669,6 +2667,11 @@ function ConvertTo-SfosBlockedAlgorithmListXml {
 
         Returns the raw XML of the matching profile, for example to check a field that the
         standard output does not contain.
+
+        .NOTES
+        The firewall evaluates only the first filter key server-side; every filter parameter
+        you supply is therefore also applied client-side, so the result always matches all
+        filters given.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -2804,15 +2807,9 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DecryptionProfile' -A
         .DESCRIPTION
         Creates a decryption profile that controls how the firewall handles TLS inspection for
         a decrypt rule. Use this cmdlet to define a profile once and reuse it in one or more
-        decrypt rules. It needs an open connection from Connect-SfosFirewall, or the connection
-        parameters supplied directly, and an account with administrative permission.
-
-        Every field left out keeps the firewall's own default for a new profile. The vendor
-        documentation table marks IsDefault as a read-only field, yet shows it in the Add
-        sample XML at the same time. This cmdlet does not send IsDefault at all, so the
-        create either succeeds with the firewall's own default status or fails outright if the
-        field turns out to be required after all - that has not been established against a
-        live appliance and needs to be settled during acceptance testing.
+        decrypt rules. Any field left out keeps the firewall's own default for a new profile.
+        It needs an open connection from Connect-SfosFirewall, or the connection parameters
+        supplied directly, and an account with administrative permission.
 
         .PARAMETER Name
         Required. Name of the new profile. 1 to 60 characters, must not contain a comma.
@@ -2950,6 +2947,15 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DecryptionProfile' -A
         New-SfosDecryptionProfile -Name 'No weak ciphers' -BlockAndStreamCipher 'RC4','3DES','NULL' -HashAlgorithm 'MD5'
 
         Creates a profile that blocks the listed weak ciphers and the MD5 hash algorithm.
+
+        .NOTES
+        IsDefault is not exposed as a parameter and this cmdlet never sends it: the firewall
+        assigns the default status itself on create.
+
+        MinTLSVersion and MaxTLSVersion must travel together on the wire; the firewall refuses
+        a lone MinTLSVersion with an uninformative 501/InvalidParams error. This cmdlet fills
+        in the missing half automatically (TLS v1.0 for Min, Maximum supported for Max) when
+        only one of the two is supplied.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3141,10 +3147,6 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DecryptionProfile' -A
         needs an open connection from Connect-SfosFirewall, or the connection parameters
         supplied directly, and an account with administrative permission.
 
-        This cmdlet never sends IsDefault, for the same reason New-SfosDecryptionProfile does
-        not: the vendor documentation marks it read-only. The current IsDefault status is
-        therefore left to the firewall on every update.
-
         .PARAMETER Name
         Required. Name of the profile to update. Accepts pipeline input by value or by
         property name, so the output of Get-SfosDecryptionProfile can be piped in directly.
@@ -3281,6 +3283,11 @@ Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DecryptionProfile' -A
         Reads the matching profile and adds SHA1 to its blocked hash algorithms through the
         pipeline. The passed list replaces the current one, so MD5 has to be repeated to stay
         blocked.
+
+        .NOTES
+        This cmdlet never sends IsDefault, for the same reason New-SfosDecryptionProfile does
+        not: the vendor documentation marks it read-only, so the current IsDefault status is
+        left to the firewall on every update.
 
         .LINK
         https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3824,16 +3831,11 @@ $groupsXml
 
 .DESCRIPTION
     Returns the AdministrationProfile roles defined on the firewall. A role controls which
-    areas of the web admin console an administrator account may see and change, at one of
-    Read-Write, Read-Only or None per area. Use this cmdlet to review an existing role before
-    changing it with Set-SfosAdministrationProfile, to feed it into New-SfosAdministrationProfile
-    on a second firewall, or to check what a role grants before assigning it to an account.
-    The cmdlet only reads; nothing on the firewall is changed. It needs an open connection
-    from Connect-SfosFirewall, or the connection parameters supplied directly.
-
-    You can combine several filters. The firewall itself evaluates at most one of them, so
-    every filter you supply is applied again on the client. The result therefore always
-    matches all filters you gave.
+    areas of the web admin console an administrator account may see and change, at
+    Read-Write, Read-Only or None per area, and applies to every account it is assigned to.
+    Use this cmdlet to review an existing role, feed it into New-SfosAdministrationProfile on
+    a second firewall, or check what a role grants before assigning it. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly.
 
 .PARAMETER NameLike
     Optional. Returns only profiles whose name contains the given text anywhere. This is a
@@ -3900,6 +3902,11 @@ $groupsXml
     Get-SfosAdministrationProfile -NameLike 'Security Admin' | New-SfosAdministrationProfile -Session $fw2
 
     Copies the matching profile to a second firewall.
+
+.NOTES
+    The firewall evaluates only the first filter key server-side; every filter parameter you
+    supply is therefore also applied client-side, so the result always matches all filters
+    given.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3977,15 +3984,12 @@ function Get-SfosAdministrationProfile {
     Creates an administration profile on a Sophos Firewall.
 
 .DESCRIPTION
-    Adds an AdministrationProfile role under SYSTEM > Profile > Administration. A role
-    controls which areas of the web admin console an administrator account may see and
-    change, at one of Read-Write, Read-Only or None per area, across 50 individually
-    settable areas. Any area you do not pass is created as None - the least-privilege
-    default - so a role only grants what you explicitly asked for. Assign the finished role
-    to an administrator account to grant it these permissions; creating the role by itself
-    changes nothing for any account. It needs an open connection from Connect-SfosFirewall,
-    or the connection parameters supplied directly, and an account with administrative
-    permission.
+    Adds an AdministrationProfile role under SYSTEM > Profile > Administration, granting
+    Read-Write, Read-Only or None access to each of 50 areas of the web admin console. Any
+    area not passed is created as None, the least-privilege default; creating the role by
+    itself does not affect any account until it is assigned to one. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly, and
+    an account with administrative permission.
 
 .PARAMETER Name
     Required. Name of the new profile. Maximum 50 characters, may not contain a comma.
@@ -4525,13 +4529,6 @@ function New-SfosAdministrationProfile {
     Connect-SfosFirewall, or the connection parameters supplied directly, and an account
     with administrative permission.
 
-    This role may already be assigned to one or more administrator accounts, including the
-    account you are using right now. Narrowing an area that account still needs, or the area
-    covering the API and web admin themselves, can lock the account out immediately, with no
-    way back except a second administrator account or local console access. Check the
-    current role with Get-SfosAdministrationProfile and preview the change with -WhatIf
-    before writing.
-
 .PARAMETER Name
     Required. Name of the profile to update.
 
@@ -4798,6 +4795,13 @@ function New-SfosAdministrationProfile {
     Get-SfosAdministrationProfile -NameLike 'Report Viewer' | Format-List
 
     Shows the current role. Run this before a change so you can restore the previous state.
+
+.NOTES
+    This role may already be assigned to one or more administrator accounts, including the
+    one used for this call. Narrowing an area that account still needs, or the area covering
+    the API and web admin themselves, can lock the account out immediately, with no way back
+    except a second administrator account or local console access - check the current role
+    with Get-SfosAdministrationProfile and preview with -WhatIf before writing.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
