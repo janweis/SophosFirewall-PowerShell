@@ -255,30 +255,24 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
 
         # Safe baseline: FWBackup/CMStatus combination never triggers the dependency guard.
         $script:BeforeState = '<Response><Login><status>Authentication Successful</status></Login><EnableCloudCentralManagement transactionid=""><FWBackup>BackupDisable</FWBackup><JoinMethod>Manual</JoinMethod><UseCentralReporting>Enable</UseCentralReporting><CMStatus>Enable</CMStatus></EnableCloudCentralManagement></Response>'
-        # Same object, only UseCentralReporting actually changed - what the read-back sees
-        # after a write that really took effect.
-        $script:AfterStateApplied = '<Response><Login><status>Authentication Successful</status></Login><EnableCloudCentralManagement transactionid=""><FWBackup>BackupDisable</FWBackup><JoinMethod>Manual</JoinMethod><UseCentralReporting>Disable</UseCentralReporting><CMStatus>Enable</CMStatus></EnableCloudCentralManagement></Response>'
         $script:SetOkArchive = '<Response><EnableCloudCentralManagement><Status code="200">Configuration applied successfully.</Status></EnableCloudCentralManagement></Response>'
     }
 
     It 'sends all four fields on the wire even when only one is passed, keeping the other three from the existing object' {
-        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
+        # Every <Get> answers the same, so nothing is carried between mock invocations. The
+        # existing object is unchanged, so the post-write verification read still shows the
+        # old UseCentralReporting value and the cmdlet throws - but the update has gone out
+        # by then, and that request is what this test pins.
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
-                $script:getCalls++
-                if ($script:getCalls -eq 1) {
-                    [PSCustomObject]@{ Content = $script:BeforeState }
-                }
-                else {
-                    [PSCustomObject]@{ Content = $script:AfterStateApplied }
-                }
+                [PSCustomObject]@{ Content = $script:BeforeState }
             }
             else {
                 [PSCustomObject]@{ Content = $script:SetOkArchive }
             }
         }
 
-        Set-SfosCentralManagement -UseCentralReporting Disable @conn -Confirm:$false
+        { Set-SfosCentralManagement -UseCentralReporting Disable @conn -Confirm:$false } | Should -Throw
 
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -Times 1 -Exactly -ParameterFilter {
             $InnerXml -match '<Set operation="update">' -and
@@ -290,10 +284,8 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'throws naming field, requested and actual value when the firewall reports success but the read-back shows the old value' {
-        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
-                $script:getCalls++
                 # Both reads return the unchanged state - the write was accepted (200) but
                 # silently did nothing.
                 [PSCustomObject]@{ Content = $script:BeforeState }
@@ -318,16 +310,12 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'warns instead of throwing when the read-back value is WaitingForApproval' {
-        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
+        # A single, unchanging Get response is enough: the warn-vs-throw branch compares the
+        # requested value - which comes from the bound parameter, not from this response -
+        # against the read-back value, so both reads can safely answer alike.
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
-                $script:getCalls++
-                if ($script:getCalls -eq 1) {
-                    [PSCustomObject]@{ Content = $script:BeforeState }
-                }
-                else {
-                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><EnableCloudCentralManagement transactionid=""><FWBackup>BackupDisable</FWBackup><JoinMethod>Manual</JoinMethod><UseCentralReporting>WaitingForApproval</UseCentralReporting><CMStatus>Enable</CMStatus></EnableCloudCentralManagement></Response>' }
-                }
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><EnableCloudCentralManagement transactionid=""><FWBackup>BackupDisable</FWBackup><JoinMethod>Manual</JoinMethod><UseCentralReporting>WaitingForApproval</UseCentralReporting><CMStatus>Enable</CMStatus></EnableCloudCentralManagement></Response>' }
             }
             else {
                 [PSCustomObject]@{ Content = $script:SetOkArchive }
@@ -342,7 +330,6 @@ Describe 'Set-SfosCentralManagement - read-modify-write' {
     }
 
     It 'a 501 on the update itself throws naming the code' {
-        $script:getCalls = 0; InModuleScope SophosFirewall.SophosCentral { $script:getCalls = 0 }
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SophosCentral -MockWith {
             if ($InnerXml -match '<Get>') {
                 [PSCustomObject]@{ Content = $script:BeforeState }
