@@ -24,7 +24,7 @@
         management path can also cut off the API session used to correct it. Every Set-*
         cmdlet reads the current object first and writes it back complete.
 
-        Total Functions: 35 (34 exported, 1 internal helper) - see README.md for the full
+        Total Functions: 36 (34 exported, 2 internal helpers) - see README.md for the full
         cmdlet table.
 
         .EXAMPLE
@@ -1704,6 +1704,12 @@ function Get-SfosHealthCheckProfileStatus {
 
 .LINK
     Disable-SfosGatewayHealthCheck
+
+.LINK
+    Enable-SfosSDWANProfileHealthCheck
+
+.LINK
+    Disable-SfosSDWANProfileHealthCheck
 #>
 function Set-SfosHealthCheckProfileStatus {
     [CmdletBinding(SupportsShouldProcess)]
@@ -2967,6 +2973,336 @@ function Remove-SfosSDWANProfile {
 
         $XmlResponse = [xml]$response.Content
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'SDWANProfile' -Action 'remove' -Target $Name
+    }
+}
+
+<#
+.SYNOPSIS
+    Resolves an SD-WAN profile name to its health check record name. Internal helper, not
+    exported.
+
+.DESCRIPTION
+    Shared by Enable-/Disable-SfosSDWANProfileHealthCheck. If -Name already matches an
+    existing HealthCheckProfileStatus record, it is returned unchanged. Otherwise -Name is
+    looked up as an SD-WAN profile and its HealthCheckProfileName field is returned. Also
+    checks every SD-WAN profile for one that references the same health check record and,
+    if there is one other than the profile just resolved, writes a warning naming it -
+    switching a shared health check affects every profile that references it.
+
+.PARAMETER Name
+    SD-WAN profile name, or an existing health check record name, as passed by the caller.
+
+.PARAMETER Action
+    Verb used in the shared-record warning ('enabling' or 'disabling').
+#>
+function Resolve-SfosSDWANHealthCheckRecordName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [Parameter(Mandatory)]
+        [string]$Action
+    )
+
+    $existingRecords = @(Get-SfosHealthCheckProfileStatus -Firewall $Firewall -Port $Port `
+            -Username $Username -Password $Password -SkipCertificateCheck:$SkipCertificateCheck -ErrorAction Stop)
+
+    $profiles = @(Get-SfosSDWANProfile -Firewall $Firewall -Port $Port `
+            -Username $Username -Password $Password -SkipCertificateCheck:$SkipCertificateCheck -ErrorAction Stop)
+
+    $sourceProfileName = $null
+
+    if (@($existingRecords | Where-Object { $_.Name -eq $Name }).Count -gt 0) {
+        $recordName = $Name
+    }
+    else {
+        $profile = $profiles | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
+        if (-not $profile) {
+            throw "The SDWANProfile object '$Name' was not found."
+        }
+        if (-not $profile.HealthCheckProfileName) {
+            throw "The SDWANProfile object '$Name' does not reference a health check profile."
+        }
+
+        $recordName = $profile.HealthCheckProfileName
+        $sourceProfileName = $profile.Name
+    }
+
+    $sharedBy = @($profiles | Where-Object {
+            $_.HealthCheckProfileName -eq $recordName -and $_.Name -ne $sourceProfileName
+        })
+    if ($sharedBy.Count -gt 0) {
+        $sharedNames = ($sharedBy | ForEach-Object { $_.Name }) -join ', '
+        Write-Warning "Health check record '$recordName' is also referenced by SD-WAN profile(s): $sharedNames. $Action it affects them too."
+    }
+
+    return $recordName
+}
+
+<#
+.SYNOPSIS
+    Turns on the health check for an SD-WAN profile on a Sophos Firewall.
+
+.DESCRIPTION
+    Enables the health check status record an SD-WAN profile uses, resolved from the
+    profile's own HealthCheckProfileName field instead of requiring the internal record
+    name. Sends the same request as Set-SfosHealthCheckProfileStatus -Status ON through
+    it, the same way Enable-SfosGatewayHealthCheck resolves a gateway name.
+
+    A health check profile can be referenced by more than one SD-WAN profile. Enabling it
+    here enables it for every profile that shares it, not only the one named - the cmdlet
+    reads every SD-WAN profile first and, if others share the same health check, warns and
+    names them before it writes; it does not refuse the call. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+    account with write permission for routing objects.
+
+.PARAMETER Name
+    Required. Name of the SD-WAN profile whose health check to enable, as shown by
+    Get-SfosSDWANProfile. If the name already matches an existing health check status
+    record, it is used unchanged instead of being resolved as a profile name, so
+    Get-SfosHealthCheckProfileStatus | Enable-SfosSDWANProfileHealthCheck works. Accepts
+    pipeline input by property name.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs write permission for routing
+    objects. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    System.String. Accepts an SD-WAN profile name, or a full health check record name, by
+    property name, so Get-SfosHealthCheckProfileStatus |
+    Enable-SfosSDWANProfileHealthCheck works.
+
+.OUTPUTS
+    None. The cmdlet writes no output. It writes a warning if the health check is shared
+    with other SD-WAN profiles, and raises an error if the profile does not exist, does
+    not reference a health check profile, or the firewall rejects the update.
+
+.EXAMPLE
+    Enable-SfosSDWANProfileHealthCheck -Name 'Branch-Profile' -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Enable-SfosSDWANProfileHealthCheck -Name 'Branch-Profile'
+
+    Turns on the health check referenced by the SD-WAN profile Branch-Profile.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosHealthCheckProfileStatus
+
+.LINK
+    Disable-SfosSDWANProfileHealthCheck
+
+.LINK
+    Get-SfosSDWANProfile
+
+.LINK
+    Get-SfosHealthCheckProfileStatus
+#>
+function Enable-SfosSDWANProfileHealthCheck {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        $recordName = Resolve-SfosSDWANHealthCheckRecordName -Name $Name -Firewall $params.Firewall `
+            -Port $params.Port -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Action 'enabling'
+
+        if (-not $PSCmdlet.ShouldProcess("HealthCheckProfileStatus '$recordName' on $($params.Firewall)", 'Enable')) {
+            return
+        }
+
+        try {
+            Set-SfosHealthCheckProfileStatus -Name $recordName -Status ON `
+                -Firewall $params.Firewall -Port $params.Port `
+                -Username $params.Username -Password $params.Password `
+                -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false -ErrorAction Stop
+        }
+        catch {
+            throw "Error enabling the health check for SD-WAN profile '$Name' (record '$recordName'): $($_.Exception.Message)"
+        }
+    }
+}
+
+<#
+.SYNOPSIS
+    Turns off the health check for an SD-WAN profile on a Sophos Firewall.
+
+.DESCRIPTION
+    Disables the health check status record an SD-WAN profile uses, resolved from the
+    profile's own HealthCheckProfileName field instead of requiring the internal record
+    name. Sends the same request as Set-SfosHealthCheckProfileStatus -Status OFF through
+    it, the same way Disable-SfosGatewayHealthCheck resolves a gateway name.
+
+    A health check profile can be referenced by more than one SD-WAN profile. Disabling it
+    here disables it for every profile that shares it, not only the one named - the cmdlet
+    reads every SD-WAN profile first and, if others share the same health check, warns and
+    names them before it writes; it does not refuse the call. It needs an open connection
+    from Connect-SfosFirewall, or the connection parameters supplied directly, and an
+    account with write permission for routing objects.
+
+.PARAMETER Name
+    Required. Name of the SD-WAN profile whose health check to disable, as shown by
+    Get-SfosSDWANProfile. If the name already matches an existing health check status
+    record, it is used unchanged instead of being resolved as a profile name, so
+    Get-SfosHealthCheckProfileStatus | Disable-SfosSDWANProfileHealthCheck works. Accepts
+    pipeline input by property name.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs write permission for routing
+    objects. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    System.String. Accepts an SD-WAN profile name, or a full health check record name, by
+    property name, so Get-SfosHealthCheckProfileStatus |
+    Disable-SfosSDWANProfileHealthCheck works.
+
+.OUTPUTS
+    None. The cmdlet writes no output. It writes a warning if the health check is shared
+    with other SD-WAN profiles, and raises an error if the profile does not exist, does
+    not reference a health check profile, or the firewall rejects the update.
+
+.NOTES
+    Disabling an SD-WAN profile's health check stops the appliance from detecting a
+    failure on the profile's gateways, so a load-balancing or failover decision that
+    depends on it no longer reacts to an outage. Check the profile name with
+    Get-SfosSDWANProfile first, and use -WhatIf to preview the call and see whether other
+    profiles share the same health check.
+
+.EXAMPLE
+    Disable-SfosSDWANProfileHealthCheck -Name 'Branch-Profile' -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Disable-SfosSDWANProfileHealthCheck -Name 'Branch-Profile'
+
+    Turns off the health check referenced by the SD-WAN profile Branch-Profile.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosHealthCheckProfileStatus
+
+.LINK
+    Enable-SfosSDWANProfileHealthCheck
+
+.LINK
+    Get-SfosSDWANProfile
+
+.LINK
+    Get-SfosHealthCheckProfileStatus
+#>
+function Disable-SfosSDWANProfileHealthCheck {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        $recordName = Resolve-SfosSDWANHealthCheckRecordName -Name $Name -Firewall $params.Firewall `
+            -Port $params.Port -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Action 'disabling'
+
+        if (-not $PSCmdlet.ShouldProcess("HealthCheckProfileStatus '$recordName' on $($params.Firewall)", 'Disable')) {
+            return
+        }
+
+        try {
+            Set-SfosHealthCheckProfileStatus -Name $recordName -Status OFF `
+                -Firewall $params.Firewall -Port $params.Port `
+                -Username $params.Username -Password $params.Password `
+                -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false -ErrorAction Stop
+        }
+        catch {
+            throw "Error disabling the health check for SD-WAN profile '$Name' (record '$recordName'): $($_.Exception.Message)"
+        }
     }
 }
 

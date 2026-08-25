@@ -16,7 +16,9 @@
 
     FunctionsToExport    = @(
         'Disable-SfosGatewayHealthCheck',
+        'Disable-SfosSDWANProfileHealthCheck',
         'Enable-SfosGatewayHealthCheck',
+        'Enable-SfosSDWANProfileHealthCheck',
         'Get-SfosGatewayHost',
         'Get-SfosHealthCheckProfile',
         'Get-SfosHealthCheckProfileStatus',
@@ -60,7 +62,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Routing', 'SDWAN', 'Gateway', 'Multicast')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Routing/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Routing'
-            ReleaseNotes = '1.4.2: Adds Enable-/Disable-SfosGatewayHealthCheck, which turn a gateway health check on or off by the gateway name instead of the internal HealthCheckObject_GW_<name> record name Set-SfosHealthCheckProfileStatus takes. Both also accept the full record name unchanged, so Get-SfosHealthCheckProfileStatus | Disable-SfosGatewayHealthCheck still works.'
+            ReleaseNotes = '1.4.2: Adds Enable-/Disable-SfosGatewayHealthCheck, which turn a gateway health check on or off by the gateway name instead of the internal HealthCheckObject_GW_<name> record name Set-SfosHealthCheckProfileStatus takes, and Enable-/Disable-SfosSDWANProfileHealthCheck, which resolve an SD-WAN profile name to its referenced health check record and warn if that record is shared with other SD-WAN profiles before switching it. All four also accept the full record name unchanged, so Get-SfosHealthCheckProfileStatus | Disable-Sfos... still works.'
         }
     }
 }

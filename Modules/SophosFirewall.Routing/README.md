@@ -67,6 +67,8 @@ Remove-SfosUnicastRoute -DestinationIP '203.0.113.0' -Netmask '255.255.255.0'
 | `Set-SfosHealthCheckProfileStatus` | Switches a health check on or off, by its internal record name. |
 | `Enable-SfosGatewayHealthCheck` | Switches a gateway's health check on, by the gateway name. |
 | `Disable-SfosGatewayHealthCheck` | Switches a gateway's health check off, by the gateway name. |
+| `Enable-SfosSDWANProfileHealthCheck` | Switches an SD-WAN profile's health check on, by the profile name. |
+| `Disable-SfosSDWANProfileHealthCheck` | Switches an SD-WAN profile's health check off, by the profile name. |
 | `Get-SfosSDWANProfile` | Retrieves SD-WAN profiles. |
 | `New-SfosSDWANProfile` | Creates an SD-WAN profile. |
 | `Set-SfosSDWANProfile` | Updates an SD-WAN profile. |
@@ -100,6 +102,7 @@ Remove-SfosUnicastRoute -DestinationIP '203.0.113.0' -Netmask '255.255.255.0'
 | `Set-SfosHealthCheckProfileStatus` / `Set-SfosSDWANPolicyRouteStatus` | The firewall answers success for a name that does not exist. | Both cmdlets read the object back after the call and throw if the name was not found or the status was not applied. |
 | `New-`/`Set-`/`Remove-SfosMulticastRoute`, `Get-SfosMulticastConfiguration`, `Set-SfosPIMDynamicRouting` | Creating or updating a multicast route is not confirmed to succeed on this firmware. `Get-SfosMulticastConfiguration` has no matching `Set-*` cmdlet - it is read-only. `Set-SfosPIMDynamicRouting` applies to the whole device and was verified only at the level of the generated request, not against a live change. | Treat multicast route writes and `Set-SfosPIMDynamicRouting` as unverified against a live device change. |
 | `Get-SfosSDWANPerformance` | Does not use the XML API: it signs in to the firewall's web admin console the way a browser does, an undocumented path that can change or break on a firmware update without notice. Profile and gateway names come from the same web admin screen, not from `Get-SfosSDWANProfile`. | An id the appliance reports without a matching name yields `$null` for that name rather than a guess; do not treat the result as coming from the documented API. |
+| `Enable-`/`Disable-SfosSDWANProfileHealthCheck` | The health check record an SD-WAN profile uses is named by its own `HealthCheckProfileName` field, not by the SD-WAN profile's name with any fixed prefix - a profile named `Branch-Profile` can reference a record named anything. More than one SD-WAN profile can reference the same record, so switching it through one profile's name also switches it for every other profile that shares it. | The cmdlets resolve the name for you and write a warning naming every other profile affected before switching; read the warning before confirming on a shared record. |
 | Enabled/disabled state (`HealthCheckProfile.Status`, `HealthCheckProfileStatus.Status`, `UnicastRoute.Status`, `SDWANPolicyRoute.Status`) | Represented differently across entities: `HealthCheckProfile.Status` is `1`/`0`, `HealthCheckProfileStatus.Status` and `UnicastRoute.Status` are `ON`/`OFF`, `SDWANPolicyRoute.Status` is `1`/`0` text. | Pass the value through exactly as the firewall uses it for that entity; one entity's spelling does not apply to another. |
 
 ## Requirements

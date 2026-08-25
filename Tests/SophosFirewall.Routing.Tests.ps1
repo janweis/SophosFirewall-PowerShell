@@ -65,11 +65,11 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 32 functions' {
-        (Get-Module SophosFirewall.Routing).ExportedFunctions.Count | Should -Be 32
+    It 'Should export exactly 36 functions' {
+        (Get-Module SophosFirewall.Routing).ExportedFunctions.Count | Should -Be 36
     }
 
-    It 'Manifest FunctionsToExport should list exactly 32 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should list exactly 36 functions, matching the loaded module' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.Routing\SophosFirewall.Routing.psd1'
 
@@ -87,7 +87,7 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 32
+        $manifest.ExportedFunctions.Count | Should -Be 36
     }
 
     Context 'Private helper is not exported' {
