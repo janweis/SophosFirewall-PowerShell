@@ -287,8 +287,28 @@ Describe 'New-*/Set-* XML generation' {
     }
 
     BeforeEach {
+        # Every entity in this Describe is its own root element, so the firewall reports the
+        # status flat at /Response/<Entity>/Status. The mock keys off the entity in the request.
+        # An entity not listed here yields no status and so fails loudly rather than letting a
+        # write pass unconfirmed.
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.Routing -MockWith {
-            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login></Response>' }
+            $entity = $null
+            foreach ($candidate in 'GatewayHost', 'HealthCheckProfileStatus', 'HealthCheckProfile',
+                'SDWANProfile', 'SDWANPolicyRouteStatus', 'SDWANPolicyRoute', 'MulticastRoute',
+                'UnicastRoute', 'PIMDynamicRouting') {
+                if ($InnerXml -match "<$candidate>") {
+                    $entity = $candidate
+                    break
+                }
+            }
+
+            $content = '<Response><Login><status>Authentication Successful</status></Login>'
+            if ($entity) {
+                $content += "<$entity><Status code=""200"">Configuration applied successfully.</Status></$entity>"
+            }
+            $content += '</Response>'
+
+            [PSCustomObject]@{ Content = $content }
         }
     }
 
