@@ -375,8 +375,27 @@ Describe 'New-*/Set-* XML generation' {
     }
 
     BeforeEach {
+        # A write answer always carries a status, at the path measured for that operation:
+        # <Set> strips the outer entity element on VPNIPSecConnection/VPNFailoverGroup and
+        # reports flat for L2TPConnection, while every other entity reports under its own
+        # name. A response without any status is what the firewall sends when it confirmed
+        # no effect - never a successful write - so it is not what a create is mocked with.
         Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
-            [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login></Response>' }
+            $ok = '<Status code="200">Configuration applied successfully.</Status>'
+
+            if ($InnerXml -match '<VPNIPSecConnection>') { $body = "<Configuration>$ok</Configuration>" }
+            elseif ($InnerXml -match '<VPNProfile>') { $body = "<VPNProfile>$ok</VPNProfile>" }
+            elseif ($InnerXml -match '<VPNFailoverGroup>') { $body = "<GroupDetail>$ok</GroupDetail>" }
+            elseif ($InnerXml -match '<TunnelPolicy>') { $body = "<TunnelPolicy>$ok</TunnelPolicy>" }
+            elseif ($InnerXml -match '<ClientlessPolicy>') { $body = "<ClientlessPolicy>$ok</ClientlessPolicy>" }
+            elseif ($InnerXml -match '<SSLBookmarkGroup>') { $body = "<SSLBookmarkGroup>$ok</SSLBookmarkGroup>" }
+            elseif ($InnerXml -match '<SSLBookmark>') { $body = "<SSLBookmark>$ok</SSLBookmark>" }
+            elseif ($InnerXml -match '<SiteToSiteClient>') { $body = "<SiteToSiteClient>$ok</SiteToSiteClient>" }
+            elseif ($InnerXml -match '<SiteToSiteServer>') { $body = "<SiteToSiteServer>$ok</SiteToSiteServer>" }
+            elseif ($InnerXml -match '<L2TPConnection>') { $body = "<Configuration>$ok</Configuration>" }
+            else { $body = $ok }
+
+            [PSCustomObject]@{ Content = "<Response><Login><status>Authentication Successful</status></Login>$body</Response>" }
         }
     }
 
@@ -385,7 +404,8 @@ Describe 'New-*/Set-* XML generation' {
             New-SfosIPsecConnection -Name 'ZZWVIPsec' -ConnectionType SiteToSite `
                 -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                 -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
-                -LocalSubnet 'ZZLocalNet' -AliasLocalWANPort 'Port1' @conn -Confirm:$false
+                -LocalSubnet 'ZZLocalNet' -AliasLocalWANPort 'Port1' `
+                -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<Set operation="add">' -and
@@ -403,6 +423,7 @@ Describe 'New-*/Set-* XML generation' {
                 -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                 -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
                 -LocalSubnet 'ZZLocalNet' -AliasLocalWANPort 'Port1' `
+                -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate `
                 -ConnectionUsername 'vpnuser' -ConnectionPassword $sec @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
@@ -418,7 +439,8 @@ Describe 'New-*/Set-* XML generation' {
                 -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                 -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
                 -LocalSubnet 'ZZLocalNet' -AliasLocalWANPort 'Port1' `
-                -AuthenticationType PresharedKey -PresharedKey $psk @conn -Confirm:$false
+                -AuthenticationType PresharedKey -PresharedKey $psk `
+                -ActionOnVPNRestart Initiate @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<PresharedKey>IPsecSecret1</PresharedKey>'
@@ -429,7 +451,8 @@ Describe 'New-*/Set-* XML generation' {
             New-SfosIPsecConnection -Name 'ZZWVIPsec4' -ConnectionType TunnelInterface `
                 -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                 -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
-                -AliasLocalWANPort 'Port2' @conn -Confirm:$false
+                -AliasLocalWANPort 'Port2' `
+                -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<AliasLocalWANPort>Port2</AliasLocalWANPort>' -and
@@ -443,7 +466,8 @@ Describe 'New-*/Set-* XML generation' {
             New-SfosIPsecConnection -Name 'ZZWVIPsec5' -ConnectionType TunnelInterface `
                 -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                 -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
-                -AliasLocalWANPort 'Port2' -LocalWANPort 'Port3' @conn -Confirm:$false
+                -AliasLocalWANPort 'Port2' -LocalWANPort 'Port3' `
+                -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<AliasLocalWANPort>Port2</AliasLocalWANPort>' -and
@@ -455,7 +479,8 @@ Describe 'New-*/Set-* XML generation' {
             New-SfosIPsecConnection -Name 'ZZWVIPsec6' -ConnectionType TunnelInterface `
                 -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                 -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
-                -AliasLocalWANPort 'Port2' -SubnetFamily Dual @conn -Confirm:$false
+                -AliasLocalWANPort 'Port2' -SubnetFamily Dual `
+                -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<SubnetFamily>Dual</SubnetFamily>' -and
@@ -468,8 +493,25 @@ Describe 'New-*/Set-* XML generation' {
             { New-SfosIPsecConnection -Name 'ZZ-Hyphen' -ConnectionType TunnelInterface `
                     -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
                     -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
-                    -AliasLocalWANPort 'Port2' @conn -Confirm:$false } |
+                    -AliasLocalWANPort 'Port2' `
+                    -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate @conn -Confirm:$false } |
                 Should -Throw '*hyphen*'
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0
+        }
+
+        It 'throws client-side, without calling the API, when -ActionOnVPNRestart or -AuthenticationType is missing' {
+            { New-SfosIPsecConnection -Name 'ZZWVIPsec7' -ConnectionType TunnelInterface `
+                    -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
+                    -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
+                    -AliasLocalWANPort 'Port2' -AuthenticationType PresharedKey @conn -Confirm:$false } |
+                Should -Throw '*-ActionOnVPNRestart*'
+
+            { New-SfosIPsecConnection -Name 'ZZWVIPsec8' -ConnectionType TunnelInterface `
+                    -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
+                    -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
+                    -AliasLocalWANPort 'Port2' -ActionOnVPNRestart Initiate @conn -Confirm:$false } |
+                Should -Throw '*-AuthenticationType*'
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0
         }
@@ -658,7 +700,11 @@ Describe 'New-*/Set-* XML generation' {
                     [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection><Configuration><Name>ZZWVL2TPSet</Name><Description></Description><ActionOnVPNRestart>Disable</ActionOnVPNRestart><AuthenticationType>PresharedKey</AuthenticationType><AliasLocalWANPort>Port2</AliasLocalWANPort><LocalID>198.51.100.1</LocalID><RemoteHost>198.51.100.2</RemoteHost><AllowNATTraversal>Enable</AllowNATTraversal><RemoteID>198.51.100.2</RemoteID><LocalPort>1701</LocalPort><RemotePort>*</RemotePort></Configuration></L2TPConnection></Response>' }
                 }
                 else {
-                    [PSCustomObject]@{ Content = '<Response><L2TPConnection><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></L2TPConnection></Response>' }
+                    # Measured: Set strips the L2TPConnection wrapper and answers at
+                    # /Response/Configuration/Status, which is what -ObjectName 'Configuration'
+                    # points at. The wrapped shape used here before matched no real response
+                    # and made every run of this test warn about the status path.
+                    [PSCustomObject]@{ Content = '<Response><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
                 }
             }
         }
@@ -787,7 +833,7 @@ Describe 'Read-Modify-Write' {
                     [PSCustomObject]@{ Content = $toggleContent }
                 }
                 else {
-                    [PSCustomObject]@{ Content = '<Response><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
                 }
             }
         }
@@ -1075,7 +1121,7 @@ Describe 'Measured special-case behaviours' {
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
                 $script:callCount++
                 if ($InnerXml -match '<Remove>') {
-                    return [PSCustomObject]@{ Content = '<Response><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
+                    return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNIPSecConnection><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></VPNIPSecConnection></Response>' }
                 }
                 if ($script:callCount -eq 1) {
                     return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNIPSecConnection><Configuration><Name>ZZRemoveIPsec</Name><ConnectionType>TunnelInterface</ConnectionType></Configuration></VPNIPSecConnection></Response>' }
@@ -1094,7 +1140,7 @@ Describe 'Measured special-case behaviours' {
         It 'throws when the object is still present after a reported-successful Remove' {
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
                 if ($InnerXml -match '<Remove>') {
-                    [PSCustomObject]@{ Content = '<Response><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNIPSecConnection><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></VPNIPSecConnection></Response>' }
                 }
                 else {
                     # Still there before AND after the (falsely successful) Remove.
@@ -1124,6 +1170,7 @@ Describe 'Measured special-case behaviours' {
             {
                 New-SfosIPsecConnection -Name 'ZZWI' -ConnectionType SiteToSite -LocalIDType 'IP Address' -LocalID '1.1.1.1' `
                     -RemoteIDType 'IP Address' -RemoteID '2.2.2.2' -LocalSubnet 'Net' -AliasLocalWANPort 'Port1' `
+                    -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate `
                     -ConnectionPassword $sec @conn -WhatIf
             } | Should -Not -Throw
         }
@@ -1270,7 +1317,7 @@ Describe 'ShouldProcess - -WhatIf prevents every write cmdlet from sending a wri
 
     # New-* (9) - none of these pre-check via Get, so -WhatIf prevents any Invoke-SfosApi call.
     It 'New-SfosIPsecConnection sends no write request under -WhatIf' {
-        New-SfosIPsecConnection -Name 'ZZWIIPsec' -ConnectionType SiteToSite -LocalIDType 'IP Address' -LocalID '1.1.1.1' -RemoteIDType 'IP Address' -RemoteID '2.2.2.2' -LocalSubnet 'Net' -AliasLocalWANPort 'Port1' @conn -WhatIf
+        New-SfosIPsecConnection -Name 'ZZWIIPsec' -ConnectionType SiteToSite -LocalIDType 'IP Address' -LocalID '1.1.1.1' -RemoteIDType 'IP Address' -RemoteID '2.2.2.2' -LocalSubnet 'Net' -AliasLocalWANPort 'Port1' -AuthenticationType PresharedKey -ActionOnVPNRestart Initiate @conn -WhatIf
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0 -Exactly -ParameterFilter $writeFilter
     }
     It 'New-SfosVPNProfile sends no write request under -WhatIf' {
@@ -1507,7 +1554,7 @@ Describe 'Additional coverage - functions without a prior XML-generation or erro
                     [PSCustomObject]@{ Content = '<Response><Active><Status code="200">Configuration applied successfully.</Status></Active></Response>' }
                 }
                 else {
-                    [PSCustomObject]@{ Content = '<Response><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></Response>' }
                 }
             }
         }
@@ -1527,7 +1574,10 @@ Describe 'Additional coverage - functions without a prior XML-generation or erro
                     [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><SSLVPNPolicy><TunnelPolicy><Name>ZZRmwPolicy</Name><Description>original</Description><PolicyMembers><Member>ZZExistingGroup</Member></PolicyMembers><UseAsDefaultGateway>On</UseAsDefaultGateway><PermittedNetworkResourcesIPv4><Resource>ZZExistingNet</Resource></PermittedNetworkResourcesIPv4><PermittedNetworkResourcesIPv6></PermittedNetworkResourcesIPv6><DisconnectIdleClients>On</DisconnectIdleClients><OverrideGlobalTimeout>60</OverrideGlobalTimeout></TunnelPolicy></SSLVPNPolicy></Response>' }
                 }
                 else {
-                    [PSCustomObject]@{ Content = '<Response><SSLVPNPolicy><TunnelPolicy><Status code="200">Configuration applied successfully.</Status></TunnelPolicy></SSLVPNPolicy></Response>' }
+                    # Measured: Set strips the SSLVPNPolicy wrapper and answers at
+                    # /Response/TunnelPolicy/Status - unlike Remove, which keeps it. The
+                    # wrapped shape used here before made this test warn on its success path.
+                    [PSCustomObject]@{ Content = '<Response><TunnelPolicy><Status code="200">Configuration applied successfully.</Status></TunnelPolicy></Response>' }
                 }
             }
         }
@@ -1724,7 +1774,7 @@ Describe 'Additional coverage - functions without a prior XML-generation or erro
                 }
             }
 
-            { Remove-SfosSiteToSiteServer -Name 'ZZStuckS2SServer' @conn -Confirm:$false } | Should -Throw '*status without a code*'
+            { Remove-SfosSiteToSiteServer -Name 'ZZStuckS2SServer' @conn -Confirm:$false } | Should -Throw '*empty status code*'
         }
     }
 
@@ -1892,22 +1942,47 @@ Describe 'Additional coverage - functions without a prior XML-generation or erro
         }
     }
 
-    Context 'Remove-SfosVPNFailoverGroup' {
-        It 'sends the flat Remove/VPNFailoverGroup/Name shape (not nested under GroupDetail, unlike Get)' {
+    Context 'Remove-SfosVPNFailoverGroup - nested Remove/GroupDetail shape, reads back and throws if still present' {
+        It 'sends the nested Remove/VPNFailoverGroup/GroupDetail/Name shape, not a flat Remove/VPNFailoverGroup' {
+            # First Get (existence pre-check) must still find the group, so answer it once
+            # with a real object and every later Get with "gone" - matches the cmdlet's own
+            # read-first-then-read-back-after design.
+            $script:failoverCallCount = 0
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
+                $script:failoverCallCount++
                 if ($InnerXml -match '<Remove>') {
-                    [PSCustomObject]@{ Content = '<Response><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></Response>' }
+                    return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNFailoverGroup><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></VPNFailoverGroup></Response>' }
                 }
-                else {
-                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNFailoverGroup><GroupDetail><Name>ZZRemoveFailover</Name><MemberConnections><Connection>ZZConn</Connection></MemberConnections></GroupDetail></VPNFailoverGroup></Response>' }
+                if ($script:failoverCallCount -eq 1) {
+                    return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNFailoverGroup><GroupDetail><Name>ZZRemoveFailover</Name><MemberConnections><Connection>ZZConn</Connection></MemberConnections></GroupDetail></VPNFailoverGroup></Response>' }
                 }
+                return [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNFailoverGroup><GroupDetail><Status>No. of records Zero.</Status></GroupDetail></VPNFailoverGroup></Response>' }
             }
 
             Remove-SfosVPNFailoverGroup -Name 'ZZRemoveFailover' @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
-                $InnerXml -match '<Remove>\s*<VPNFailoverGroup>\s*<Name>ZZRemoveFailover</Name>\s*</VPNFailoverGroup>\s*</Remove>'
+                $InnerXml -match '<Remove>' -and
+                $InnerXml -match '<VPNFailoverGroup>\s*<GroupDetail>\s*<Name>ZZRemoveFailover</Name>\s*</GroupDetail>\s*</VPNFailoverGroup>'
             }
+        }
+
+        It 'throws when the group is still present after a reported-successful Remove' {
+            # The firewall answers a Remove that deletes nothing - a group that survives, and
+            # one that never existed - with the same 200 as a real deletion, so the read-back
+            # is the only thing between the caller and a silent no-op.
+            Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
+                if ($InnerXml -match '<Remove>') {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNFailoverGroup><GroupDetail><Status code="200">Configuration applied successfully.</Status></GroupDetail></VPNFailoverGroup></Response>' }
+                }
+                else {
+                    # Still there before AND after the (falsely successful) Remove.
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><VPNFailoverGroup><GroupDetail><Name>ZZStuckFailover</Name><MemberConnections><Connection>ZZConn</Connection></MemberConnections></GroupDetail></VPNFailoverGroup></Response>' }
+                }
+            }
+
+            { Remove-SfosVPNFailoverGroup -Name 'ZZStuckFailover' @conn -Confirm:$false } |
+                Should -Throw '*still present*'
         }
     }
 

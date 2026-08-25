@@ -44,22 +44,24 @@
 #    VPNIPSecConnection and VPNFailoverGroup. A <Get> wraps the data one level deeper than
 #    the entity name (<VPNIPSecConnection><Configuration>...</Configuration>
 #    </VPNIPSecConnection>, <VPNFailoverGroup><GroupDetail>...</GroupDetail>
-#    </VPNFailoverGroup>), but <Set operation="add"> and (per the entity's own delete
-#    contract) <Remove> answer with the outer entity element stripped entirely - the
-#    response root goes straight to <Configuration>/<GroupDetail>. Consequently
-#    Assert-SfosApiReturnSuccess is called with a different -ObjectName for Get
-#    ('VPNIPSecConnection/Configuration', 'VPNFailoverGroup/GroupDetail') than for
-#    New/Set/Remove ('Configuration', 'GroupDetail') on the same entity. Getting this wrong
-#    does not throw - Get-SfosApiStatus finds no node and Assert-SfosApiReturnSuccess
-#    silently returns as "no status", which would hide a real 501/504 as success. VPNProfile
-#    does not have this problem: its Get, Add, Update and Remove responses all place
-#    <Status> directly under <VPNProfile> with no extra wrapper, so one -ObjectName value
-#    ('VPNProfile') covers every operation.
+#    </VPNFailoverGroup>), and <Set operation="add"|"update"> answers with the outer entity
+#    element stripped entirely - the response root goes straight to
+#    <Configuration>/<GroupDetail>. <Remove> does NOT strip it: its status arrives at the
+#    full nested path, exactly like Get. Consequently Assert-SfosApiReturnSuccess is called
+#    with 'Configuration'/'GroupDetail' for New and Set, and with
+#    'VPNIPSecConnection/Configuration'/'VPNFailoverGroup/GroupDetail' for Get and Remove.
+#    Getting this wrong does not throw - Get-SfosApiStatus finds no node and
+#    Assert-SfosApiReturnSuccess silently returns as "no status", which would hide a real
+#    501/504 as success. VPNProfile does not have this problem: its Get, Add, Update and
+#    Remove responses all place <Status> directly under <VPNProfile> with no extra wrapper,
+#    so one -ObjectName value ('VPNProfile') covers every operation.
 #
-# 2. Set-SfosIPsecConnection follows the FileType/-Template pattern for PresharedKey:
-#    -PresharedKey exists on New- (the field is documented and accepted in isolation by the
-#    firewall's field-level validator), but is not accepted on Set-, because a
-#    read-modify-write cannot preserve a value the module has not confirmed Get returns.
+# 2. PresharedKey is the one field the firewall does not enforce: a create with
+#    <AuthenticationType>PresharedKey</AuthenticationType> and no <PresharedKey> answers
+#    success and stores an empty key, on an immediately active connection. Get returns the
+#    stored key as a salted hash (empty when it was never set), which is what lets
+#    Set-SfosIPsecConnection preserve it across a read-modify-write - resent as hash plus
+#    hashform when the caller passes no new key.
 
 #region VPNIPSecConnection
 
@@ -268,10 +270,11 @@ function Get-SfosIPsecConnection {
 
 .DESCRIPTION
     Creates an IPsec connection under VPN > IPsec connections, for site-to-site,
-    host-to-host, remote-access or route-based tunnels. A newly created connection is
-    inactive until it is switched on separately with Set-SfosIPsecConnection. It needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with permission to change VPN objects.
+    host-to-host, remote-access or route-based tunnels. The firewall activates the new
+    connection immediately and starts negotiating with the remote peer, whatever -Status
+    asks for, so create the connection only when the tunnel may come up. It needs an open
+    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
+    and an account with permission to change VPN objects.
 
 .PARAMETER Name
     Required. Name of the connection, 1 to 100 characters. Must not contain a hyphen.
@@ -308,16 +311,23 @@ function Get-SfosIPsecConnection {
     omitted, the field is left empty.
 
 .PARAMETER ActionOnVPNRestart
-    Optional. Action to take on a VPN restart: Disable, RespondOnly or Initiate. If omitted,
-    the field is left empty.
+    Required. Action to take on a VPN restart: Disable, RespondOnly or Initiate. The
+    firewall rejects a connection created without it, although the API reference lists the
+    field as optional.
 
 .PARAMETER AuthenticationType
-    Optional. Authentication method: PresharedKey, DigitalCertificate or RSAKey. If omitted,
-    the field is left empty.
+    Required. Authentication method: PresharedKey, DigitalCertificate or RSAKey. The
+    firewall rejects a connection created without it, although the API reference lists the
+    field as optional.
 
 .PARAMETER PresharedKey
-    Optional. Pre-shared key, as a SecureString, 5 to 64 characters. Required by the
-    firewall when -AuthenticationType is PresharedKey. If omitted, no key is sent.
+    Optional. Pre-shared key, as a SecureString, 5 to 64 characters. The firewall does not
+    enforce it: a connection with -AuthenticationType PresharedKey is created even when the
+    key is omitted, and stores an empty key. The connection is active from the moment it is
+    created and nothing on the appliance flags the missing key, so pass it whenever the
+    authentication type is PresharedKey. An empty key shows up as an empty PresharedKey
+    property in Get-SfosIPsecConnection; write one onto an existing connection with
+    Set-SfosIPsecConnection -PresharedKey.
 
 .PARAMETER LocalCertificate
     Optional. Name of the local (appliance) certificate. If omitted, the field is left
@@ -382,7 +392,9 @@ function Get-SfosIPsecConnection {
     Optional. Idle disconnect interval, in seconds. If omitted, the field is left empty.
 
 .PARAMETER Status
-    Optional. Initial state of the connection: Active or Deactive. Default: Deactive.
+    Optional. Requested initial state of the connection: Active or Deactive. Default:
+    Deactive. The firewall activates the connection either way, so treat this as a request
+    rather than a guarantee.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -441,8 +453,9 @@ function Get-SfosIPsecConnection {
         -RemoteIDType 'IP Address' -RemoteID '198.51.100.10' `
         -ActionOnVPNRestart Initiate -Status Deactive
 
-    Creates the connection in an inactive state. Activate it afterwards with
-    Set-SfosIPsecConnection.
+    Creates a route-based site-to-site tunnel. The firewall brings it up as soon as the
+    call succeeds and binds an XFRM interface to it, so run this only when the tunnel may
+    start negotiating.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -531,6 +544,16 @@ function New-SfosIPsecConnection {
     # project's other client-side pre-checks.
     if ($Name -match '-') {
         throw "The VPNIPSecConnection object name '$Name' must not contain a hyphen; the firewall rejects it with a field-specific 501 on Configuration/Name."
+    }
+
+    # The firewall refuses a create that omits either of these two, and its 501 lists both
+    # element names whichever one is actually missing. Checked here so the message says
+    # which parameter to add.
+    if (-not $AuthenticationType) {
+        throw "The VPNIPSecConnection object '$Name' cannot be created without -AuthenticationType; the firewall rejects such a request with a 501 naming both AuthenticationType and ActionOnVPNRestart."
+    }
+    if (-not $ActionOnVPNRestart) {
+        throw "The VPNIPSecConnection object '$Name' cannot be created without -ActionOnVPNRestart; the firewall rejects such a request with a 501 naming both AuthenticationType and ActionOnVPNRestart."
     }
 
     # With -LocalWANPort omitted, every SiteToSite/TunnelInterface create fails - the
@@ -645,8 +668,8 @@ function New-SfosIPsecConnection {
     first and sends the complete entity back, changing only the fields you pass; fields you
     omit keep their current value. It needs an open connection from Connect-SfosFirewall, or
     the connection parameters supplied directly, and an account with permission to change
-    VPN objects. Passing -Status also activates or deactivates the connection, which takes
-    effect on tunnel traffic immediately.
+    VPN objects. Passing -Status Active brings the connection up immediately; -Status
+    Deactive is accepted but does not take a route-based tunnel down again.
 
 .PARAMETER Name
     Required. Name of the IPsec connection to update. Must not contain a hyphen. Accepts
@@ -714,7 +737,9 @@ function New-SfosIPsecConnection {
 
 .PARAMETER Status
     Optional. Activates or deactivates the connection: Active or Deactive. If omitted, the
-    connection's active state is left unchanged.
+    connection's active state is left unchanged. Deactive reports success on a
+    TunnelInterface connection without taking effect - a route-based tunnel stays up, and
+    the only way to stop it is to remove the connection.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -1118,7 +1143,8 @@ function Remove-SfosIPsecConnection {
         }
 
         $XmlResponse = [xml]$response.Content
-        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'Configuration' -Action 'remove' -Target $Name
+        # Remove keeps the outer entity element, unlike Set - see the fragment header comment.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'VPNIPSecConnection/Configuration' -Action 'remove' -Target $Name
 
         # Belt and braces: the shallow form above answered 200 while changing nothing, so a
         # successful status alone is not trusted here - read the object back and throw if it
@@ -2214,9 +2240,11 @@ function Get-SfosVPNFailoverGroup {
 
 .DESCRIPTION
     Creates a failover group under VPN > Failover groups, an ordered list of IPsec
-    connections the firewall switches between when the active one goes down. It needs an
-    open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with permission to change VPN objects.
+    connections the firewall switches between when the active one goes down. The firewall
+    holds one failover group at a time and refuses a second one, so plan the group around
+    every connection that needs to take part. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with permission to change VPN objects.
 
 .PARAMETER Name
     Required. Name of the failover group. Starts with a letter; letters, digits and
@@ -2229,13 +2257,14 @@ function Get-SfosVPNFailoverGroup {
     Required. Sends an e-mail notification on failover: Enable or Disable.
 
 .PARAMETER AutomaticFailback
-    Optional. Switches back to the primary connection automatically once it is available
-    again: Enable or Disable. If omitted, the field is left empty.
+    Required. Switches back to the primary connection automatically once it is available
+    again: Enable or Disable. The firewall rejects a group created without it, although the
+    API reference lists the field as optional.
 
 .PARAMETER FailoverCondition
     Optional. One or more failover conditions, each a PSCustomObject with a Protocol
-    property (PING or TCP) and an optional Port property. If omitted, no conditions are
-    sent.
+    property (PING or TCP) and an optional Port property. A condition without a port is
+    stored with port 0. If omitted, no conditions are sent.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -2273,15 +2302,17 @@ function Get-SfosVPNFailoverGroup {
 
 .EXAMPLE
     New-SfosVPNFailoverGroup -Name 'BranchFailover' -Connection 'ExampleTunnel' `
-        -MailNotification Disable -WhatIf
+        -MailNotification Disable -AutomaticFailback Disable -WhatIf
 
     Shows what the failover group would look like without sending it to the firewall.
 
 .EXAMPLE
-    New-SfosVPNFailoverGroup -Name 'BranchFailover' -Connection 'ExampleTunnel' `
-        -MailNotification Disable
+    New-SfosVPNFailoverGroup -Name 'BranchFailover' `
+        -Connection 'PrimaryTunnel', 'BackupTunnel' `
+        -MailNotification Disable -AutomaticFailback Enable
 
-    Creates a failover group with a single member connection.
+    Creates the failover group, with PrimaryTunnel as the preferred connection and
+    BackupTunnel taking over when it fails.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -2557,10 +2588,11 @@ function Set-SfosVPNFailoverGroup {
 
 .DESCRIPTION
     Removes a failover group under VPN > Failover groups. Reads the object first and throws
-    a clear error if it does not exist. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with permission to change VPN objects. The member IPsec connections themselves are not
-    removed.
+    a clear error if it does not exist, then reads it back afterwards to confirm the removal
+    took effect. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with permission to change VPN objects. The
+    member IPsec connections themselves are not removed, and VPN traffic that was failing
+    over between them stops being monitored as soon as the group is gone.
 
 .PARAMETER Name
     Required. Name of the failover group to remove. Accepts pipeline input by property
@@ -2654,10 +2686,16 @@ function Remove-SfosVPNFailoverGroup {
 
         $nameEsc = ConvertTo-SfosXmlEscaped -Text $Name
 
+        # The shallow <Remove><VPNFailoverGroup><Name>x</Name></VPNFailoverGroup></Remove>
+        # form answers HTTP 200 with no status element at all and deletes nothing - the same
+        # class of defect as Remove-SfosIPsecConnection. The form that actually deletes nests
+        # Name one level deeper, under <GroupDetail>, matching the entity's own Get/Set shape.
         $inner = @"
 <Remove>
   <VPNFailoverGroup>
-    <Name>$nameEsc</Name>
+    <GroupDetail>
+      <Name>$nameEsc</Name>
+    </GroupDetail>
   </VPNFailoverGroup>
 </Remove>
 "@
@@ -2674,7 +2712,23 @@ function Remove-SfosVPNFailoverGroup {
         }
 
         $XmlResponse = [xml]$response.Content
-        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'GroupDetail' -Action 'remove' -Target $Name
+        # Remove keeps the outer entity element, unlike Set - see the fragment header comment.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'VPNFailoverGroup/GroupDetail' -Action 'remove' -Target $Name
+
+        # Belt and braces: the shallow form above answered 200 while changing nothing, so a
+        # successful status alone is not trusted here - read the group back and throw if it
+        # is still present, matching the Remove-SfosIPsecConnection pattern.
+        $stillPresent = @(Get-SfosVPNFailoverGroup -Firewall $params.Firewall `
+                -Port $params.Port `
+                -Username $params.Username `
+                -Password $params.Password `
+                -NameLike $Name `
+                -SkipCertificateCheck:$params.SkipCertificateCheck |
+                Where-Object -FilterScript { $_.Name -eq $Name })
+
+        if ($stillPresent.Count -gt 0) {
+            throw "The Sophos API reported success removing VPNFailoverGroup object '$Name', but the object is still present on the firewall."
+        }
     }
 }
 

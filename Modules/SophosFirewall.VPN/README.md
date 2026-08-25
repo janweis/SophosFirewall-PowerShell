@@ -24,7 +24,7 @@ Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and
 
 | Task | Command |
 |---|---|
-| Create a site-to-site IPsec connection | `New-SfosIPsecConnection -Name 'BranchTunnel' -ConnectionType SiteToSite -LocalIDType 'IP Address' -LocalID '198.51.100.1' -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' -LocalSubnet 'BranchLocalNet' -AliasLocalWANPort 'Port2'` |
+| Create a site-to-site IPsec connection | `New-SfosIPsecConnection -Name 'BranchTunnel' -ConnectionType SiteToSite -AuthenticationType PresharedKey -PresharedKey $psk -ActionOnVPNRestart Initiate -LocalIDType 'IP Address' -LocalID '198.51.100.1' -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' -LocalSubnet 'BranchLocalNet' -AliasLocalWANPort 'Port2'` |
 | List IPsec connections | `Get-SfosIPsecConnection -NameLike 'BranchTunnel'` |
 | Activate an IPsec connection | `Set-SfosIPsecConnection -Name 'BranchTunnel' -Status Active` |
 | Preview removing an IPsec connection | `Remove-SfosIPsecConnection -Name 'BranchTunnel' -WhatIf` |
@@ -126,8 +126,14 @@ Add-SfosL2TPConfigurationMember -MemberName 'VPNUser1'
 
 | Cmdlet / field | Behaviour | Do this |
 |---|---|---|
-| `New-SfosIPsecConnection` | Requires a name without a hyphen, `-Status Deactive` at creation, and both `-LocalWANPort` and `-AliasLocalWANPort` set to the WAN interface. | Activate afterwards with `Set-SfosIPsecConnection -Status Active`; it is a separate call. |
-| `New-SfosL2TPConnection` / `New-SfosVPNFailoverGroup` | Neither create path succeeds against this firmware. | Do not rely on either cmdlet to create objects; `Set-SfosIPsecConnection`/`Set-SfosL2TPConnection` have no `-PresharedKey` parameter for the same reason - a field this module cannot read back is not offered for write. |
+| `New-SfosIPsecConnection` | Requires a name without a hyphen, `-AuthenticationType`, `-ActionOnVPNRestart`, and both `-LocalWANPort` and `-AliasLocalWANPort` set to the WAN interface. The API reference lists the first two as optional; the firewall answers `501` and names both of them whichever one is missing. | Pass both. The cmdlet checks them before the call and names the one you left out. |
+| `New-SfosIPsecConnection -Status` | The connection is active as soon as it is created, whatever `-Status` says, and a route-based tunnel gets its XFRM interface at the same moment. | Create the connection only when the tunnel may start negotiating. |
+| `New-SfosIPsecConnection -ConnectionType RemoteAccess` | Answers `500 Operation could not be performed on Entity.` with no field named, on every combination tried, while `SiteToSite`, `HostToHost` and `TunnelInterface` succeed in the same session. | Configure remote access IPsec in the web admin; the other three types work through this cmdlet. |
+| `Set-SfosIPsecConnection -Status Deactive` | Reports success and leaves a route-based tunnel up. | Remove the connection to stop it. |
+| `New-SfosIPsecConnection -PresharedKey` | Not enforced: the create succeeds without a key and stores an empty one on an active connection. | Pass `-PresharedKey` whenever `-AuthenticationType` is `PresharedKey`; check the `PresharedKey` property of `Get-SfosIPsecConnection` if in doubt. |
+| `New-SfosVPNFailoverGroup` | Needs `-AutomaticFailback` and at least two `-Connection` members that already exist; any shortfall answers the same `400 failed to bind json`. Only one failover group can exist - a second one is refused with `400` or `409`, whatever it is called. | Create the member connections first, pass two or more of them plus `-AutomaticFailback`, and keep to a single group. |
+| `Remove-SfosVPNFailoverGroup` | The member IPsec connections stay; only the group and its failover monitoring go. | Remove the members separately if they are no longer wanted. |
+| `New-SfosL2TPConnection` | The create path does not succeed against this firmware. | Do not rely on the cmdlet to create objects. |
 | `-ServerConfigurationFile` (`New-`/`Set-SfosSiteToSiteClient`) | Uploaded as a multipart file; the local `.apc`/`.epc` path must exist when the cmdlet runs. The upload mechanism is confirmed against a live firewall, but the success path with a genuine exported file has not been verified. | Keep the source file local and reachable; treat the result as unconfirmed until checked independently. |
 | `SiteToSiteServer` / `L2TPConnection` names | Must not contain a hyphen. | Use hyphen-free names. |
 | `Set-SfosL2TPConfiguration` / `Set-SfosPPTPConfiguration` | Require `-StartIP`, `-EndIP` and `-PrimaryDNSServer` on every update; once a value is written it cannot be cleared back to empty through the API. | Treat the first write to either singleton as permanent. |
