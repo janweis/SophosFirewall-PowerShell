@@ -1698,6 +1698,12 @@ function Get-SfosHealthCheckProfileStatus {
 
 .LINK
     Get-SfosHealthCheckProfileStatus
+
+.LINK
+    Enable-SfosHealthCheckProfileStatus
+
+.LINK
+    Disable-SfosHealthCheckProfileStatus
 #>
 function Set-SfosHealthCheckProfileStatus {
     [CmdletBinding(SupportsShouldProcess)]
@@ -1751,6 +1757,218 @@ function Set-SfosHealthCheckProfileStatus {
 
         $XmlResponse = [xml]$response.Content
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'HealthCheckProfileStatus' -Action 'update' -Target $Name
+    }
+}
+
+<#
+.SYNOPSIS
+    Turns a health check status record on for a Sophos Firewall.
+
+.DESCRIPTION
+    Enables the health check attached to a gateway or SD-WAN profile, or a standalone
+    profile. This is the clearer form of Set-SfosHealthCheckProfileStatus -Status ON and
+    sends the same request through it. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with write permission for routing objects.
+
+.PARAMETER Name
+    Required. Name of the health check status record to enable, as shown by
+    Get-SfosHealthCheckProfileStatus. Accepts pipeline input by property name.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs write permission for routing
+    objects. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    System.String. Accepts a record name by property name, so
+    Get-SfosHealthCheckProfileStatus | Enable-SfosHealthCheckProfileStatus works.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the
+    update.
+
+.EXAMPLE
+    Enable-SfosHealthCheckProfileStatus -Name 'HealthCheckObject_GW_ISP1' -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Enable-SfosHealthCheckProfileStatus -Name 'HealthCheckObject_GW_ISP1'
+
+    Turns on the health check status record for the gateway ISP1.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosHealthCheckProfileStatus
+
+.LINK
+    Disable-SfosHealthCheckProfileStatus
+
+.LINK
+    Get-SfosHealthCheckProfileStatus
+#>
+function Enable-SfosHealthCheckProfileStatus {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        if (-not $PSCmdlet.ShouldProcess("HealthCheckProfileStatus '$Name' on $($params.Firewall)", 'Enable')) {
+            return
+        }
+
+        Set-SfosHealthCheckProfileStatus -Name $Name -Status ON `
+            -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
+    }
+}
+
+<#
+.SYNOPSIS
+    Turns a health check status record off for a Sophos Firewall.
+
+.DESCRIPTION
+    Disables the health check attached to a gateway or SD-WAN profile, or a standalone
+    profile. This is the clearer form of Set-SfosHealthCheckProfileStatus -Status OFF and
+    sends the same request through it. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
+    with write permission for routing objects.
+
+.PARAMETER Name
+    Required. Name of the health check status record to disable, as shown by
+    Get-SfosHealthCheckProfileStatus. Accepts pipeline input by property name.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs write permission for routing
+    objects. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from
+    the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    System.String. Accepts a record name by property name, so
+    Get-SfosHealthCheckProfileStatus | Disable-SfosHealthCheckProfileStatus works.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the
+    update.
+
+.NOTES
+    Disabling a gateway or SD-WAN health check stops the appliance from detecting a failure
+    on that path, so an automatic failover that depends on it no longer triggers. Check the
+    record name with Get-SfosHealthCheckProfileStatus first, and use -WhatIf to preview the
+    call.
+
+.EXAMPLE
+    Disable-SfosHealthCheckProfileStatus -Name 'HealthCheckObject_GW_ISP1' -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Disable-SfosHealthCheckProfileStatus -Name 'HealthCheckObject_GW_ISP1'
+
+    Turns off the health check status record for the gateway ISP1.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosHealthCheckProfileStatus
+
+.LINK
+    Enable-SfosHealthCheckProfileStatus
+
+.LINK
+    Get-SfosHealthCheckProfileStatus
+#>
+function Disable-SfosHealthCheckProfileStatus {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        if (-not $PSCmdlet.ShouldProcess("HealthCheckProfileStatus '$Name' on $($params.Firewall)", 'Disable')) {
+            return
+        }
+
+        Set-SfosHealthCheckProfileStatus -Name $Name -Status OFF `
+            -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
     }
 }
 
