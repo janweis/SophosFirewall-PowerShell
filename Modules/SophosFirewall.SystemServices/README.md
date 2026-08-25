@@ -32,6 +32,7 @@ Fails? -> [Setup and troubleshooting](../SophosFirewall.Core/README.md#setup-and
 | Restart a system service | `Set-SfosSystemService -Name AntiVirus -Action Restart` |
 | Read HA configuration | `Get-SfosHAConfiguration` |
 | Read RED broker configuration | `Get-SfosREDConfiguration` |
+| Read RED beta firmware setting | `Get-SfosREDBetaFirmware` |
 
 ### Syslog servers and the daemon manager
 
@@ -81,6 +82,7 @@ Set-SfosREDConfiguration -Status Disable -WhatIf
 | `Set-SfosREDTLSVersionSettings` | Sets the TLS version used for RED broker connections. |
 | `Get-SfosREDDeviceDeauthorizationSettings` | Reads the automatic RED device deauthorization settings. |
 | `Set-SfosREDDeviceDeauthorizationSettings` | Updates the automatic RED device deauthorization settings. |
+| `Get-SfosREDBetaFirmware` | Reads the RED beta firmware setting. |
 | `Set-SfosREDBetaFirmware` | Enables or disables RED beta firmware. |
 
 ## Gotchas

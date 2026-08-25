@@ -18,6 +18,7 @@
         'Disable-SfosHAConfiguration',
         'Get-SfosHAConfiguration',
         'Get-SfosQoSPolicy',
+        'Get-SfosREDBetaFirmware',
         'Get-SfosREDConfiguration',
         'Get-SfosREDDeviceDeauthorizationSettings',
         'Get-SfosREDTLSVersionSettings',
