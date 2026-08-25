@@ -70,6 +70,15 @@ try {
 
     Write-Host "Test Results: Passed=$($results.PassedCount), Failed=$($results.FailedCount)"
     if ($results.FailedCount -gt 0) {
+        Write-Host ''
+        Write-Host '=== Failed tests ==='
+        foreach ($failed in $results.Failed) {
+            Write-Host "--- $($failed.ExpandedPath)"
+            Write-Host "    $($failed.ErrorRecord.Exception.Message)"
+            $frames = @($failed.ErrorRecord.ScriptStackTrace -split "`r?`n" | Where-Object { $_ -match '\.Tests\.ps1' })
+            foreach ($frame in $frames) { Write-Host "    $($frame.Trim())" }
+        }
+        Write-Host ''
         Write-Error "Tests failed: $($results.FailedCount) failures"
         exit 1
     }
