@@ -9,7 +9,7 @@
     Tests cmdlet structure and, above all, the XML actually sent to the firewall.
     Invoke-SfosApi is always mocked; no test touches a real firewall.
 
-    Coverage: module loading/manifest agreement and existence of all 34 exported
+    Coverage: module loading/manifest agreement and existence of all 44 exported
     functions; New-SfosSNMPCommunity XML generation; New-SfosLocalServiceACL XML
     generation; the Name/Location/ContactPerson mandatory-field guard on
     Set-SfosSNMPAgentConfiguration; the partial (single-field) update shape of
@@ -18,9 +18,12 @@
     the array-length guard); Set-SfosAdminPassword XML generation and its error
     path; the shared status-parsing error paths (5xx throws, login failure throws,
     "No. of records Zero." yields @()); the -Session parameter against a
-    named, non-default session; and Restart-SfosFirewall/Stop-SfosFirewall (web
+    named, non-default session; Restart-SfosFirewall/Stop-SfosFirewall (web
     admin console mode 193 with the reboot flag - Connect-SfosWebAdmin/Invoke-SfosWebAdminRequest
-    mocked, connection-drop-as-success, loginstylesheet-as-error).
+    mocked, connection-drop-as-success, loginstylesheet-as-error); and
+    Get-/Set-SfosUserPasswordComplexity (web admin console read/write, the
+    number-to-Enable/Disable translation, the read-modify-write that keeps every
+    requirement the caller did not pass, and the status field as the only failure signal).
 
 .NOTES
     Minimum supported PowerShell version: 5.1
@@ -88,6 +91,7 @@ Describe 'Module Loading' {
             'Get-SfosMessages', 'Get-SfosNetFlowConfiguration', 'Get-SfosNotification',
             'Get-SfosSNMPAgentConfiguration',
             'Get-SfosSNMPCommunity', 'Get-SfosSNMPv3User', 'Get-SfosTime',
+            'Get-SfosUserPasswordComplexity',
             'New-SfosLocalServiceACL', 'New-SfosSNMPCommunity', 'New-SfosSNMPv3User',
             'Remove-SfosAPIAccessAllowedHost', 'Remove-SfosLocalServiceACL', 'Remove-SfosSNMPCommunity',
             'Remove-SfosSNMPv3User', 'Reset-SfosToFactoryDefaults',
@@ -99,7 +103,8 @@ Describe 'Module Loading' {
             'Set-SfosLoginDisclaimer', 'Set-SfosLoginSecurity', 'Set-SfosMessages',
             'Set-SfosNetFlowConfiguration', 'Set-SfosNotification',
             'Set-SfosSNMPAgentConfiguration', 'Set-SfosSNMPCommunity',
-            'Set-SfosSNMPv3User', 'Set-SfosTime', 'Set-SfosWebAdminSettings',
+            'Set-SfosSNMPv3User', 'Set-SfosTime', 'Set-SfosUserPasswordComplexity',
+            'Set-SfosWebAdminSettings',
             'Stop-SfosFirewall'
         )
         foreach ($name in $expected) {
@@ -788,6 +793,238 @@ Describe 'Get-/Enable-/Disable-SfosAPIAccess and Add-/Remove-SfosAPIAccessAllowe
         Remove-SfosAPIAccessAllowedHost -Name 'Host1' @conn -WhatIf
 
         Should -Invoke -CommandName Invoke-SfosWebAdminRestRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Method -eq 'Patch' } -Times 0 -Exactly
+    }
+}
+
+Describe 'Get-/Set-SfosUserPasswordComplexity' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+        $webAdminSession = [PSCustomObject]@{
+            BaseUri              = 'https://fw.example.test:4444'
+            WebSession           = $null
+            Csrf                 = 'token'
+            SkipCertificateCheck = $false
+        }
+    }
+
+    BeforeEach {
+        Mock -CommandName Connect-SfosWebAdmin -ModuleName SophosFirewall.Administration -MockWith {
+            $webAdminSession
+        }
+        # The read is a GET on the generic record mode with an operation query parameter; the
+        # write is a POST on its own mode. The two mocks are told apart the same way.
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 300 } -MockWith {
+            [PSCustomObject]@{
+                Record = [PSCustomObject]@{
+                    userPasswdComplexityChk = '15'
+                    chkUserPasswdLength     = '1'
+                    userPasswdLength        = '10'
+                    upperLowerCasePwForUser = '1'
+                    numericCasePwForUser    = '1'
+                    specialCasePwForUser    = '1'
+                }
+            }
+        }
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 1212 } -MockWith {
+            [PSCustomObject]@{
+                transactionID = '1'
+                status        = 200
+                message       = 'Message.UserPasswordComplexitySettingSuccess'
+                opcodeMessage = 'success'
+            }
+        }
+    }
+
+    It 'both cmdlets carry the connection parameters in the fixed order and types' {
+        $expectedTypes = [ordered]@{
+            Firewall             = [string]
+            Port                 = [int]
+            Username             = [string]
+            Password             = [securestring]
+            SkipCertificateCheck = [switch]
+            Session              = [object]
+        }
+
+        foreach ($function in 'Get-SfosUserPasswordComplexity',
+            'Set-SfosUserPasswordComplexity') {
+            $cmd = Get-Command $function -Module SophosFirewall.Administration
+            $connKeys = @($cmd.Parameters.Keys | Where-Object { $expectedTypes.Contains($_) })
+            $connKeys | Should -Be @($expectedTypes.Keys) -Because "$function should keep the fixed connection parameter order"
+
+            foreach ($name in $expectedTypes.Keys) {
+                $cmd.Parameters[$name].ParameterType | Should -Be $expectedTypes[$name]
+            }
+        }
+    }
+
+    It 'Get-SfosUserPasswordComplexity reads the record through the web admin console' {
+        $result = Get-SfosUserPasswordComplexity @conn
+
+        $result.PasswordComplexityCheck | Should -Be 'Enable'
+        $result.MinimumPasswordLength | Should -Be 'Enable'
+        $result.MinimumPasswordLengthValue | Should -Be 10
+        $result.IncludeAlphabeticCharacters | Should -Be 'Enable'
+        $result.IncludeNumericCharacter | Should -Be 'Enable'
+        $result.IncludeSpecialCharacter | Should -Be 'Enable'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $Mode -eq 300 -and $Method -eq 'Get' -and $QueryParameter['operation'] -eq 1206
+        }
+    }
+
+    It 'Get-SfosUserPasswordComplexity translates the record numbers into Enable/Disable' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 300 } -MockWith {
+            [PSCustomObject]@{
+                Record = [PSCustomObject]@{
+                    userPasswdComplexityChk = '0'
+                    chkUserPasswdLength     = '0'
+                    userPasswdLength        = '5'
+                    upperLowerCasePwForUser = '0'
+                    numericCasePwForUser    = '1'
+                    specialCasePwForUser    = '0'
+                }
+            }
+        }
+
+        $result = Get-SfosUserPasswordComplexity @conn
+
+        $result.PasswordComplexityCheck | Should -Be 'Disable'
+        $result.IncludeAlphabeticCharacters | Should -Be 'Disable'
+        $result.IncludeNumericCharacter | Should -Be 'Enable'
+        $result.IncludeSpecialCharacter | Should -Be 'Disable'
+    }
+
+    It 'Get-SfosUserPasswordComplexity throws when the console answers without the record' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 300 } -MockWith {
+            [PSCustomObject]@{ CertificateList = @() }
+        }
+
+        { Get-SfosUserPasswordComplexity @conn } | Should -Throw '*without the expected data*'
+    }
+
+    It 'Set-SfosUserPasswordComplexity sends the write mode with the ajax marker' {
+        Set-SfosUserPasswordComplexity @conn -MinimumPasswordLengthValue 12 -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            $Mode -eq 1212 -and $AjaxRequest
+        }
+    }
+
+    It 'Set-SfosUserPasswordComplexity writes back every requirement the caller did not pass' {
+        Set-SfosUserPasswordComplexity @conn -MinimumPasswordLengthValue 12 -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            # The read call reaches this filter too and carries no -Json, so the mode is
+            # checked before the body is parsed.
+            if ($Mode -ne 1212) { return $false }
+            $payload = $Json | ConvertFrom-Json
+            $payload.enableUserPasswdChk -eq '16' -and
+            $payload.chkUserPasswdLength -eq '8' -and
+            $payload.userPasswordLengthValue -eq '12' -and
+            $payload.chkUserUpperLowerCase -eq '4' -and
+            $payload.chkUserNumericCase -eq '2' -and
+            $payload.chkUserSpecialCase -eq '1'
+        }
+    }
+
+    It 'Set-SfosUserPasswordComplexity clears a requirement by leaving its key out' {
+        Set-SfosUserPasswordComplexity @conn -IncludeSpecialCharacter 'Disable' -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            if ($Mode -ne 1212) { return $false }
+            $payload = $Json | ConvertFrom-Json
+            @($payload.PSObject.Properties.Name) -notcontains 'chkUserSpecialCase' -and
+            $payload.chkUserNumericCase -eq '2' -and
+            $payload.chkUserUpperLowerCase -eq '4'
+        }
+    }
+
+    It 'Set-SfosUserPasswordComplexity throws on any status other than 200, which is the only failure signal' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 1212 } -MockWith {
+            [PSCustomObject]@{
+                status        = 500
+                message       = 'Message.UserPasswordComplexitySettingFail'
+                opcodeMessage = 'Failed because of Invalid Parameters'
+            }
+        }
+
+        { Set-SfosUserPasswordComplexity @conn -MinimumPasswordLengthValue 12 -Confirm:$false } |
+            Should -Throw '*Failed because of Invalid Parameters*'
+    }
+
+    It 'Set-SfosUserPasswordComplexity refuses a requirement write while the policy is switched off' {
+        # In that state the firewall answers success and stores nothing, so a write would
+        # report a change that did not happen.
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 300 } -MockWith {
+            [PSCustomObject]@{
+                Record = [PSCustomObject]@{
+                    userPasswdComplexityChk = '0'
+                    chkUserPasswdLength     = '0'
+                    userPasswdLength        = '8'
+                    upperLowerCasePwForUser = '0'
+                    numericCasePwForUser    = '0'
+                    specialCasePwForUser    = '0'
+                }
+            }
+        }
+
+        { Set-SfosUserPasswordComplexity @conn -MinimumPasswordLengthValue 12 -Confirm:$false } |
+            Should -Throw '*-MinimumPasswordLengthValue*'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 1212 } -Times 0 -Exactly
+    }
+
+    It 'Set-SfosUserPasswordComplexity accepts requirements when the same call switches the policy on' {
+        Mock -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 300 } -MockWith {
+            [PSCustomObject]@{
+                Record = [PSCustomObject]@{
+                    userPasswdComplexityChk = '0'
+                    chkUserPasswdLength     = '0'
+                    userPasswdLength        = '8'
+                    upperLowerCasePwForUser = '0'
+                    numericCasePwForUser    = '0'
+                    specialCasePwForUser    = '0'
+                }
+            }
+        }
+
+        Set-SfosUserPasswordComplexity @conn -PasswordComplexityCheck 'Enable' -MinimumPasswordLength 'Enable' -MinimumPasswordLengthValue 10 -IncludeAlphabeticCharacters 'Enable' -IncludeNumericCharacter 'Enable' -IncludeSpecialCharacter 'Enable' -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -Times 1 -Exactly -ParameterFilter {
+            if ($Mode -ne 1212) { return $false }
+            $payload = $Json | ConvertFrom-Json
+            $payload.enableUserPasswdChk -eq '16' -and
+            $payload.userPasswordLengthValue -eq '10' -and
+            $payload.chkUserSpecialCase -eq '1'
+        }
+    }
+
+    It 'Set-SfosUserPasswordComplexity never switches the policy on by itself' {
+        # The same trap from the other side: a requirement passed together with an explicit
+        # 'Disable' is refused rather than quietly turning the policy on.
+        { Set-SfosUserPasswordComplexity @conn -PasswordComplexityCheck 'Disable' -IncludeNumericCharacter 'Enable' -Confirm:$false } |
+            Should -Throw '*-IncludeNumericCharacter*'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 1212 } -Times 0 -Exactly
+    }
+
+    It 'Set-SfosUserPasswordComplexity refuses to enable the policy with no requirement left' {
+        { Set-SfosUserPasswordComplexity @conn -PasswordComplexityCheck 'Enable' -MinimumPasswordLength 'Disable' -IncludeAlphabeticCharacters 'Disable' -IncludeNumericCharacter 'Disable' -IncludeSpecialCharacter 'Disable' -Confirm:$false } |
+            Should -Throw '*at least one*'
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 1212 } -Times 0 -Exactly
+    }
+
+    It 'Set-SfosUserPasswordComplexity sends nothing with -WhatIf' {
+        Set-SfosUserPasswordComplexity @conn -MinimumPasswordLengthValue 12 -WhatIf
+
+        Should -Invoke -CommandName Invoke-SfosWebAdminRequest -ModuleName SophosFirewall.Administration -ParameterFilter { $Mode -eq 1212 } -Times 0 -Exactly
     }
 }
 

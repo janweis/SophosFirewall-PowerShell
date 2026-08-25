@@ -8,19 +8,21 @@
     XML API: mail server notification settings, SNMP agent configuration, system date/time,
     SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access
     (zones per management service), the admin settings singleton (hostname, web admin ports,
-    login security, admin and User account password complexity, login disclaimer, factory
-    reset), the Local Service ACL rule list (management access control by zone/source host), the API
+    login security, administrator account password complexity, login disclaimer, factory
+    reset), the password complexity policy for user accounts, the Local Service ACL rule list
+    (management access control by zone/source host), the API
     access allow list, restart/shutdown of the appliance through the undocumented web
     admin console, and appliance identity (host name, model, serial number, firmware
     version).
 
-    Total Functions: 44 (42 exported, 2 internal helpers) - see README.md for the full
+    Total Functions: 47 (44 exported, 3 internal helpers) - see README.md for the full
     cmdlet table.
 
     Requires SophosFirewall.Core (>= 1.4.1) for transport, session state, status
     evaluation and the web admin access used by Get-SfosAPIAccess/Enable-SfosAPIAccess/
     Disable-SfosAPIAccess/Add-SfosAPIAccessAllowedHost/Remove-SfosAPIAccessAllowedHost/
-    Restart-SfosFirewall/Stop-SfosFirewall/Get-SfosApplianceInfo. All XML building and
+    Restart-SfosFirewall/Stop-SfosFirewall/Get-SfosApplianceInfo/
+    Get-SfosUserPasswordComplexity/Set-SfosUserPasswordComplexity. All XML building and
     entity parsing happens here; all HTTP(S) happens in Core.
 
     API reference:
@@ -1142,7 +1144,7 @@ function Get-SfosTime {
     Set-SfosTime -TimeZone 'Europe/Berlin'
 
     Changes the time zone; the clock fields are taken from the current reading. The cmdlet
-    asks for confirmation before it writes.
+    writes without prompting; pass -Confirm to be asked first.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1911,9 +1913,11 @@ function Set-SfosSNMPCommunity {
     Removes an SNMP community object from a Sophos Firewall.
 
 .DESCRIPTION
-    Deletes an SNMP community. It needs an open connection from Connect-SfosFirewall, or
-    the connection parameters supplied directly, and an account with administrative
-    permission.
+    Deletes an SNMP community. A removed community cannot be restored from the firewall; it
+    has to be created again with New-SfosSNMPCommunity, and any monitoring system using it
+    loses access at once. The cmdlet therefore asks for confirmation before it runs, unless
+    -Confirm:$false is passed. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER Name
     Required. Name of the SNMP community to remove.
@@ -1960,7 +1964,13 @@ function Set-SfosSNMPCommunity {
 .EXAMPLE
     Remove-SfosSNMPCommunity -Name 'Monitoring'
 
-    Removes the SNMP community. The cmdlet asks for confirmation before it writes.
+    Removes the SNMP community. The cmdlet asks for confirmation before it removes the
+    community, unless -Confirm:$false is passed.
+
+.EXAMPLE
+    Remove-SfosSNMPCommunity -Name 'Monitoring' -Confirm:$false
+
+    Removes the SNMP community without asking for confirmation, for use in scripts.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -1969,7 +1979,7 @@ function Set-SfosSNMPCommunity {
     Get-SfosSNMPCommunity
 #>
 function Remove-SfosSNMPCommunity {
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param(
         [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [ValidateLength(1, 100)]
@@ -2514,7 +2524,7 @@ function New-SfosSNMPv3User {
     Set-SfosSNMPv3User -Name 'MonitoringUser' -EncryptionAlgorithm 'AES' -AuthenticationPassword $authPw -EncryptionPassword $privPw
 
     Changes only the encryption algorithm; both passwords must still be supplied. The
-    cmdlet asks for confirmation before it writes.
+    cmdlet writes without prompting; pass -Confirm to be asked first.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -2657,9 +2667,11 @@ function Set-SfosSNMPv3User {
     Removes an SNMPv3 user object from a Sophos Firewall.
 
 .DESCRIPTION
-    Deletes an SNMPv3 USM user. It needs an open connection from Connect-SfosFirewall, or
-    the connection parameters supplied directly, and an account with administrative
-    permission.
+    Deletes an SNMPv3 USM user. A removed user cannot be restored from the firewall; it has
+    to be created again with New-SfosSNMPv3User, including both passwords, which the firewall
+    never returns. The cmdlet therefore asks for confirmation before it runs, unless
+    -Confirm:$false is passed. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER Name
     Required. Name of the SNMPv3 user object to remove.
@@ -2706,7 +2718,13 @@ function Set-SfosSNMPv3User {
 .EXAMPLE
     Remove-SfosSNMPv3User -Name 'MonitoringUser'
 
-    Removes the SNMPv3 user. The cmdlet asks for confirmation before it writes.
+    Removes the SNMPv3 user. The cmdlet asks for confirmation before it removes the user,
+    unless -Confirm:$false is passed.
+
+.EXAMPLE
+    Remove-SfosSNMPv3User -Name 'MonitoringUser' -Confirm:$false
+
+    Removes the SNMPv3 user without asking for confirmation, for use in scripts.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -2715,7 +2733,7 @@ function Set-SfosSNMPv3User {
     Get-SfosSNMPv3User
 #>
 function Remove-SfosSNMPv3User {
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param(
         [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [ValidateLength(1, 100)]
@@ -2783,8 +2801,11 @@ function Remove-SfosSNMPv3User {
 # passes rather than reading and resending the whole entity, because resending an untouched
 # text field trims any trailing whitespace it carries.
 #
-# There is no working Reset operation for this entity, so no Reset-SfosMessages cmdlet is
-# provided; use Set-SfosMessages with the original text to revert a field.
+# The API reference documents a ResetFlag element that restores the default texts. The
+# firmware ignores it - every position and value answers 200 and changes nothing - so there
+# is no Reset-SfosMessages cmdlet. Revert a field with Set-SfosMessages and its original
+# text, and read the texts out before changing them: the firewall trims trailing whitespace
+# from everything it receives, and two of the default texts end in it.
 #
 # Status lands flat at /Response/Messages/Status with a code attribute, for both Get and Set
 # errors; -ObjectName 'Messages' finds it directly, with no nested container.
@@ -2965,9 +2986,11 @@ function Get-SfosMessages {
     Sets the Messages singleton (System > Administration > Messages). Unlike every other
     Set-* in this module, this is a partial update: the cmdlet sends only the fields you
     pass, and every other field, including other fields in the same sub-block, is left
-    unchanged on the firewall. At least one field parameter is required. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
-    and an account with administrative permission.
+    unchanged on the firewall. At least one field parameter is required. The firewall trims
+    trailing whitespace from every text it stores, so a value cannot be saved with a
+    trailing space or line break. It needs an open connection from Connect-SfosFirewall, or
+    the connection parameters supplied directly, and an account with administrative
+    permission.
 
 .PARAMETER SXLRejection
     Optional. SMTP RBL rejection text. If omitted, the current value is kept.
@@ -3169,7 +3192,7 @@ function Get-SfosMessages {
     Set-SfosMessages -DefaultSMS 'Your Sophos guest account is ready.'
 
     Changes only the default guest-user SMS text; every other field is kept. The cmdlet
-    asks for confirmation before it writes.
+    writes without prompting; pass -Confirm to be asked first.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3712,11 +3735,11 @@ function Set-SfosApplianceAccess {
 # /Response/DefaultConfigurationLanguage/Status. Every Set-* below asserts against its own
 # block's flat path, not against 'AdminSettings'.
 #
-# UserPasswordComplexitySettings is omitted from a <Get> entirely on an appliance where it
-# has never been written - not an empty element, no element at all - the same behaviour
-# already measured for NetFlowConfiguration. Get-SfosAdminSettings reads it back as $null in
-# that case; Set-SfosUserPasswordComplexity still works, since a caller who supplies every
-# parameter needs nothing from the read side.
+# UserPasswordComplexitySettings is omitted from a <Get> entirely on this firmware - not an
+# empty element, no element at all - and a <Set> carrying it answers 200 while changing
+# nothing. Get-SfosAdminSettings therefore reads it back as $null and no Set-* below writes
+# it; the user account policy is reached through the web admin console instead, in the
+# UserPasswordComplexity region.
 #
 # DefaultConfigurationLanguage looks like a language setting but is a factory reset trigger;
 # see Reset-SfosToFactoryDefaults.
@@ -3777,9 +3800,10 @@ function Set-SfosApplianceAccess {
     UnsucccessfulAttempt, Duration, ForMinutes), PasswordComplexitySettings and
     UserPasswordComplexitySettings (both: PasswordComplexityCheck, MinimumPasswordLength,
     IncludeAlphabeticCharacters, IncludeNumericCharacter, IncludeSpecialCharacter,
-    MinimumPasswordLengthValue). UserPasswordComplexitySettings is $null on an appliance
-    where nobody has ever written it - the firewall omits the element entirely rather than
-    returning it empty. Returns System.Xml.XmlElement when -AsXml is used.
+    MinimumPasswordLengthValue). UserPasswordComplexitySettings is $null on firmware that
+    omits the element from its answer, which is what SFOS 22.0 does - read the user account
+    policy with Get-SfosUserPasswordComplexity instead. Returns System.Xml.XmlElement when
+    -AsXml is used.
 
 .EXAMPLE
     Get-SfosAdminSettings
@@ -3789,12 +3813,7 @@ function Set-SfosApplianceAccess {
 .EXAMPLE
     (Get-SfosAdminSettings).PasswordComplexitySettings
 
-    Shows only the administrator password complexity policy.
-
-.EXAMPLE
-    (Get-SfosAdminSettings).UserPasswordComplexitySettings
-
-    Shows only the User account password complexity policy.
+    Shows only the password complexity policy for administrator accounts.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -3807,6 +3826,9 @@ function Set-SfosApplianceAccess {
 
 .LINK
     Set-SfosAdminPasswordComplexity
+
+.LINK
+    Get-SfosUserPasswordComplexity
 
 .LINK
     Set-SfosUserPasswordComplexity
@@ -4258,20 +4280,21 @@ function Set-SfosLoginSecurity {
 
 <#
 .SYNOPSIS
-    Updates the admin password complexity policy on a Sophos Firewall.
+    Updates the password complexity policy for administrator accounts on a Sophos Firewall.
 
 .DESCRIPTION
     Sets the PasswordComplexitySettings block of the AdminSettings singleton (System >
-    Administration > Settings > Password Complexity Settings). The cmdlet reads the block
-    first and sends it back, overriding only the fields you pass; the other five
-    AdminSettings blocks are not sent. The policy applies to future password changes only,
-    not to any password already set. It needs an open connection from Connect-SfosFirewall,
-    or the connection parameters supplied directly, and an account with administrative
-    permission.
+    Administration > Settings > Password Complexity Settings). This policy governs the
+    passwords of administrator accounts only; the separate policy for ordinary user accounts
+    is written with Set-SfosUserPasswordComplexity. The cmdlet reads the block first and
+    sends it back, overriding only the fields you pass; the other five AdminSettings blocks
+    are not sent. The policy applies to future password changes only, not to any password
+    already set. It needs an open connection from Connect-SfosFirewall, or the connection
+    parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER PasswordComplexityCheck
-    Optional. 'Enable' turns on password complexity enforcement; 'Disable' turns it off. If
-    omitted, the current value is kept.
+    Optional. 'Enable' turns on password complexity enforcement for administrator accounts;
+    'Disable' turns it off. If omitted, the current value is kept.
 
 .PARAMETER MinimumPasswordLength
     Optional. 'Enable' enforces -MinimumPasswordLengthValue; 'Disable' turns the check off.
@@ -4335,14 +4358,17 @@ function Set-SfosLoginSecurity {
 .EXAMPLE
     Set-SfosAdminPasswordComplexity -MinimumPasswordLengthValue 12
 
-    Raises the minimum required password length to 12 characters. The cmdlet asks for
-    confirmation before it writes.
+    Raises the minimum length of an administrator account password to 12 characters. The
+    cmdlet writes without prompting; pass -Confirm to be asked first.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
 .LINK
     Get-SfosAdminSettings
+
+.LINK
+    Set-SfosUserPasswordComplexity
 #>
 function Set-SfosAdminPasswordComplexity {
     [CmdletBinding(SupportsShouldProcess)]
@@ -4918,6 +4944,493 @@ function Reset-SfosToFactoryDefaults {
 
 #endregion
 
+#region UserPasswordComplexity
+# The password complexity policy for user accounts (SYSTEM > Administration > Admin and user
+# settings, block "User password complexity settings") has no XML API operation. The
+# <UserPasswordComplexitySettings> block of the AdminSettings singleton is never returned by a
+# <Get> on this firmware, and a <Set> carrying it answers 200 while changing nothing - the
+# silent-no-op class. That path is a measured dead end; do not retry it.
+#
+# Both cmdlets below therefore go through the web admin console, the same access
+# Restart-SfosFirewall and Stop-SfosFirewall use (Connect-SfosWebAdmin and
+# Invoke-SfosWebAdminRequest in SophosFirewall.Core). The mode numbers come from the console's
+# own client-side script, javascript/validation/JavaConstants.js, an unauthenticated static
+# file - the only safe way to learn one, since every Controller POST is a write:
+#   Modes.READ_RECORD                      = 300, with Modes.WEB_ADMIN_SETTING = 1206 as the
+#                                            operation query parameter (a GET, not a POST)
+#   Modes.USER_PASSWORD_COMPLEXITY_SETTING = 1212
+# The administrator counterpart is a different mode on the same screen with its own field
+# names; it is covered by Set-SfosAdminPasswordComplexity through the XML API, where that block
+# does work. The two are easy to confuse - do not send one block's field names into the other.
+#
+# Read and write are not symmetric, so both cmdlets translate in both directions:
+#
+#   read (mode 300)          write (mode 1212)          exposed as
+#   userPasswdComplexityChk  enableUserPasswdChk = 16   PasswordComplexityCheck
+#   chkUserPasswdLength      chkUserPasswdLength = 8    MinimumPasswordLength
+#   userPasswdLength         userPasswordLengthValue    MinimumPasswordLengthValue
+#   upperLowerCasePwForUser  chkUserUpperLowerCase = 4  IncludeAlphabeticCharacters
+#   numericCasePwForUser     chkUserNumericCase = 2     IncludeNumericCharacter
+#   specialCasePwForUser     chkUserSpecialCase = 1     IncludeSpecialCharacter
+#
+# The read answers 0 or 1 per requirement; the write expects that requirement's fixed bit value
+# as a string, and a requirement is switched off by leaving its key out of the request
+# altogether. The appliance stores the sum of the bit values it receives, so an omitted key
+# clears that requirement - measured: a write without the special-character key moved the
+# stored value from 15 to 14. The write is a full replace of the whole set, and
+# Set-SfosUserPasswordComplexity therefore reads the current policy first and overrides only
+# the parameters the caller actually bound.
+#
+# Leaving the master key out switches the whole policy off and discards everything stored with
+# it - measured: a request carrying all four requirement bits but no master key answered 200
+# and stored zero for all of them, with the minimum length falling back to 8. The requirement
+# bits are simply ignored without the master key, so the policy cannot be "parked" and
+# switched back on; every value has to be sent again. The restore was measured too, against a
+# 42-field baseline that came back identical.
+#
+# The master key is not a stored field of its own either: sending only enableUserPasswdChk
+# answered 200 "success" and left the policy off, with the minimum length reduced to 0
+# - measured. What the appliance stores is the bit sum alone, and 16 contributes nothing to it.
+#
+# Two consequences the web admin console does not have to deal with, because it locks the
+# requirement fields until the policy is switched on, and the API does not:
+#   - a requirement written while the policy is off answers 200 and is silently dropped; it is
+#     not readable afterwards and does not come back when the policy is switched on,
+#   - the master switch on its own does not switch the policy on.
+# Set-SfosUserPasswordComplexity refuses both combinations rather than pass a success through.
+# It never sets the master key on its own initiative: turning a password policy on is a
+# decision, not a side effect of setting one of its fields.
+#
+# The request has to carry the console's own ajax marker (-AjaxRequest). Without it the
+# appliance answers HTTP 200 with an empty body and performs the write anyway, leaving the
+# caller nothing to check - the silent-success class.
+#
+# Success and failure both answer HTTP 200; the verdict is the status field of the JSON body,
+# 200 for success and anything else for failure. The entity.map the answer carries is the
+# request echoed back, never the resulting state, so it is not usable as proof of a write;
+# opcodeMessage is the only human-readable part, message being a translation key.
+#
+# The same screen carries DefaultConfigurationLanguage, which is a factory reset trigger and
+# not a language setting (see Reset-SfosToFactoryDefaults). Neither cmdlet here sends it.
+
+# Internal helper, not exported. Reads the current user account password complexity policy
+# through the web admin console and returns it in the same vocabulary
+# Set-SfosAdminPasswordComplexity uses for administrator accounts, so the read cmdlet and the
+# read half of the write cmdlet share one parse path instead of two.
+function Resolve-SfosUserPasswordComplexityState {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory)]
+        [PSCustomObject]$WebAdmin,
+
+        [Parameter(Mandatory)]
+        [string]$Firewall
+    )
+
+    try {
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $WebAdmin -Mode 300 -Method Get -QueryParameter @{ operation = 1206 } -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to read the user account password complexity policy from $($Firewall): $($_.Exception.Message)"
+    }
+
+    $record = $null
+    if ($response -and $response.PSObject.Properties.Match('Record').Count -gt 0) {
+        $record = $response.Record
+    }
+
+    if (-not $record -or $record.PSObject.Properties.Match('userPasswdComplexityChk').Count -eq 0) {
+        throw "Failed to read the user account password complexity policy from $($Firewall): the web admin console answered without the expected data. The console interface may have changed."
+    }
+
+    # A stored value of 0 means the whole check is off; any other value is the sum of the
+    # requirement bits, which the four fields below report individually anyway.
+    [PSCustomObject]@{
+        PasswordComplexityCheck     = if ([int]$record.userPasswdComplexityChk -ne 0) { 'Enable' } else { 'Disable' }
+        MinimumPasswordLength       = if ([int]$record.chkUserPasswdLength -ne 0) { 'Enable' } else { 'Disable' }
+        MinimumPasswordLengthValue  = [int]$record.userPasswdLength
+        IncludeAlphabeticCharacters = if ([int]$record.upperLowerCasePwForUser -ne 0) { 'Enable' } else { 'Disable' }
+        IncludeNumericCharacter     = if ([int]$record.numericCasePwForUser -ne 0) { 'Enable' } else { 'Disable' }
+        IncludeSpecialCharacter     = if ([int]$record.specialCasePwForUser -ne 0) { 'Enable' } else { 'Disable' }
+    }
+}
+
+<#
+.SYNOPSIS
+    Retrieves the password complexity policy for user accounts from a Sophos Firewall.
+
+.DESCRIPTION
+    Returns the "User password complexity settings" block of System > Administration > Admin
+    and user settings: whether the policy is enforced at all, and which requirements a user
+    account password has to meet - a minimum length, upper and lower case, a numeric
+    character, a special character. This policy governs the passwords of ordinary user
+    accounts, the ones managed by SophosFirewall.Authentication; the separate policy for
+    administrator accounts is written with Set-SfosAdminPasswordComplexity. Use this cmdlet to
+    review the current policy before changing it. The cmdlet only reads; nothing on the
+    firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission,
+    and it signs in to the web admin console because the XML management API has no operation
+    for this setting.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    System.Management.Automation.PSCustomObject with PasswordComplexityCheck,
+    MinimumPasswordLength, MinimumPasswordLengthValue, IncludeAlphabeticCharacters,
+    IncludeNumericCharacter and IncludeSpecialCharacter. Every field except
+    MinimumPasswordLengthValue, which is a number, is 'Enable' or 'Disable'.
+
+.NOTES
+    This setting is not part of the documented XML management API. The cmdlet reads it
+    through the web admin console instead, an undocumented access path that can change or
+    break on a firmware update without notice.
+
+.EXAMPLE
+    Get-SfosUserPasswordComplexity
+
+    Shows the password complexity policy that applies to user accounts.
+
+.EXAMPLE
+    (Get-SfosUserPasswordComplexity).MinimumPasswordLengthValue
+
+    Shows only the minimum number of characters a user account password must have.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Set-SfosUserPasswordComplexity
+
+.LINK
+    Set-SfosAdminPasswordComplexity
+
+.LINK
+    Get-SfosAdminSettings
+#>
+function Get-SfosUserPasswordComplexity {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    Resolve-SfosUserPasswordComplexityState -WebAdmin $webAdmin -Firewall $params.Firewall
+}
+
+<#
+.SYNOPSIS
+    Updates the password complexity policy for user accounts on a Sophos Firewall.
+
+.DESCRIPTION
+    Sets the "User password complexity settings" block of System > Administration > Admin and
+    user settings: whether the policy is enforced at all, and which requirements a user
+    account password has to meet. This policy governs the passwords of ordinary user
+    accounts, the ones managed by SophosFirewall.Authentication; the separate policy for
+    administrator accounts is written with Set-SfosAdminPasswordComplexity. The firewall
+    replaces the whole set of requirements on every write, so the cmdlet reads the current
+    policy first and sends it back complete, overriding only the parameters you pass. The
+    policy applies to future password changes only, not to any password already set. It needs
+    an open connection from Connect-SfosFirewall, or the connection parameters supplied
+    directly, and an account with administrative permission, and it signs in to the web admin
+    console because the XML management API has no operation for this setting.
+
+.PARAMETER PasswordComplexityCheck
+    Optional. 'Enable' enforces the policy on user account passwords. 'Disable' switches the
+    whole check off and, as a side effect, discards every requirement stored with it: all four
+    requirements are cleared and the minimum length falls back to 8. Switching the policy back
+    on therefore means supplying every requirement again - see the notes. If omitted, the
+    current value is kept.
+
+.PARAMETER MinimumPasswordLength
+    Optional. 'Enable' enforces -MinimumPasswordLengthValue; 'Disable' turns the length check
+    off. If omitted, the current value is kept.
+
+.PARAMETER MinimumPasswordLengthValue
+    Optional. Minimum number of characters required in a user account password, 5 to 20. The
+    firewall rejects a value outside that range. If omitted, the current value is kept.
+
+.PARAMETER IncludeAlphabeticCharacters
+    Optional. 'Enable' requires at least one upper-case and one lower-case character. If
+    omitted, the current value is kept.
+
+.PARAMETER IncludeNumericCharacter
+    Optional. 'Enable' requires at least one numeric character. If omitted, the current value
+    is kept.
+
+.PARAMETER IncludeSpecialCharacter
+    Optional. 'Enable' requires at least one special character. If omitted, the current value
+    is kept.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the web admin login. The account needs administrative
+    permission. If omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the web admin login, as a SecureString. If omitted, the value
+    from the current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly
+    still takes precedence. If omitted, the stored default connection is used.
+
+.PARAMETER AcceptLoginDisclaimer
+    Optional. Confirms a login disclaimer configured on the appliance, on behalf of the
+    account logging in. Without this switch, this cmdlet fails on an appliance that shows a
+    login disclaimer, with an error describing the disclaimer.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.NOTES
+    This is a read-modify-write: the current policy is read first and written back complete,
+    because the firewall replaces the whole set of requirements on every write and drops any
+    requirement the request leaves out. With the policy enabled, at least one requirement has
+    to remain in force; the cmdlet refuses a combination that would enable the policy without
+    any requirement, rather than sending a request that reads back as switched off.
+
+    Switching the policy off with -PasswordComplexityCheck 'Disable' is destructive: the
+    firewall does not remember the requirements while the policy is off, it discards them.
+    The four requirements are cleared and the minimum length falls back to 8, whatever they
+    were before. Record the current policy with Get-SfosUserPasswordComplexity before
+    switching it off, and pass every value again when switching it back on - this cmdlet
+    refuses -PasswordComplexityCheck 'Enable' on its own in that state, because a request
+    with no requirement left would switch the policy off again.
+
+    While the policy is off, the requirement parameters cannot be set. The firewall accepts
+    such a request and answers success, but stores nothing: the value cannot be read back and
+    does not reappear when the policy is switched on again. This cmdlet therefore refuses that
+    combination instead of reporting a write that did not happen, and it never switches the
+    policy on by itself just because a requirement was passed. Switch the policy on and set
+    its requirements in one call. The web admin console has the same restriction and enforces
+    it by locking the fields; the API does not, which is why the check lives here.
+
+    This setting is not part of the documented XML management API. The cmdlet writes it
+    through the web admin console instead, an undocumented access path that can change or
+    break on a firmware update without notice.
+
+.EXAMPLE
+    Set-SfosUserPasswordComplexity -MinimumPasswordLengthValue 12 -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Set-SfosUserPasswordComplexity -MinimumPasswordLengthValue 12
+
+    Raises the minimum length of a user account password to 12 characters and keeps every
+    other requirement as it is on the firewall. The cmdlet writes without prompting; pass
+    -Confirm to be asked first.
+
+.EXAMPLE
+    Set-SfosUserPasswordComplexity -IncludeNumericCharacter 'Enable' -IncludeSpecialCharacter 'Enable'
+
+    Requires a numeric and a special character in every new user account password, leaving
+    the length requirements untouched.
+
+.EXAMPLE
+    Set-SfosUserPasswordComplexity -PasswordComplexityCheck 'Enable' -MinimumPasswordLength 'Enable' -MinimumPasswordLengthValue 10 -IncludeAlphabeticCharacters 'Enable' -IncludeNumericCharacter 'Enable' -IncludeSpecialCharacter 'Enable'
+
+    Switches the policy on and sets every requirement in the same call. This is the form
+    needed after the policy has been switched off, because the firewall keeps nothing while
+    it is off.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
+
+.LINK
+    Get-SfosUserPasswordComplexity
+
+.LINK
+    Set-SfosAdminPasswordComplexity
+
+.LINK
+    Get-SfosAdminSettings
+#>
+function Set-SfosUserPasswordComplexity {
+    [CmdletBinding(SupportsShouldProcess)]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingUsernameAndPasswordParams', '', Justification = 'Username/Password here are the standard connection parameters; PasswordComplexityCheck/MinimumPasswordLength are Enable/Disable policy flags, not credentials.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'PasswordComplexityCheck', Justification = 'Enable/Disable policy flag, not a credential.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'MinimumPasswordLength', Justification = 'Enable/Disable policy flag, not a credential.')]
+    param(
+        [ValidateSet('Enable', 'Disable')]
+        [string]$PasswordComplexityCheck,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$MinimumPasswordLength,
+
+        [ValidateRange(5, 20)]
+        [int]$MinimumPasswordLengthValue,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$IncludeAlphabeticCharacters,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$IncludeNumericCharacter,
+
+        [ValidateSet('Enable', 'Disable')]
+        [string]$IncludeSpecialCharacter,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session,
+        [switch]$AcceptLoginDisclaimer
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    $webAdmin = Connect-SfosWebAdmin -Firewall $params.Firewall `
+        -Port $params.Port `
+        -Username $params.Username `
+        -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -AcceptLoginDisclaimer:$AcceptLoginDisclaimer -ErrorAction Stop
+
+    $existing = Resolve-SfosUserPasswordComplexityState -WebAdmin $webAdmin -Firewall $params.Firewall
+
+    $bp = $PSBoundParameters
+    $targetPasswordComplexityCheck = if ($bp.ContainsKey('PasswordComplexityCheck')) { $PasswordComplexityCheck } else { $existing.PasswordComplexityCheck }
+    $targetMinimumPasswordLength = if ($bp.ContainsKey('MinimumPasswordLength')) { $MinimumPasswordLength } else { $existing.MinimumPasswordLength }
+    $targetMinimumPasswordLengthValue = if ($bp.ContainsKey('MinimumPasswordLengthValue')) { $MinimumPasswordLengthValue } else { $existing.MinimumPasswordLengthValue }
+    $targetIncludeAlphabeticCharacters = if ($bp.ContainsKey('IncludeAlphabeticCharacters')) { $IncludeAlphabeticCharacters } else { $existing.IncludeAlphabeticCharacters }
+    $targetIncludeNumericCharacter = if ($bp.ContainsKey('IncludeNumericCharacter')) { $IncludeNumericCharacter } else { $existing.IncludeNumericCharacter }
+    $targetIncludeSpecialCharacter = if ($bp.ContainsKey('IncludeSpecialCharacter')) { $IncludeSpecialCharacter } else { $existing.IncludeSpecialCharacter }
+
+    # While the policy is off the firewall takes a requirement write, answers 200 and stores
+    # nothing: the value is not readable afterwards and does not reappear when the policy is
+    # switched back on. Refuse it rather than report a success that changed nothing. The web
+    # admin console cannot produce this call at all - it locks the requirement fields until the
+    # policy is switched on. Switching it on has to be part of the same call and is never done
+    # implicitly here: enabling a password policy is not a side effect of setting a field.
+    $requirementParameters = @('MinimumPasswordLength', 'MinimumPasswordLengthValue',
+        'IncludeAlphabeticCharacters', 'IncludeNumericCharacter', 'IncludeSpecialCharacter')
+    $boundRequirements = @($requirementParameters | Where-Object { $bp.ContainsKey($_) })
+
+    if ($targetPasswordComplexityCheck -ne 'Enable' -and $boundRequirements.Count -gt 0) {
+        $named = ($boundRequirements | ForEach-Object { "-$_" }) -join ', '
+        throw "Refusing to update the user account password complexity policy on $($params.Firewall): the policy is switched off, and the firewall discards anything written to $named in that state - it answers success and stores nothing. Pass -PasswordComplexityCheck 'Enable' in the same call to switch the policy on together with its requirements."
+    }
+
+    # With the policy on but no requirement left in force the appliance stores a bit sum of
+    # zero, which reads back as "policy off" - a write that answers success and does the
+    # opposite of what the caller asked. Refuse it here instead.
+    if ($targetPasswordComplexityCheck -eq 'Enable' -and
+        $targetMinimumPasswordLength -ne 'Enable' -and
+        $targetIncludeAlphabeticCharacters -ne 'Enable' -and
+        $targetIncludeNumericCharacter -ne 'Enable' -and
+        $targetIncludeSpecialCharacter -ne 'Enable') {
+        throw "Refusing to update the user account password complexity policy on $($params.Firewall): with the policy enabled, at least one of -MinimumPasswordLength, -IncludeAlphabeticCharacters, -IncludeNumericCharacter or -IncludeSpecialCharacter has to be 'Enable'. A request carrying none of them switches the policy off instead of enabling it."
+    }
+
+    if (-not $PSCmdlet.ShouldProcess("User account password complexity policy on $($params.Firewall)", 'Update')) {
+        return
+    }
+
+    # A requirement is switched on by sending its own fixed bit value and switched off by
+    # leaving the key out; the appliance stores the sum of what it receives. The length value
+    # is always sent, so it survives a write that does not change it.
+    $body = [ordered]@{}
+    if ($targetPasswordComplexityCheck -eq 'Enable') { $body['enableUserPasswdChk'] = '16' }
+    if ($targetMinimumPasswordLength -eq 'Enable') { $body['chkUserPasswdLength'] = '8' }
+    $body['userPasswordLengthValue'] = [string]$targetMinimumPasswordLengthValue
+    if ($targetIncludeAlphabeticCharacters -eq 'Enable') { $body['chkUserUpperLowerCase'] = '4' }
+    if ($targetIncludeNumericCharacter -eq 'Enable') { $body['chkUserNumericCase'] = '2' }
+    if ($targetIncludeSpecialCharacter -eq 'Enable') { $body['chkUserSpecialCase'] = '1' }
+
+    $payload = $body | ConvertTo-Json -Compress
+
+    try {
+        # -AjaxRequest is what makes the appliance answer with a status at all; without it the
+        # write happens and the answer is an empty body. See the region header.
+        $response = Invoke-SfosWebAdminRequest -WebAdminSession $webAdmin -Mode 1212 -Json $payload -AjaxRequest -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to update the user account password complexity policy on $($params.Firewall): $($_.Exception.Message)"
+    }
+
+    if (-not $response -or $response.PSObject.Properties.Match('status').Count -eq 0) {
+        throw "Failed to update the user account password complexity policy on $($params.Firewall): the web admin console answered without a status. The console interface may have changed."
+    }
+
+    # Both outcomes arrive as HTTP 200 and only this field tells them apart. opcodeMessage is
+    # the readable half of the answer; message is a translation key, not text.
+    if ("$($response.status)" -ne '200') {
+        $detail = [string]$response.opcodeMessage
+        if (-not $detail) { $detail = [string]$response.message }
+        throw "Failed to update the user account password complexity policy on $($params.Firewall): the firewall answered status $($response.status) - $detail"
+    }
+}
+
+#endregion
+
 #region LocalServiceACL
 # A LocalServiceACL rule (SYSTEM > Administration, no separate menu entry) controls, per
 # rule, which zones and source hosts may reach a set of management services. The wire root
@@ -5454,8 +5967,11 @@ function Set-SfosLocalServiceACL {
 .DESCRIPTION
     Deletes a rule that controls which zones and source hosts may reach a set of management
     services. This entity controls the same admin, API, SSH and SNMP access the current
-    session uses. It needs an open connection from Connect-SfosFirewall, or the connection
-    parameters supplied directly, and an account with administrative permission.
+    session uses, and a removed rule cannot be restored from the firewall - it has to be
+    created again with New-SfosLocalServiceACL. The cmdlet therefore asks for confirmation
+    before it runs, unless -Confirm:$false is passed. It needs an open connection from
+    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
+    administrative permission.
 
 .PARAMETER RuleName
     Required. Name of the rule to remove.
@@ -5508,7 +6024,13 @@ function Set-SfosLocalServiceACL {
 .EXAMPLE
     Remove-SfosLocalServiceACL -RuleName 'AllowLANHttps'
 
-    Removes the rule. The cmdlet asks for confirmation before it writes.
+    Removes the rule. The cmdlet asks for confirmation before it removes the rule, unless
+    -Confirm:$false is passed.
+
+.EXAMPLE
+    Remove-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Confirm:$false
+
+    Removes the rule without asking for confirmation, for use in scripts.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -5517,7 +6039,7 @@ function Set-SfosLocalServiceACL {
     Get-SfosLocalServiceACL
 #>
 function Remove-SfosLocalServiceACL {
-    [CmdletBinding(SupportsShouldProcess)]
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param(
         [Parameter(Mandatory, ValueFromPipeline, ValueFromPipelineByPropertyName)]
         [ValidateLength(1, 60)]
@@ -5802,7 +6324,8 @@ function Get-SfosNetFlowConfiguration {
 .EXAMPLE
     Set-SfosNetFlowConfiguration -ServerName 'Collector1' -NetflowServer '10.0.0.50' -NetflowServerPort 2055
 
-    Sets a single Netflow server. The cmdlet asks for confirmation before it writes.
+    Sets a single Netflow server. The cmdlet writes without prompting; pass -Confirm to be
+    asked first.
 
 .EXAMPLE
     Set-SfosNetFlowConfiguration -ServerName 'Collector1', 'Collector2' -NetflowServer '10.0.0.50', '10.0.0.51' -NetflowServerPort 2055, 2056 -Confirm:$false
@@ -5812,8 +6335,8 @@ function Get-SfosNetFlowConfiguration {
 .EXAMPLE
     Set-SfosNetFlowConfiguration -ServerName @() -NetflowServer @() -NetflowServerPort @()
 
-    Removes every configured Netflow server. The cmdlet asks for confirmation before it
-    writes.
+    Removes every configured Netflow server. The cmdlet writes without prompting; pass
+    -Confirm to be asked first.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/

@@ -1,6 +1,6 @@
 @{
     RootModule           = 'SophosFirewall.Administration.psm1'
-    ModuleVersion        = '1.4.1'
+    ModuleVersion        = '1.4.2'
     GUID                 = 'ee6ef0e0-5bdf-4032-a8c8-70e5dfa72200'
     Author               = 'Jan Weis'
     Description          = 'PowerShell module for managing System > Administration settings on Sophos XGS / SFOS 22.0 firewalls via API: mail server notification settings, SNMP agent configuration, system date/time, SNMP communities, SNMPv3 users, customizable end-user messages, appliance service access, admin settings (hostname, web admin, login security, admin and User account password complexity, login disclaimer, factory reset), Local Service ACL rules, and restart/shutdown of the appliance through the web admin console.'
@@ -10,7 +10,7 @@
     RequiredModules      = @(
         @{
             ModuleName    = 'SophosFirewall.Core'
-            ModuleVersion = '1.4.1'
+            ModuleVersion = '1.4.2'
         }
     )
 
@@ -33,6 +33,7 @@
         'Get-SfosSNMPCommunity',
         'Get-SfosSNMPv3User',
         'Get-SfosTime',
+        'Get-SfosUserPasswordComplexity',
         'New-SfosLocalServiceACL',
         'New-SfosSNMPCommunity',
         'New-SfosSNMPv3User',
@@ -55,6 +56,7 @@
         'Set-SfosSNMPCommunity',
         'Set-SfosSNMPv3User',
         'Set-SfosTime',
+        'Set-SfosUserPasswordComplexity',
         'Set-SfosWebAdminSettings',
         'Stop-SfosFirewall'
     )
@@ -68,7 +70,7 @@
             Tags         = @('Sophos', 'Firewall', 'API', 'XGS', 'SFOS', 'Administration', 'Notification', 'SNMP', 'Time', 'ApplianceAccess', 'AdminSettings')
             LicenseUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/blob/main/Modules/SophosFirewall.Administration/LICENSE.txt'
             ProjectUri   = 'https://github.com/janweis/SophosFirewall-PowerShell/tree/main/Modules/SophosFirewall.Administration'
-            ReleaseNotes = '1.4.1: Adds Get-SfosHostname, the counterpart to the existing Set-SfosHostname, and Get-SfosApplianceInfo, which reports the appliance''s model, serial number and firmware version alongside its host name and the version attributes carried on every XML API response. The model, serial number and firmware version come from the web admin interface, since the XML API has no operation that returns them; that part is undocumented and can change on a firmware update. Also carries forward the 1.4.0 content: Restart-SfosFirewall and Stop-SfosFirewall, reaching the appliance through the web admin console because the XML API offers no restart or shutdown operation, with the -AcceptLoginDisclaimer switch matching SophosFirewall.Core - where the appliance has a login disclaimer configured, these cmdlets report the disclaimer text and require the switch to proceed, instead of failing with an unrelated error.'
+            ReleaseNotes = '1.4.2: Adds Get-SfosUserPasswordComplexity and Set-SfosUserPasswordComplexity for the password policy governing user accounts, the counterpart to the existing administrator policy. The screen has no XML API equivalent and is reached through the web admin interface. The policy is stored as a bit sum, and the appliance discards anything written to its requirements while the policy is switched off - it answers success and stores nothing - so the cmdlet refuses that combination and asks for the master switch in the same call instead of leaving the setting silently unchanged. Remove-SfosSNMPCommunity, Remove-SfosSNMPv3User and Remove-SfosLocalServiceACL now ask for confirmation by default. Help corrections across the module where the text promised a confirmation prompt that did not appear.'
         }
     }
 }
