@@ -5432,22 +5432,29 @@ function Set-SfosUserPasswordComplexity {
 #endregion
 
 #region LocalServiceACL
-# A LocalServiceACL rule (SYSTEM > Administration, no separate menu entry) controls, per
-# rule, which zones and source hosts may reach a set of management services. The wire root
-# is <LocalServiceACL>. A rule needs a RuleName (max 60 characters, no comma) and at least
-# one entry in Services/Service, drawn from a fixed set of management service names.
+# A LocalServiceACL rule (SYSTEM > Administration > Device access, "Local service ACL
+# exception rule") controls, per rule, which zones and source hosts may reach a set of
+# local services. The wire root is <LocalServiceACL>.
+#
+# A create needs RuleName (max 60 characters, no comma), at least one entry in
+# Services/Service drawn from a fixed set of service names, and Position (Top or Bottom).
 # Description, IPFamily, SourceZone, Hosts/Host and Action (accept/drop) are optional.
+# Hosts/Host takes the names of existing host objects; there is no literal "Any" value,
+# an omitted wrapper is what matches any source. An update takes the same elements except
+# Position, which it accepts and ignores.
 
 <#
 .SYNOPSIS
     Retrieves Local Service ACL rules from a Sophos Firewall.
 
 .DESCRIPTION
-    Returns the LocalServiceACL rules that are defined on the firewall. Each rule controls
-    which zones and source hosts may reach a set of management services. Use this cmdlet to
-    review the existing rules or to feed them into another cmdlet through the pipeline. The
-    cmdlet only reads; nothing on the firewall is changed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly.
+    Returns the Local Service ACL exception rules defined under System > Administration >
+    Device access. Each rule controls which zones and source hosts may reach a set of local
+    services such as SNMP, DNS or the user portal. Use this cmdlet to review the rules in
+    force before changing device access, or to feed rule names into Set-SfosLocalServiceACL
+    and Remove-SfosLocalServiceACL through the pipeline. The cmdlet only reads; nothing on
+    the firewall is changed. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -5485,7 +5492,11 @@ function Set-SfosUserPasswordComplexity {
 
 .OUTPUTS
     System.Management.Automation.PSCustomObject. One object per rule, with the properties
-    RuleName, Description, IPFamily, SourceZone, HostList, ServiceList and Action. Returns
+    RuleName, Description, Position, IPFamily, SourceZone, HostList, ServiceList and
+    Action. Position reports where the rule sits in the evaluation order and reads Top for
+    the first rule and Bottom for every rule after it. HostList is empty when the rule
+    matches any source. ServiceList can contain a numeric service identifier next to the
+    service name where one service name covers several internal services. Returns
     System.Xml.XmlElement when -AsXml is used, and an empty array when no rule is
     configured.
 
@@ -5493,6 +5504,12 @@ function Set-SfosUserPasswordComplexity {
     Get-SfosLocalServiceACL
 
     Lists every Local Service ACL rule on the firewall of the current connection.
+
+.EXAMPLE
+    Get-SfosLocalServiceACL | Select-Object Position, RuleName, SourceZone, Action, ServiceList
+
+    Shows the rules in evaluation order with the services each one covers, which is the
+    view to check before adding a rule that could overlap an existing one.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -5555,6 +5572,7 @@ function Get-SfosLocalServiceACL {
         $result += [PSCustomObject]@{
             RuleName    = [string]$node.RuleName
             Description = [string]$node.Description
+            Position    = [string]$node.Position
             IPFamily    = [string]$node.IPFamily
             SourceZone  = [string]$node.SourceZone
             HostList    = $hostList
@@ -5571,32 +5589,46 @@ function Get-SfosLocalServiceACL {
     Creates a Local Service ACL rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Creates a rule that controls which zones and source hosts may reach a set of management
-    services, under System > Administration > Local Service ACL. This entity controls the
-    same admin, API, SSH and SNMP access the current session uses. It needs an open
-    connection from Connect-SfosFirewall, or the connection parameters supplied directly,
-    and an account with administrative permission.
+    Creates a Local Service ACL exception rule under System > Administration > Device
+    access. The rule controls which zones and source hosts may reach the local services it
+    names, and takes effect as soon as the firewall accepts it; no separate commit or
+    reload is needed. This screen governs the same HTTPS, SSH, API and portal access an
+    administrator uses to reach the appliance, so a rule naming one of those services can
+    end management access. It needs an open connection from Connect-SfosFirewall, or the
+    connection parameters supplied directly, and an account with administrative permission.
 
 .PARAMETER RuleName
-    Required. Name of the rule, up to 60 characters, no commas.
+    Required. Name of the rule, up to 60 characters, no commas. Rule names are unique; a
+    name that already exists is rejected.
 
 .PARAMETER Service
-    Required. One or more management services the rule applies to.
+    Required. One or more local services the rule applies to. A single name can cover
+    several internal services, in which case Get-SfosLocalServiceACL reports a numeric
+    identifier alongside the name.
 
 .PARAMETER Description
     Optional. Free-text description of the rule. If omitted, no description is set.
 
 .PARAMETER IPFamily
-    Optional. 'IPv4' or 'IPv6'.
+    Optional. 'IPv4' or 'IPv6'. If omitted, the firewall applies its own default.
 
 .PARAMETER SourceZone
-    Optional. Zone the rule matches traffic from.
+    Optional. Name of the zone the rule matches traffic from, for example 'LAN' or 'DMZ'.
+    If omitted, the rule matches traffic from any zone.
 
 .PARAMETER SourceHost
-    Optional. One or more source hosts or networks the rule matches.
+    Optional. Names of existing host objects the rule matches as source, such as IP hosts,
+    IP host groups or MAC hosts. There is no value that stands for "any host": omit the
+    parameter to match every source. A name that does not exist on the firewall makes the
+    create fail.
 
 .PARAMETER Action
-    Optional. 'accept' or 'drop'.
+    Optional. 'accept' or 'drop'. If omitted, the firewall applies its own default.
+
+.PARAMETER Position
+    Optional. Where the new rule goes in the evaluation order, 'Top' or 'Bottom'. Defaults
+    to 'Bottom', which appends the rule after the rules already configured so it cannot
+    shadow them. The firewall requires this value on every create.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -5634,25 +5666,39 @@ function Get-SfosLocalServiceACL {
 
 .NOTES
     A rule that drops or excludes the zone or host you manage from can cut off management
-    access, with no local way to undo it if there is no other path to the appliance. Check
-    the effect with -WhatIf before you create a rule that could affect your own access.
+    access, with no remote way to undo it if there is no other path to the appliance. Treat
+    HTTPS and SSH as the services to leave alone unless a second administrative path is
+    known to work. Check the effect with -WhatIf before you create a rule that could affect
+    your own access.
 
 .EXAMPLE
-    New-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Service HTTPS -SourceZone 'LAN' -Action accept -WhatIf
+    New-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -Service SNMP -SourceZone 'DMZ' -Action accept -WhatIf
 
     Shows what the call would create without sending it to the firewall.
 
 .EXAMPLE
-    New-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Service HTTPS -SourceZone 'LAN' -Action accept
+    New-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -Service SNMP -SourceZone 'DMZ' -Action accept
 
-    Creates a rule that allows HTTPS admin access from the LAN zone. The cmdlet asks for
-    confirmation before it writes.
+    Appends a rule that lets hosts in the DMZ zone reach the SNMP agent. The cmdlet asks
+    for confirmation before it writes.
+
+.EXAMPLE
+    New-SfosLocalServiceACL -RuleName 'SNMP-from-monitoring' -Service SNMP -SourceZone 'DMZ' -SourceHost 'MonitoringServer' -Action accept -Position Top
+
+    Narrows SNMP access to one host object and puts the rule ahead of the existing rules.
+    The host object has to exist on the firewall before the call.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
 .LINK
     Get-SfosLocalServiceACL
+
+.LINK
+    Set-SfosLocalServiceACL
+
+.LINK
+    Remove-SfosLocalServiceACL
 #>
 function New-SfosLocalServiceACL {
     [CmdletBinding(SupportsShouldProcess)]
@@ -5677,6 +5723,13 @@ function New-SfosLocalServiceACL {
 
         [ValidateSet('accept', 'drop')]
         [string]$Action,
+
+        # Mandatory on the wire even though no documentation source lists it: a create
+        # without <Position> is refused with 501 and /LocalServiceACL/Position in
+        # <InvalidParams>. Defaults to Bottom, matching the web admin console's own default,
+        # so a new rule cannot shadow the rules already in place.
+        [ValidateSet('Top', 'Bottom')]
+        [string]$Position = 'Bottom',
 
         [string]$Firewall,
         [int]$Port,
@@ -5706,9 +5759,13 @@ function New-SfosLocalServiceACL {
         $xmlSourceZone = "<SourceZone>$(ConvertTo-SfosXmlEscaped -Text $SourceZone)</SourceZone>"
     }
 
+    # An unbound [string[]] is $null and @($null) has one element, so counting alone lets an
+    # empty <Host></Host> onto the wire. The firewall answers that with 501 or 200 at random,
+    # so the empty entries have to be dropped before the count is taken.
     $xmlHosts = ''
-    if (@($SourceHost).Count -gt 0) {
-        $hostXml = ($SourceHost | ForEach-Object -Process { "<Host>$(ConvertTo-SfosXmlEscaped -Text $_)</Host>" }) -join ''
+    $sourceHostList = @($SourceHost | Where-Object -FilterScript { $_ })
+    if ($sourceHostList.Count -gt 0) {
+        $hostXml = ($sourceHostList | ForEach-Object -Process { "<Host>$(ConvertTo-SfosXmlEscaped -Text $_)</Host>" }) -join ''
         $xmlHosts = "<Hosts>$hostXml</Hosts>"
     }
 
@@ -5726,6 +5783,7 @@ function New-SfosLocalServiceACL {
     <RuleName>$ruleNameEsc</RuleName>
     $xmlDescription
     $xmlIPFamily
+    <Position>$Position</Position>
     $xmlSourceZone
     $xmlHosts
     $xmlServices
@@ -5758,19 +5816,22 @@ function New-SfosLocalServiceACL {
     Updates a Local Service ACL rule on a Sophos Firewall.
 
 .DESCRIPTION
-    Sets an existing rule that controls which zones and source hosts may reach a set of
-    management services. The cmdlet reads the current rule first and sends every field
-    back, overriding only what you pass. This entity controls the same admin, API, SSH and
-    SNMP access the current session uses. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account
-    with administrative permission.
+    Changes an existing Local Service ACL exception rule under System > Administration >
+    Device access. The cmdlet reads the current rule first and sends every field back,
+    overriding only what you pass, and the change takes effect as soon as the firewall
+    accepts it. This screen governs the same HTTPS, SSH, API and portal access an
+    administrator uses to reach the appliance, so a change to one of those services can end
+    management access. The position of a rule cannot be changed after it is created. It
+    needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with administrative permission.
 
 .PARAMETER RuleName
-    Required. Name of the rule to update.
+    Required. Name of the rule to update. The rule has to exist; the cmdlet reports an
+    error naming the rule if it does not.
 
 .PARAMETER Service
-    Optional. One or more management services the rule applies to. If omitted, the current
-    value is kept.
+    Optional. One or more local services the rule applies to. Replaces the current list
+    rather than adding to it. If omitted, the current value is kept.
 
 .PARAMETER Description
     Optional. Free-text description of the rule. If omitted, the current value is kept.
@@ -5779,11 +5840,13 @@ function New-SfosLocalServiceACL {
     Optional. 'IPv4' or 'IPv6'. If omitted, the current value is kept.
 
 .PARAMETER SourceZone
-    Optional. Zone the rule matches traffic from. If omitted, the current value is kept.
+    Optional. Name of the zone the rule matches traffic from, for example 'LAN' or 'DMZ'.
+    If omitted, the current value is kept.
 
 .PARAMETER SourceHost
-    Optional. One or more source hosts or networks the rule matches. If omitted, the
-    current value is kept.
+    Optional. Names of existing host objects the rule matches as source. Replaces the
+    current list rather than adding to it; pass an empty array to make the rule match any
+    source. If omitted, the current value is kept.
 
 .PARAMETER Action
     Optional. 'accept' or 'drop'. If omitted, the current value is kept.
@@ -5824,25 +5887,41 @@ function New-SfosLocalServiceACL {
 
 .NOTES
     A change that drops or excludes the zone or host you manage from can cut off management
-    access, with no local way to undo it if there is no other path to the appliance. Check
+    access, with no remote way to undo it if there is no other path to the appliance. Check
     the effect with -WhatIf before you change a rule that could affect your own access.
 
+    Piping whole rule objects from Get-SfosLocalServiceACL binds ServiceList to -Service.
+    Where the firewall reports a numeric service identifier next to a service name, that
+    value is outside the set -Service accepts and the call is rejected before it is sent.
+    Pipe the rule name alone, or pass -Service explicitly, for those rules.
+
 .EXAMPLE
-    Set-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Action drop -WhatIf
+    Set-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -Action drop -WhatIf
 
     Shows what the call would change without sending it to the firewall.
 
 .EXAMPLE
-    Set-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Action drop
+    Set-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -Action drop
 
     Changes only the action; every other field is kept. The cmdlet asks for confirmation
     before it writes.
+
+.EXAMPLE
+    Set-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -SourceHost 'MonitoringServer' -Description 'SNMP polling'
+
+    Restricts an existing rule to one source host object and records why it exists.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
 
 .LINK
     Get-SfosLocalServiceACL
+
+.LINK
+    New-SfosLocalServiceACL
+
+.LINK
+    Remove-SfosLocalServiceACL
 #>
 function Set-SfosLocalServiceACL {
     [CmdletBinding(SupportsShouldProcess)]
@@ -5922,7 +6001,11 @@ function Set-SfosLocalServiceACL {
         $xmlIPFamily = "<IPFamily>$targetIPFamily</IPFamily>"
         $xmlSourceZone = "<SourceZone>$(ConvertTo-SfosXmlEscaped -Text $targetSourceZone)</SourceZone>"
 
-        $hostXml = ($targetSourceHost | ForEach-Object -Process { "<Host>$(ConvertTo-SfosXmlEscaped -Text $_)</Host>" }) -join ''
+        # Empty entries are dropped for the same reason as in New-SfosLocalServiceACL: an
+        # empty <Host></Host> is answered 501 or 200 at random. An empty <Hosts></Hosts>
+        # is accepted and clears the list.
+        $hostXml = ($targetSourceHost | Where-Object -FilterScript { $_ } |
+            ForEach-Object -Process { "<Host>$(ConvertTo-SfosXmlEscaped -Text $_)</Host>" }) -join ''
         $xmlHosts = "<Hosts>$hostXml</Hosts>"
 
         $serviceXml = ($targetService | ForEach-Object -Process { "<Service>$(ConvertTo-SfosXmlEscaped -Text $_)</Service>" }) -join ''
@@ -5965,16 +6048,18 @@ function Set-SfosLocalServiceACL {
     Removes a Local Service ACL rule from a Sophos Firewall.
 
 .DESCRIPTION
-    Deletes a rule that controls which zones and source hosts may reach a set of management
-    services. This entity controls the same admin, API, SSH and SNMP access the current
-    session uses, and a removed rule cannot be restored from the firewall - it has to be
-    created again with New-SfosLocalServiceACL. The cmdlet therefore asks for confirmation
-    before it runs, unless -Confirm:$false is passed. It needs an open connection from
-    Connect-SfosFirewall, or the connection parameters supplied directly, and an account with
-    administrative permission.
+    Deletes a Local Service ACL exception rule under System > Administration > Device
+    access. Access to the services the rule named then follows the zone-wide device access
+    settings again, which can be more permissive or more restrictive than the rule was. A
+    removed rule cannot be restored from the firewall - it has to be created again with
+    New-SfosLocalServiceACL, and its place in the evaluation order is not preserved. The
+    cmdlet therefore asks for confirmation before it runs, unless -Confirm:$false is passed.
+    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with administrative permission.
 
 .PARAMETER RuleName
-    Required. Name of the rule to remove.
+    Required. Name of the rule to remove. Accepts a rule name from the pipeline. A name
+    that does not exist on the firewall is reported as an error.
 
 .PARAMETER Firewall
     Optional. Host name or IP address of the firewall. If omitted, the value from the
@@ -6012,23 +6097,23 @@ function Set-SfosLocalServiceACL {
 
 .NOTES
     Removing a rule that currently permits the zone or host you manage from can cut off
-    management access, with no local way to undo it if there is no other path to the
+    management access, with no remote way to undo it if there is no other path to the
     appliance. Check the effect with -WhatIf before you remove a rule that could affect your
     own access.
 
 .EXAMPLE
-    Remove-SfosLocalServiceACL -RuleName 'AllowLANHttps' -WhatIf
+    Remove-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -WhatIf
 
     Shows what the call would remove without sending it to the firewall.
 
 .EXAMPLE
-    Remove-SfosLocalServiceACL -RuleName 'AllowLANHttps'
+    Remove-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ'
 
     Removes the rule. The cmdlet asks for confirmation before it removes the rule, unless
     -Confirm:$false is passed.
 
 .EXAMPLE
-    Remove-SfosLocalServiceACL -RuleName 'AllowLANHttps' -Confirm:$false
+    Remove-SfosLocalServiceACL -RuleName 'SNMP-from-DMZ' -Confirm:$false
 
     Removes the rule without asking for confirmation, for use in scripts.
 
