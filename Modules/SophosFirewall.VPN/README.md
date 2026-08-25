@@ -52,6 +52,7 @@ New-SfosSSLBookmark -Name 'IntranetHTTP' -Type HTTP -URL 'intranet.example.com' 
 Get-SfosL2TPConfiguration
 Set-SfosL2TPConfiguration -StartIP '203.0.113.10' -EndIP '203.0.113.20' -PrimaryDNSServer '203.0.113.1'
 Add-SfosL2TPConfigurationMember -MemberName 'VPNUser1'
+Get-SfosL2TPConnection -NameLike 'Branch'
 ```
 
 ## Cmdlets
@@ -133,7 +134,10 @@ Add-SfosL2TPConfigurationMember -MemberName 'VPNUser1'
 | `New-SfosIPsecConnection -PresharedKey` | Not enforced: the create succeeds without a key and stores an empty one on an active connection. | Pass `-PresharedKey` whenever `-AuthenticationType` is `PresharedKey`; check the `PresharedKey` property of `Get-SfosIPsecConnection` if in doubt. |
 | `New-SfosVPNFailoverGroup` | Needs `-AutomaticFailback` and at least two `-Connection` members that already exist; any shortfall answers the same `400 failed to bind json`. Only one failover group can exist - a second one is refused with `400` or `409`, whatever it is called. | Create the member connections first, pass two or more of them plus `-AutomaticFailback`, and keep to a single group. |
 | `Remove-SfosVPNFailoverGroup` | The member IPsec connections stay; only the group and its failover monitoring go. | Remove the members separately if they are no longer wanted. |
-| `New-SfosL2TPConnection` | The create path does not succeed against this firmware. | Do not rely on the cmdlet to create objects. |
+| `New-SfosL2TPConnection` | Needs `-Policy` and both `-LocalWANPort` and `-AliasLocalWANPort` on the same interface, none of which the API reference marks mandatory. A missing `-Policy` answers `500`, a missing `-LocalWANPort` answers `545`, and neither response names a field. | Pass `-Policy`; `-LocalWANPort` defaults to `-AliasLocalWANPort`. |
+| `New-`/`Set-SfosL2TPConnection -LocalID` / `-RemoteID` | Stored only when `-LocalIDType` / `-RemoteIDType` is passed (or already on record) as well; without the type the firewall discards the ID and still answers `200`/`201`. Both cmdlets now throw client-side before calling the firewall in that case. | Pass the matching type with every ID. A connection created before this check existed can still carry an ID with no type on record; `Set-` only throws if you touch that ID. |
+| `Get-SfosL2TPConnection -NameLike` | The entity accepts no server-side filter, so the cmdlet reads every connection and matches the name on the client. | Nothing to do; expect the full list on the wire. |
+| `Set-SfosL2TPConnection -PresharedKey` | Never read back, so it is not part of the read-modify-write. Any call against a PresharedKey connection re-sends and overwrites the key on the firewall, even when the change requested is unrelated (for example only `-Description`). | Pass the current key on every call to a PresharedKey connection, not just when changing it. |
 | `-ServerConfigurationFile` (`New-`/`Set-SfosSiteToSiteClient`) | Uploaded as a multipart file; the local `.apc`/`.epc` path must exist when the cmdlet runs. The upload mechanism is confirmed against a live firewall, but the success path with a genuine exported file has not been verified. | Keep the source file local and reachable; treat the result as unconfirmed until checked independently. |
 | `SiteToSiteServer` / `L2TPConnection` names | Must not contain a hyphen. | Use hyphen-free names. |
 | `Set-SfosL2TPConfiguration` / `Set-SfosPPTPConfiguration` | Require `-StartIP`, `-EndIP` and `-PrimaryDNSServer` on every update; once a value is written it cannot be cleared back to empty through the API. | Treat the first write to either singleton as permanent. |

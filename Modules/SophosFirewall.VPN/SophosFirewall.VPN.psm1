@@ -7448,14 +7448,28 @@ function Remove-SfosSiteToSiteServer {
 #    Assert-SfosApiReturnSuccess's own contract (no status found => treated as success) and
 #    needs no special handling in Get-SfosL2TPConfiguration/Get-SfosPPTPConfiguration.
 #
-# 6. Get-SfosL2TPConnection's empty-result shape differs between an unfiltered and a
-#    filtered call: unfiltered, an empty firewall answers the usual
-#    '<L2TPConnection><Configuration><Status>No. of records Zero.</Status></Configuration></
-#    L2TPConnection>'; filtered (a <Filter> sent, no match), it instead answers a bare
-#    self-closing '<L2TPConnection/>' with no <Configuration> and no <Status> at all. Both
-#    shapes are handled identically here because this cmdlet counts nodes that carry a
-#    <Name> rather than inspecting <Status> to decide "empty" - see Get-SfosGatewayHost's
-#    precedent.
+# 6. L2TPConnection accepts no server-side filter at all. A <Filter> block of any kind -
+#    a Name key, an unsupported key, or an empty <Filter/> - makes the firewall answer a
+#    bare self-closing '<L2TPConnection/>' with no <Configuration> and no <Status>,
+#    whether or not objects match. That is indistinguishable from "nothing found", which
+#    is why Get-SfosL2TPConnection never sends one and applies -NameLike to the XML nodes
+#    on the client. An unfiltered read on an empty firewall answers the usual
+#    '<L2TPConnection><Configuration><Status>No. of records Zero.</Status></Configuration>
+#    </L2TPConnection>'; the cmdlet decides "empty" by counting nodes that carry a <Name>
+#    rather than by inspecting <Status> - see Get-SfosGatewayHost's precedent.
+#
+# 7. New-SfosL2TPConnection needs BOTH <Policy> and <LocalWANPort>, neither of which the
+#    reference marks mandatory, and the two failures look unrelated: <Policy> missing
+#    answers 500 "Operation could not be performed on Entity.", <LocalWANPort> missing
+#    answers 545 "Operation failed." Neither response carries an InvalidParams list, so
+#    the firewall never names the field. LocalID and RemoteID are silently dropped when
+#    LocalIDType/RemoteIDType are absent - stored empty, answered 200/201, no error at
+#    all. New-SfosL2TPConnection therefore requires -LocalIDType/-RemoteIDType and throws
+#    client-side if either is missing (LocalID/RemoteID are already mandatory, so an ID
+#    is always sent). Set-SfosL2TPConnection throws the same way whenever the caller
+#    changes -LocalID/-RemoteID and the resolved type - bound or already on the object -
+#    is empty; an ID left untouched is not re-checked, so a connection created before this
+#    guard existed can still carry an ID with no type on record.
 
 #region L2TPConfiguration
 
@@ -8072,9 +8086,9 @@ function Remove-SfosL2TPConfigurationMember {
     System.Xml.XmlElement when -AsXml is used, and an empty array when no object matches.
 
 .NOTES
-    You can combine several filters. The firewall itself evaluates only the first one
-    server-side, so every filter you supply is also applied on the client; the result
-    always matches all filters you gave.
+    The firewall offers no server-side filter for this entity, so the cmdlet reads every
+    connection and applies -NameLike on the client. The same set is returned with and
+    without -AsXml. Note that the whole list is transferred on every call.
 
 .EXAMPLE
     Get-SfosL2TPConnection
@@ -8109,16 +8123,13 @@ function Get-SfosL2TPConnection {
 
     $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
 
-    $filterXml = ''
-    if ($NameLike) {
-        $nameLikeEsc = ConvertTo-SfosXmlEscaped -Text $NameLike
-        $filterXml = ('<Filter><key name="Name" criteria="like">{0}</key></Filter>' -f $nameLikeEsc)
-    }
-
+    # This entity supports no server-side filter key. Any <Filter> - even an empty one -
+    # makes the firewall answer a bare <L2TPConnection/> with no rows and no status, which
+    # is indistinguishable from "nothing matches". The read is always unfiltered and
+    # -NameLike is applied client-side below.
     $inner = @"
 <Get>
   <L2TPConnection>
-    $filterXml
   </L2TPConnection>
 </Get>
 "@
@@ -8196,8 +8207,9 @@ function Get-SfosL2TPConnection {
     left empty.
 
 .PARAMETER Policy
-    Optional. Name of an existing VPN profile, for example DefaultL2TP. If omitted, the
-    field is left empty.
+    Required. Name of an existing VPN profile, for example DefaultL2TP. The firewall
+    refuses a create without it and names no field in the refusal, so the cmdlet checks the
+    parameter before sending the request.
 
 .PARAMETER ActionOnVPNRestart
     Required. Behavior when the VPN service restarts: Disable or RespondOnly.
@@ -8213,15 +8225,18 @@ function Get-SfosL2TPConnection {
     to present.
 
 .PARAMETER LocalWANPort
-    Optional. Local WAN interface name, for example Port2. If omitted, the field is left
-    empty.
+    Optional. Local WAN interface name, for example Port2. The firewall needs this field
+    and -AliasLocalWANPort set to the same interface. If omitted, the value of
+    -AliasLocalWANPort is used.
 
 .PARAMETER AliasLocalWANPort
     Required. Alias of the local WAN port to bind the connection to.
 
 .PARAMETER LocalIDType
-    Optional. Type of the local ID: DNS, IP Address, Email or DER ASN1 DN (X.509). If
-    omitted, the field is left empty.
+    Required. Type of the local ID: DNS, IP Address, Email or DER ASN1 DN (X.509). The
+    firewall accepts a create that omits it and silently discards -LocalID instead of
+    rejecting the request, so the cmdlet requires this parameter and throws before calling
+    the firewall if it is missing.
 
 .PARAMETER LocalID
     Required. Local ID value, in the format matching -LocalIDType.
@@ -8237,8 +8252,10 @@ function Get-SfosL2TPConnection {
     remote LAN reachable through this connection.
 
 .PARAMETER RemoteIDType
-    Optional. Type of the remote ID: DNS, IP Address, Email or DER ASN1 DN (X.509). If
-    omitted, the field is left empty.
+    Required. Type of the remote ID: DNS, IP Address, Email or DER ASN1 DN (X.509). The
+    firewall accepts a create that omits it and silently discards -RemoteID instead of
+    rejecting the request, so the cmdlet requires this parameter and throws before calling
+    the firewall if it is missing.
 
 .PARAMETER RemoteID
     Required. Remote ID value, in the format matching -RemoteIDType.
@@ -8288,22 +8305,25 @@ function Get-SfosL2TPConnection {
     request.
 
 .EXAMPLE
-    New-SfosL2TPConnection -Name 'BranchL2TP' -ActionOnVPNRestart Disable `
-        -AuthenticationType PresharedKey -PresharedKey (Read-Host -AsSecureString) `
-        -AliasLocalWANPort 'Port2' -LocalID '203.0.113.1' -RemoteHost '203.0.113.10' `
-        -RemoteLANNetwork 'RemoteNet' -RemoteID '203.0.113.10' -LocalPort 1701 `
-        -RemotePort '*' -WhatIf
+    New-SfosL2TPConnection -Name 'BranchL2TP' -Policy 'DefaultL2TP' `
+        -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+        -PresharedKey (Read-Host -AsSecureString) -AliasLocalWANPort 'Port2' `
+        -LocalIDType 'IP Address' -LocalID '203.0.113.1' -RemoteHost '203.0.113.10' `
+        -RemoteLANNetwork 'RemoteNet' -RemoteIDType 'IP Address' `
+        -RemoteID '203.0.113.10' -LocalPort '*' -RemotePort '*' -WhatIf
 
     Shows what the connection would look like without sending it to the firewall.
 
 .EXAMPLE
-    New-SfosL2TPConnection -Name 'BranchL2TP' -ActionOnVPNRestart Disable `
-        -AuthenticationType PresharedKey -PresharedKey (Read-Host -AsSecureString) `
-        -AliasLocalWANPort 'Port2' -LocalID '203.0.113.1' -RemoteHost '203.0.113.10' `
-        -RemoteLANNetwork 'RemoteNet' -RemoteID '203.0.113.10' -LocalPort 1701 `
-        -RemotePort '*'
+    New-SfosL2TPConnection -Name 'BranchL2TP' -Policy 'DefaultL2TP' `
+        -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+        -PresharedKey (Read-Host -AsSecureString) -AliasLocalWANPort 'Port2' `
+        -LocalIDType 'IP Address' -LocalID '203.0.113.1' -RemoteHost '203.0.113.10' `
+        -RemoteLANNetwork 'RemoteNet' -RemoteIDType 'IP Address' `
+        -RemoteID '203.0.113.10' -LocalPort '*' -RemotePort '*'
 
-    Creates an L2TP connection authenticated with a pre-shared key.
+    Creates an L2TP connection authenticated with a pre-shared key. -LocalWANPort defaults
+    to -AliasLocalWANPort.
 
 .LINK
     https://docs.sophos.com/nsg/sophos-firewall/22.0/api/
@@ -8387,6 +8407,30 @@ function New-SfosL2TPConnection {
     }
     if ($AuthenticationType -eq 'DigitalCertificate' -and -not $LocalCertificate) {
         throw "L2TPConnection '$Name': -AuthenticationType DigitalCertificate requires -LocalCertificate."
+    }
+
+    # The firewall refuses a create without a VPN profile, with a bare 500 that names no
+    # field. Checked here so the message says which parameter to add.
+    if (-not $Policy) {
+        throw "The L2TPConnection object '$Name' cannot be created without -Policy; the firewall rejects such a request with a 500 that names no field. Pass an existing VPN profile, for example DefaultL2TP."
+    }
+
+    # LocalID/RemoteID are mandatory, but the firewall silently drops whichever one is sent
+    # without its matching ...IDType and still answers success - see .NOTES point 7. Checked
+    # here rather than inferred: a bare string cannot say whether it is an address, a DNS
+    # name or a DN.
+    if (-not $LocalIDType) {
+        throw "The L2TPConnection object '$Name' cannot be created without -LocalIDType; the firewall accepts -LocalID without it and silently discards the value instead of rejecting the request."
+    }
+    if (-not $RemoteIDType) {
+        throw "The L2TPConnection object '$Name' cannot be created without -RemoteIDType; the firewall accepts -RemoteID without it and silently discards the value instead of rejecting the request."
+    }
+
+    # The firewall needs both AliasLocalWANPort and LocalWANPort populated with the same
+    # interface; omitting LocalWANPort answers 545 without naming it. Default LocalWANPort
+    # to the alias unless the caller overrides it.
+    if (-not $PSBoundParameters.ContainsKey('LocalWANPort')) {
+        $LocalWANPort = $AliasLocalWANPort
     }
 
     if (-not $PSCmdlet.ShouldProcess("L2TPConnection '$Name' on $($params.Firewall)", 'Create')) {
@@ -8481,7 +8525,10 @@ function New-SfosL2TPConnection {
     directly, and an account with permission to change VPN objects. -PresharedKey and
     -LocalCertificate are the exception: whichever one the resolved -AuthenticationType
     needs must be supplied explicitly on every call, since it is not read back from the
-    current object.
+    current object. Side effect: because the pre-shared key is never read back, every call
+    against a PresharedKey connection re-sends and overwrites the key on the firewall, even
+    when the change you asked for is unrelated (for example only -Description) - there is no
+    way to update such a connection without resupplying -PresharedKey.
 
 .PARAMETER Name
     Required. Name of the connection to update. Accepts pipeline input by property name.
@@ -8516,10 +8563,17 @@ function New-SfosL2TPConnection {
 
 .PARAMETER LocalIDType
     Optional. Type of the local ID: DNS, IP Address, Email or DER ASN1 DN (X.509). If
-    omitted, the current value is kept.
+    omitted, the current value is kept. Required whenever you also supply -LocalID and the
+    object has no type on record yet.
 
 .PARAMETER LocalID
-    Optional. Local ID value. If omitted, the current value is kept.
+    Optional. Local ID value. If omitted, the current value is kept. The firewall accepts
+    an update that changes -LocalID without a resolved -LocalIDType and silently discards
+    the value on a reported success, so the cmdlet throws before calling the firewall
+    rather than let that happen; supply -LocalIDType together with -LocalID whenever the
+    object has none on record. An object created before this behavior was known can
+    already carry an ID with no type on record - leaving -LocalID untouched never triggers
+    the check, so the inconsistency is not corrected on its own.
 
 .PARAMETER RemoteHost
     Optional. IP address, host name or * of the remote peer. If omitted, the current value
@@ -8535,10 +8589,17 @@ function New-SfosL2TPConnection {
 
 .PARAMETER RemoteIDType
     Optional. Type of the remote ID: DNS, IP Address, Email or DER ASN1 DN (X.509). If
-    omitted, the current value is kept.
+    omitted, the current value is kept. Required whenever you also supply -RemoteID and the
+    object has no type on record yet.
 
 .PARAMETER RemoteID
-    Optional. Remote ID value. If omitted, the current value is kept.
+    Optional. Remote ID value. If omitted, the current value is kept. The firewall accepts
+    an update that changes -RemoteID without a resolved -RemoteIDType and silently discards
+    the value on a reported success, so the cmdlet throws before calling the firewall
+    rather than let that happen; supply -RemoteIDType together with -RemoteID whenever the
+    object has none on record. An object created before this behavior was known can
+    already carry an ID with no type on record - leaving -RemoteID untouched never triggers
+    the check, so the inconsistency is not corrected on its own.
 
 .PARAMETER LocalPort
     Optional. Local UDP port, 1-65535 or *. If omitted, the current value is kept.
@@ -8698,6 +8759,18 @@ function Set-SfosL2TPConnection {
         }
         if ($targetAuthType -eq 'DigitalCertificate' -and -not $LocalCertificate) {
             throw "L2TPConnection '$Name': the resolved AuthenticationType is DigitalCertificate, which requires -LocalCertificate to be supplied on every Set call (it is not read back from the current object - see .NOTES)."
+        }
+
+        # The firewall accepts a new -LocalID/-RemoteID without its matching …IDType and
+        # silently discards the value on a 200/201 instead of rejecting the request - see
+        # .NOTES point 7. Checked only when the ID itself is being changed: a bare string
+        # cannot say whether it is an address, a DNS name or a DN, so the type is never
+        # inferred, and an ID left untouched keeps whatever type the object already has.
+        if ($bp.ContainsKey('LocalID') -and -not $targetLocalIdType) {
+            throw "L2TPConnection '$Name': -LocalID was supplied without -LocalIDType (and the object has none on record); the firewall accepts the request and silently discards the value instead of rejecting it."
+        }
+        if ($bp.ContainsKey('RemoteID') -and -not $targetRemoteIdType) {
+            throw "L2TPConnection '$Name': -RemoteID was supplied without -RemoteIDType (and the object has none on record); the firewall accepts the request and silently discards the value instead of rejecting it."
         }
 
         if (-not $PSCmdlet.ShouldProcess("L2TPConnection '$Name' on $($params.Firewall)", 'Update')) {

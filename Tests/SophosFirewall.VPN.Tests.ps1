@@ -340,6 +340,41 @@ Describe 'Get-* commands - correct root element and empty-result handling' {
         }
     }
 
+    Context 'Get-SfosL2TPConnection -NameLike - client-side only, the entity has no server-side filter' {
+        BeforeEach {
+            # The firewall answers ANY <Filter> on this entity with a bare, row-less and
+            # status-less <L2TPConnection/>, so a server-side filter reported existing
+            # connections as missing and made Set-/Remove-SfosL2TPConnection unusable.
+            Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
+                if ($InnerXml -match '<Filter>') {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection transactionid="" /></Response>' }
+                }
+                else {
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection><Configuration><Name>BranchL2TP</Name><Policy>DefaultL2TP</Policy></Configuration><Configuration><Name>HeadOfficeL2TP</Name><Policy>DefaultL2TP</Policy></Configuration></L2TPConnection></Response>' }
+                }
+            }
+        }
+        It 'sends no Filter element even when -NameLike is given' {
+            Get-SfosL2TPConnection -NameLike 'Branch' @conn | Out-Null
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -notmatch '<Filter>'
+            }
+        }
+        It 'finds an existing connection by name, matching a substring' {
+            @(Get-SfosL2TPConnection -NameLike 'Branch' @conn).Name | Should -Be 'BranchL2TP'
+            @(Get-SfosL2TPConnection -NameLike 'ranch' @conn).Name | Should -Be 'BranchL2TP'
+        }
+        It 'returns the same set with -AsXml' {
+            $xml = @(Get-SfosL2TPConnection -NameLike 'Branch' @conn -AsXml)
+            $xml.Count | Should -Be 1
+            $xml[0].Name | Should -Be 'BranchL2TP'
+        }
+        It 'still reports nothing for a name that does not exist' {
+            @(Get-SfosL2TPConnection -NameLike 'NoSuchConnection' @conn).Count | Should -Be 0
+            @(Get-SfosL2TPConnection -NameLike 'NoSuchConnection' @conn -AsXml).Count | Should -Be 0
+        }
+    }
+
     Context 'Get-SfosPPTPConfiguration - singleton, mirrors L2TPConfiguration' {
         BeforeEach {
             # Real captured shape (scratchpad/vpn-live/PPTPConfiguration.xml)
@@ -673,9 +708,9 @@ Describe 'New-*/Set-* XML generation' {
             (Get-Command New-SfosL2TPConnection).Parameters['PresharedKey'].ParameterType.Name | Should -Be 'SecureString'
             $psk = ConvertTo-SecureString 'L2TPSecret1' -AsPlainText -Force
 
-            New-SfosL2TPConnection -Name 'ZZWVL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
-                -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalID '198.51.100.1' `
-                -RemoteHost '198.51.100.2' -RemoteLANNetwork 'ZZRemoteLAN' -RemoteID '198.51.100.2' `
+            New-SfosL2TPConnection -Name 'ZZWVL2TP' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+                -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalIDType 'IP Address' -LocalID '198.51.100.1' `
+                -RemoteHost '198.51.100.2' -RemoteLANNetwork 'ZZRemoteLAN' -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' `
                 -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false
 
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
@@ -686,17 +721,66 @@ Describe 'New-*/Set-* XML generation' {
         }
 
         It 'throws client-side when -AuthenticationType PresharedKey is requested without -PresharedKey' {
-            { New-SfosL2TPConnection -Name 'ZZWVL2TP2' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+            { New-SfosL2TPConnection -Name 'ZZWVL2TP2' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
                     -AliasLocalWANPort 'Port2' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' `
                     -RemoteLANNetwork 'ZZRemoteLAN' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false } |
                 Should -Throw '*requires -PresharedKey*'
+        }
+
+        It 'throws client-side without -Policy, which the firewall refuses with a 500 naming no field' {
+            $psk = [System.Security.SecureString]::new()
+            { New-SfosL2TPConnection -Name 'ZZWVL2TP3' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' `
+                    -RemoteLANNetwork 'ZZRemoteLAN' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false } |
+                Should -Throw '*without -Policy*'
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0 -Exactly
+        }
+
+        It 'defaults LocalWANPort to AliasLocalWANPort, which the firewall needs alongside it' {
+            $psk = [System.Security.SecureString]::new()
+            New-SfosL2TPConnection -Name 'ZZWVL2TP4' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable `
+                -AuthenticationType PresharedKey -PresharedKey $psk -AliasLocalWANPort 'Port2' `
+                -LocalIDType 'IP Address' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' -RemoteLANNetwork 'ZZRemoteLAN' `
+                -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<Policy>DefaultL2TP</Policy>' -and
+                $InnerXml -match '<LocalWANPort>Port2</LocalWANPort>' -and
+                $InnerXml -match '<AliasLocalWANPort>Port2</AliasLocalWANPort>'
+            }
+        }
+
+        It 'throws client-side without -LocalIDType, which the firewall silently discards -LocalID for' {
+            $psk = [System.Security.SecureString]::new()
+            { New-SfosL2TPConnection -Name 'ZZWVL2TP5' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' `
+                    -RemoteLANNetwork 'ZZRemoteLAN' -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false } |
+                Should -Throw '*without -LocalIDType*'
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0 -Exactly
+        }
+
+        It 'throws client-side without -RemoteIDType, which the firewall silently discards -RemoteID for' {
+            $psk = [System.Security.SecureString]::new()
+            { New-SfosL2TPConnection -Name 'ZZWVL2TP6' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalIDType 'IP Address' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' `
+                    -RemoteLANNetwork 'ZZRemoteLAN' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false } |
+                Should -Throw '*without -RemoteIDType*'
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0 -Exactly
         }
     }
 
     Context 'Set-SfosL2TPConnection' {
         BeforeEach {
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
-                if ($InnerXml -match '<Get>') {
+                if ($InnerXml -match '<Filter>') {
+                    # A regression guard: if Get-SfosL2TPConnection ever sends a <Filter>
+                    # again, this is the measured shape the firewall answers with - no rows,
+                    # no status - which would make the existence check below fail "not
+                    # found" against an object that exists. Checked first, so a regression
+                    # here fails loudly instead of by coincidence matching the <Get> branch.
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection transactionid="" /></Response>' }
+                }
+                elseif ($InnerXml -match '<Get>') {
                     [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection><Configuration><Name>ZZWVL2TPSet</Name><Description></Description><ActionOnVPNRestart>Disable</ActionOnVPNRestart><AuthenticationType>PresharedKey</AuthenticationType><AliasLocalWANPort>Port2</AliasLocalWANPort><LocalID>198.51.100.1</LocalID><RemoteHost>198.51.100.2</RemoteHost><AllowNATTraversal>Enable</AllowNATTraversal><RemoteID>198.51.100.2</RemoteID><LocalPort>1701</LocalPort><RemotePort>*</RemotePort></Configuration></L2TPConnection></Response>' }
                 }
                 else {
@@ -718,6 +802,34 @@ Describe 'New-*/Set-* XML generation' {
             Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
                 $InnerXml -match '<Set operation="update">' -and
                 $InnerXml -match '<PresharedKey>NewL2TPSecret1</PresharedKey>'
+            }
+        }
+
+        It 'throws client-side when -LocalID is changed without a resolved -LocalIDType' {
+            # The mocked current object (line above) already carries LocalID with no
+            # LocalIDType on record - the fixture reproduces an object created before this
+            # guard existed. Leaving -LocalID untouched (the test above) does not trigger
+            # the check; changing it without supplying the type does.
+            $psk = ConvertTo-SecureString 'NewL2TPSecret1' -AsPlainText -Force
+            { Set-SfosL2TPConnection -Name 'ZZWVL2TPSet' -PresharedKey $psk -LocalID '198.51.100.9' @conn -Confirm:$false } |
+                Should -Throw '*-LocalID was supplied without -LocalIDType*'
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter { $InnerXml -match '<Get>' }
+        }
+
+        It 'throws client-side when -RemoteID is changed without a resolved -RemoteIDType' {
+            $psk = ConvertTo-SecureString 'NewL2TPSecret1' -AsPlainText -Force
+            { Set-SfosL2TPConnection -Name 'ZZWVL2TPSet' -PresharedKey $psk -RemoteID '198.51.100.9' @conn -Confirm:$false } |
+                Should -Throw '*-RemoteID was supplied without -RemoteIDType*'
+        }
+
+        It 'succeeds when -LocalID is changed together with -LocalIDType, fixing an object with none on record' {
+            $psk = ConvertTo-SecureString 'NewL2TPSecret1' -AsPlainText -Force
+            Set-SfosL2TPConnection -Name 'ZZWVL2TPSet' -PresharedKey $psk -LocalIDType 'IP Address' -LocalID '198.51.100.9' @conn -Confirm:$false
+
+            Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 1 -Exactly -ParameterFilter {
+                $InnerXml -match '<Set operation="update">' -and
+                $InnerXml -match '<LocalIDType>IP Address</LocalIDType>' -and
+                $InnerXml -match '<LocalID>198.51.100.9</LocalID>'
             }
         }
     }
@@ -1200,9 +1312,9 @@ Describe 'Measured special-case behaviours' {
 
             $psk = ConvertTo-SecureString 'plain' -AsPlainText -Force
             {
-                New-SfosL2TPConnection -Name 'ZZWI' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
-                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalID '1.1.1.1' -RemoteHost '2.2.2.2' `
-                    -RemoteLANNetwork 'Net' -RemoteID '2.2.2.2' -LocalPort 1701 -RemotePort '*' @conn -WhatIf
+                New-SfosL2TPConnection -Name 'ZZWI' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalIDType 'IP Address' -LocalID '1.1.1.1' -RemoteHost '2.2.2.2' `
+                    -RemoteLANNetwork 'Net' -RemoteIDType 'IP Address' -RemoteID '2.2.2.2' -LocalPort 1701 -RemotePort '*' @conn -WhatIf
             } | Should -Not -Throw
         }
     }
@@ -1351,7 +1463,7 @@ Describe 'ShouldProcess - -WhatIf prevents every write cmdlet from sending a wri
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0 -Exactly -ParameterFilter $writeFilter
     }
     It 'New-SfosL2TPConnection sends no write request under -WhatIf' {
-        New-SfosL2TPConnection -Name 'ZZWIL2TPConn' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalID '1.1.1.1' -RemoteHost '2.2.2.2' -RemoteLANNetwork 'Net' -RemoteID '2.2.2.2' -LocalPort 1701 -RemotePort '*' @conn -WhatIf
+        New-SfosL2TPConnection -Name 'ZZWIL2TPConn' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalIDType 'IP Address' -LocalID '1.1.1.1' -RemoteHost '2.2.2.2' -RemoteLANNetwork 'Net' -RemoteIDType 'IP Address' -RemoteID '2.2.2.2' -LocalPort 1701 -RemotePort '*' @conn -WhatIf
         Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -Times 0 -Exactly -ParameterFilter $writeFilter
     }
 
@@ -1509,9 +1621,9 @@ Describe 'Additional coverage - functions without a prior XML-generation or erro
                 [PSCustomObject]@{ Content = '<Response><Configuration><Status code="501">Operation could not be performed on Entity.</Status></Configuration></Response>' }
             }
 
-            { New-SfosL2TPConnection -Name 'ZZFailOpenL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
-                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' `
-                    -RemoteLANNetwork 'ZZRemoteLAN' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false } |
+            { New-SfosL2TPConnection -Name 'ZZFailOpenL2TP' -Policy 'DefaultL2TP' -ActionOnVPNRestart Disable -AuthenticationType PresharedKey `
+                    -PresharedKey $psk -AliasLocalWANPort 'Port2' -LocalIDType 'IP Address' -LocalID '198.51.100.1' -RemoteHost '198.51.100.2' `
+                    -RemoteLANNetwork 'ZZRemoteLAN' -RemoteIDType 'IP Address' -RemoteID '198.51.100.2' -LocalPort 1701 -RemotePort '*' @conn -Confirm:$false } |
                 Should -Throw '*501*'
         }
 
@@ -1532,6 +1644,13 @@ Describe 'Additional coverage - functions without a prior XML-generation or erro
             Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.VPN -MockWith {
                 if ($InnerXml -match '<Remove>') {
                     [PSCustomObject]@{ Content = '<Response><L2TPConnection><Configuration><Status code="200">Configuration applied successfully.</Status></Configuration></L2TPConnection></Response>' }
+                }
+                elseif ($InnerXml -match '<Filter>') {
+                    # Regression guard, same measured shape as the Set- context above: a
+                    # <Filter> on this entity is answered with no rows and no status, which
+                    # would make the existence check below report "not found" against an
+                    # object that exists.
+                    [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection transactionid="" /></Response>' }
                 }
                 else {
                     [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><L2TPConnection><Configuration><Name>ZZFailOpenL2TPRemove</Name></Configuration></L2TPConnection></Response>' }
