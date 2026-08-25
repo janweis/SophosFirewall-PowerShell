@@ -15711,10 +15711,12 @@ function ConvertTo-SfosDHCPServerStatusXml {
         Switches an existing DHCP server on a Sophos Firewall on or off.
 
         .DESCRIPTION
-        Enables or disables a DHCP scope that already exists on the appliance. The API
-        exposes this as a write-only endpoint: there is no matching read operation, so the
-        current state cannot be checked first and no read-modify-write is possible here,
-        unlike every other Set-* cmdlet in this module.
+        Enables or disables a DHCP scope that already exists on the appliance, through a
+        dedicated status-only endpoint that carries no other field, so there is nothing to
+        read-modify-write here unlike every other Set-* cmdlet in this module. The resulting
+        state can be confirmed afterwards with Get-SfosDHCPServer, whose Status property
+        reflects the change (1 enabled, 0 disabled). Enable-SfosDHCPServer and
+        Disable-SfosDHCPServer are the clearer form of this cmdlet's two directions.
 
         .PARAMETER Name
         Required. Name of the existing DHCP server to switch, as shown by Get-SfosDHCPServer.
@@ -15780,6 +15782,12 @@ function ConvertTo-SfosDHCPServerStatusXml {
 
         .LINK
         Get-SfosDHCPServer
+
+        .LINK
+        Enable-SfosDHCPServer
+
+        .LINK
+        Disable-SfosDHCPServer
 #>
 function Set-SfosDHCPServerStatus {
     [CmdletBinding(SupportsShouldProcess)]
@@ -15825,6 +15833,220 @@ function Set-SfosDHCPServerStatus {
 
         $XmlResponse = [xml]$response.Content
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DHCPServerStatus' -Action 'set status' -Target $Name
+    }
+}
+
+<#
+        .SYNOPSIS
+        Switches on an existing DHCP server on a Sophos Firewall.
+
+        .DESCRIPTION
+        Enables a DHCP scope that already exists on the appliance. This is the clearer form
+        of Set-SfosDHCPServerStatus -Status ON and sends the same request through it. The
+        resulting state can be confirmed with Get-SfosDHCPServer, whose Status property
+        reads 1 once the scope is enabled.
+
+        .PARAMETER Name
+        Required. Name of the existing DHCP server to switch on, as shown by
+        Get-SfosDHCPServer. Accepts pipeline input by property name.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs administrative permission.
+        If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .INPUTS
+        System.Management.Automation.PSCustomObject. A Get-SfosDHCPServer result can be piped
+        in; Name binds by property name.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the firewall rejects the
+        request.
+
+        .EXAMPLE
+        Enable-SfosDHCPServer -Name 'Lab-Scope' -WhatIf
+
+        Shows what enabling the scope would send, without sending it to the firewall.
+
+        .EXAMPLE
+        Enable-SfosDHCPServer -Name 'Lab-Scope'
+
+        Enables the DHCP scope named Lab-Scope. The cmdlet asks for confirmation before it
+        writes.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/CONFIGURE/Network/DHCPServerStatus/operations/DHCPServerstatuschange.html
+
+        .LINK
+        Set-SfosDHCPServerStatus
+
+        .LINK
+        Disable-SfosDHCPServer
+
+        .LINK
+        Get-SfosDHCPServer
+#>
+function Enable-SfosDHCPServer {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        if (-not $PSCmdlet.ShouldProcess("DHCPServer '$Name' on $($params.Firewall)", 'Enable')) {
+            return
+        }
+
+        Set-SfosDHCPServerStatus -Name $Name -Status ON `
+            -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
+    }
+}
+
+<#
+        .SYNOPSIS
+        Switches off an existing DHCP server on a Sophos Firewall.
+
+        .DESCRIPTION
+        Disables a DHCP scope that already exists on the appliance. This is the clearer form
+        of Set-SfosDHCPServerStatus -Status OFF and sends the same request through it. The
+        resulting state can be confirmed with Get-SfosDHCPServer, whose Status property reads
+        0 once the scope is disabled.
+
+        .PARAMETER Name
+        Required. Name of the existing DHCP server to switch off, as shown by
+        Get-SfosDHCPServer. Accepts pipeline input by property name.
+
+        .PARAMETER Firewall
+        Optional. Host name or IP address of the firewall. If omitted, the value from the
+        current connection is used.
+
+        .PARAMETER Port
+        Optional. TCP port of the management API, usually 4444. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER Username
+        Optional. User name for the API login. The account needs administrative permission.
+        If omitted, the value from the current connection is used.
+
+        .PARAMETER Password
+        Optional. Password for the API login, as a SecureString. If omitted, the value from
+        the current connection is used.
+
+        .PARAMETER SkipCertificateCheck
+        Optional. Accepts the firewall certificate without validating it. Use this only for
+        appliances that still present a self-signed certificate. If omitted, the certificate
+        is validated.
+
+        .PARAMETER Session
+        Optional. A session object from Connect-SfosFirewall, or the name of a session that
+        was registered with Connect-SfosFirewall -Name. Use it to address a specific firewall
+        when you work with more than one at a time. Any connection parameter you pass
+        explicitly still takes precedence. If omitted, the stored default connection is used.
+
+        .INPUTS
+        System.Management.Automation.PSCustomObject. A Get-SfosDHCPServer result can be piped
+        in; Name binds by property name.
+
+        .OUTPUTS
+        None. The cmdlet writes no output and raises an error if the firewall rejects the
+        request.
+
+        .NOTES
+        Turning off a DHCP server stops address assignment for every client on that segment.
+        Existing leases keep working until they expire, so the effect is delayed and easy to
+        miss. Check the scope name with Get-SfosDHCPServer first, and use -WhatIf to preview
+        the call.
+
+        .EXAMPLE
+        Disable-SfosDHCPServer -Name 'Lab-Scope' -WhatIf
+
+        Shows what disabling the scope would send, without sending it to the firewall.
+
+        .EXAMPLE
+        Disable-SfosDHCPServer -Name 'Lab-Scope'
+
+        Disables the DHCP scope named Lab-Scope. The cmdlet asks for confirmation before it
+        writes.
+
+        .LINK
+        https://docs.sophos.com/nsg/sophos-firewall/22.0/api/CONFIGURE/Network/DHCPServerStatus/operations/DHCPServerstatuschange.html
+
+        .LINK
+        Set-SfosDHCPServerStatus
+
+        .LINK
+        Enable-SfosDHCPServer
+
+        .LINK
+        Get-SfosDHCPServer
+#>
+function Disable-SfosDHCPServer {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory, ValueFromPipelineByPropertyName)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Name,
+
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    begin {
+        $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+    }
+
+    process {
+        if (-not $PSCmdlet.ShouldProcess("DHCPServer '$Name' on $($params.Firewall)", 'Disable')) {
+            return
+        }
+
+        Set-SfosDHCPServerStatus -Name $Name -Status OFF `
+            -Firewall $params.Firewall -Port $params.Port `
+            -Username $params.Username -Password $params.Password `
+            -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
     }
 }
 

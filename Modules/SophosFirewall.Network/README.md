@@ -151,6 +151,8 @@ New-SfosDNSRequestRoute -DomainName 'internal.example.com' -TargetServer 'Intern
 | `Set-SfosDHCPServer` | Updates a DHCP server. |
 | `Remove-SfosDHCPServer` | Removes a DHCP server. |
 | `Set-SfosDHCPServerStatus` | Switches an existing DHCP server on or off. |
+| `Enable-SfosDHCPServer` | Switches an existing DHCP server on. |
+| `Disable-SfosDHCPServer` | Switches an existing DHCP server off. |
 | `Get-SfosDHCPServerIpv6` | Retrieves IPv6 DHCP server objects. |
 | `New-SfosDHCPServerIpv6` | Creates an IPv6 DHCP server. |
 | `Set-SfosDHCPServerIpv6` | Updates an IPv6 DHCP server. |
