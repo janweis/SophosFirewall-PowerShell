@@ -652,6 +652,42 @@ Describe 'Assert-SfosApiReturnSuccess - Fail-open guard for a status at an unexp
         [string]$warnings[0] | Should -Match 'outside the expected path'
     }
 
+    It 'Should emit the fallback-path warning on a success-with-warning code (201), not only on 200/216' {
+        # The blind spot this covers: L2TPConnection can answer 201 rather than 200, and the
+        # fallback-path warning used to be wired to the 200/216 branch only, so a wrong
+        # -ObjectName on a 201 response was reported without ever naming the path deviation.
+        $xml = [xml]@'
+<Response APIVersion="2200.1">
+  <Login><status>Authentication Successful</status></Login>
+  <Configuration><Status code="201">Configuration applied successfully.</Status></Configuration>
+</Response>
+'@
+        Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'L2TPConnection/Configuration' -Action 'create' -Target 'l2tpconn01' -WarningVariable warnings -WarningAction SilentlyContinue
+        ($warnings | Where-Object { $_ -match 'outside the expected path' }).Count | Should -BeGreaterThan 0
+        # The code's own warning must still fire too - the fix adds a warning, it does not
+        # replace the existing one.
+        ($warnings | Where-Object { $_ -match 'reported code 201' }).Count | Should -Be 1
+    }
+
+    It 'Should emit the fallback-path warning on an undocumented-but-accepted code (217), not only on 200/216' {
+        $xml = [xml]@'
+<Response APIVersion="2200.1">
+  <Login><status>Authentication Successful</status></Login>
+  <Configuration><Status code="217">Unable to get status message</Status></Configuration>
+</Response>
+'@
+        Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'L2TPConnection/Configuration' -Action 'create' -Target 'l2tpconn01' -WarningVariable warnings -WarningAction SilentlyContinue
+        ($warnings | Where-Object { $_ -match 'outside the expected path' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'Should not change the success/failure decision for a fallback-path 201 or 217 - both still succeed' {
+        foreach ($code in 201, 217) {
+            $xml = [xml]"<Response APIVersion=`"2200.1`"><Login><status>Authentication Successful</status></Login><Configuration><Status code=`"$code`">msg</Status></Configuration></Response>"
+            { Assert-SfosApiReturnSuccess -Xml $xml -ObjectName 'L2TPConnection/Configuration' -Action 'create' -Target 'l2tpconn01' -WarningAction SilentlyContinue -ErrorAction Stop } |
+                Should -Not -Throw
+        }
+    }
+
     It 'Should not fail open on a Status data field even when the fallback search runs' {
         # Same data-field exclusion as the primary lookup ('not(../Name)') has to hold for
         # the fallback search too, or a FirewallRule/NATRule's <Status>Enable</Status> would

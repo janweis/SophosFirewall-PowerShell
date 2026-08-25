@@ -855,11 +855,16 @@ function Assert-SfosApiReturnSuccess {
             throw "Sophos API returned an unreadable status code while trying to $actionPart$targetPart. Code '$($status.Code)' - $($status.Message) (StatusPath=$($status.XPathHint))"
         }
 
-        # Status codes per the table published by Sophos
+        # Status codes per the table published by Sophos. The fallback-path warning is a
+        # separate signal from the per-code messages below it: the status was found, but not
+        # where -ObjectName expected it, which is as true on a 201 or a 217 as on a 200.
+        $isSuccessCode = $code -eq 200 -or $code -eq 216 -or $code -eq 201 -or $code -eq 203 `
+            -or ($code -ge 211 -and $code -le 215) -or $code -eq 217 -or $code -eq 222
+        if ($fallbackUsed -and $isSuccessCode) {
+            Write-Warning "Sophos API reported success (code $code) while trying to $actionPart$targetPart, but the status was found outside the expected path for -ObjectName '$ObjectName'. The operation likely succeeded; measure and correct -ObjectName for this operation. (StatusPath=$($status.XPathHint))"
+        }
+
         if ($code -eq 200 -or $code -eq 216) {
-            if ($fallbackUsed) {
-                Write-Warning "Sophos API reported success (code $code) while trying to $actionPart$targetPart, but the status was found outside the expected path for -ObjectName '$ObjectName'. The operation likely succeeded; measure and correct -ObjectName for this operation. (StatusPath=$($status.XPathHint))"
-            }
             continue
         }
 
