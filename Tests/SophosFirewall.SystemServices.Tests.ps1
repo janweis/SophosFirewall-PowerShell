@@ -14,8 +14,9 @@
     selection); Set-SfosSyslogServer (LogSettings subtree preservation on a partial
     update); Set-SfosSystemService (nested per-daemon element plus Action, and the
     undocumented code 202 treated as a local success-with-warning); the HAConfigure
-    code-less "Transaction fail" no-peer-configured case; and the shared status-parsing
-    error paths (5xx throws, "No. of records Zero." yields @()). A final Describe
+    code-less "Transaction fail" no-peer-configured case; the four RED writes, whose
+    status arrives under the child container rather than under <RED>; and the shared
+    status-parsing error paths (5xx throws, "No. of records Zero." yields @()). A final Describe
     exercises the -Session parameter end to end against a named, non-default session.
 
 .NOTES
@@ -278,6 +279,118 @@ Describe 'Get-SfosHAConfiguration - code-less Transaction fail (no HA peer)' {
         }
 
         { Get-SfosHAConfiguration @conn } | Should -Throw '*529*'
+    }
+}
+
+Describe 'RED writes - status path of the child container' {
+
+    BeforeAll {
+        $conn = @{
+            Firewall = 'fw.example.test'
+            Port     = 4444
+            Username = 'apiuser'
+            Password = (ConvertTo-SecureString 'pw' -AsPlainText -Force)
+        }
+    }
+
+    BeforeEach {
+        # Measured response shape, one code per child, taken from the actual appliance answer:
+        # a Get keeps the <RED> wrapper, a Set drops it and answers under the child container
+        # that was sent. REDConfiguration and BetaFirmware answered 200; TLSVersionSettings and
+        # DeauthorizeDevice were refused (517, 501 with an empty <InvalidParams/>) while the RED
+        # broker is off - their success path has not been observed, so the mock reflects the
+        # refusal that was actually measured, not a guessed 200. Passing -ObjectName 'RED' on a
+        # Set makes Core find the status only through its fallback search, which both adds a
+        # "found outside the expected path" note to every message it produces (Assert-*
+        # constructs the annotated hint before it knows if the code is a success or a failure)
+        # and warns separately on a 200/216.
+        Mock -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -MockWith {
+            if ($InnerXml -match '<Get>') {
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><RED transactionid=""><REDConfiguration><Status>Disable</Status></REDConfiguration><DeauthorizeDevice><AutoDeauthorization>Disable</AutoDeauthorization><DeauthorizeAfter>60</DeauthorizeAfter></DeauthorizeDevice><TLSVersionSettings><TLSVersion>TLS v1.0 and later</TLSVersion></TLSVersionSettings><BetaFirmware><RunBetaFirmware>Enable</RunBetaFirmware></BetaFirmware></RED></Response>' }
+            }
+            elseif ($InnerXml -match '<TLSVersionSettings>') {
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><TLSVersionSettings transactionid=""><Status code="517">Operation failed. Please contact Support.</Status></TLSVersionSettings></Response>' }
+            }
+            elseif ($InnerXml -match '<DeauthorizeDevice>') {
+                [PSCustomObject]@{ Content = '<Response><Login><status>Authentication Successful</status></Login><DeauthorizeDevice transactionid=""><Status code="501">Configuration parameters validation failed.</Status><InvalidParams /></DeauthorizeDevice></Response>' }
+            }
+            else {
+                $child = ([regex]'<RED>\s*<([A-Za-z]+)>').Match($InnerXml).Groups[1].Value
+                [PSCustomObject]@{ Content = ('<Response><Login><status>Authentication Successful</status></Login><{0} transactionid=""><Status code="200">Configuration applied successfully.</Status></{0}></Response>' -f $child) }
+            }
+        }
+    }
+
+    It 'Set-SfosREDConfiguration reports success without a path warning' {
+        $wv = $null
+        Set-SfosREDConfiguration -Status Disable @conn -Confirm:$false -WarningVariable wv -WarningAction SilentlyContinue
+        $wv | Should -BeNullOrEmpty
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<Set operation="update">' -and
+            $InnerXml -match '<RED>\s*<REDConfiguration>' -and
+            $InnerXml -match '<Status>Disable</Status>'
+        }
+    }
+
+    It 'Set-SfosREDBetaFirmware reports success without a path warning' {
+        $wv = $null
+        Set-SfosREDBetaFirmware -RunBetaFirmware Enable @conn -Confirm:$false -WarningVariable wv -WarningAction SilentlyContinue
+        $wv | Should -BeNullOrEmpty
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<Set operation="update">' -and
+            $InnerXml -match '<RED>\s*<BetaFirmware>' -and
+            $InnerXml -match '<RunBetaFirmware>Enable</RunBetaFirmware>'
+        }
+    }
+
+    It 'Set-SfosREDTLSVersionSettings throws on the measured refusal, naming the child status path' {
+        # This is the discriminating case: with the old -ObjectName 'RED', Core's fallback
+        # search still finds this coded status and still throws, so a bare "throws" assertion
+        # would pass under either value and prove nothing. The fallback additionally stamps
+        # every hint it builds with "found outside the expected path", success or failure alike
+        # - that annotation is what the wrong -ObjectName leaves behind and the corrected one
+        # does not, so its absence is what actually distinguishes the two.
+        $errorRecord = $null
+        try {
+            Set-SfosREDTLSVersionSettings -TLSVersion 'TLS v1.0 and later' @conn -Confirm:$false
+        }
+        catch { $errorRecord = $_ }
+
+        $errorRecord | Should -Not -BeNullOrEmpty
+        $errorRecord.Exception.Message | Should -Match '517'
+        $errorRecord.Exception.Message | Should -Not -Match 'found outside the expected path'
+        $errorRecord.Exception.Message | Should -Match 'StatusPath=/Response/TLSVersionSettings/Status\)'
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<Set operation="update">' -and
+            $InnerXml -match '<RED>\s*<TLSVersionSettings>' -and
+            $InnerXml -match '<TLSVersion>TLS v1\.0 and later</TLSVersion>'
+        }
+    }
+
+    It 'Set-SfosREDDeviceDeauthorizationSettings throws on the measured refusal, naming the child status path' {
+        # Same discriminator as the TLS test above: the assertion that actually catches a
+        # regression to -ObjectName 'RED' is the absence of the fallback annotation, not the
+        # throw itself.
+        $errorRecord = $null
+        try {
+            Set-SfosREDDeviceDeauthorizationSettings -AutoDeauthorization Disable -DeauthorizeAfter 60 @conn -Confirm:$false
+        }
+        catch { $errorRecord = $_ }
+
+        $errorRecord | Should -Not -BeNullOrEmpty
+        $errorRecord.Exception.Message | Should -Match '501'
+        $errorRecord.Exception.Message | Should -Not -Match 'found outside the expected path'
+        $errorRecord.Exception.Message | Should -Match 'StatusPath=/Response/DeauthorizeDevice/Status\)'
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<Set operation="update">' -and
+            $InnerXml -match '<RED>\s*<DeauthorizeDevice>' -and
+            $InnerXml -match '<AutoDeauthorization>Disable</AutoDeauthorization>' -and
+            $InnerXml -match '<DeauthorizeAfter>60</DeauthorizeAfter>'
+        }
     }
 }
 

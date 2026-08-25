@@ -2931,7 +2931,8 @@ function Set-SfosREDConfiguration {
         }
 
         $XmlResponse = [xml]$response.Content
-        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'RED' -Action 'update' -Target 'REDConfiguration'
+        # A Set drops the outer <RED>: the status lands at /Response/REDConfiguration/Status.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'REDConfiguration' -Action 'update' -Target 'REDConfiguration'
     }
 }
 
@@ -3157,7 +3158,8 @@ function Set-SfosREDTLSVersionSettings {
         }
 
         $XmlResponse = [xml]$response.Content
-        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'RED' -Action 'update' -Target 'TLSVersionSettings'
+        # A Set drops the outer <RED>: the status lands at /Response/TLSVersionSettings/Status.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'TLSVersionSettings' -Action 'update' -Target 'TLSVersionSettings'
     }
 }
 
@@ -3403,7 +3405,8 @@ function Set-SfosREDDeviceDeauthorizationSettings {
         }
 
         $XmlResponse = [xml]$response.Content
-        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'RED' -Action 'update' -Target 'DeauthorizeDevice'
+        # A Set drops the outer <RED>: the status lands at /Response/DeauthorizeDevice/Status.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'DeauthorizeDevice' -Action 'update' -Target 'DeauthorizeDevice'
     }
 }
 
@@ -3620,7 +3623,8 @@ function Set-SfosREDBetaFirmware {
         }
 
         $XmlResponse = [xml]$response.Content
-        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'RED' -Action 'update' -Target 'BetaFirmware'
+        # A Set drops the outer <RED>: the status lands at /Response/BetaFirmware/Status.
+        Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'BetaFirmware' -Action 'update' -Target 'BetaFirmware'
     }
 }
 
