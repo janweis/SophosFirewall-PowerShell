@@ -7,7 +7,7 @@
     XML API: QoS (traffic shaping) policies, syslog servers, the system service
     daemon manager, High Availability, and RED configuration.
 
-    Total functions: 26 (22 exported, 4 internal helpers). See README.md for the
+    Total functions: 28 (24 exported, 4 internal helpers). See README.md for the
     full cmdlet table.
 
     Requires SophosFirewall.Core for transport, session state and status
@@ -3525,7 +3525,8 @@ function Get-SfosREDBetaFirmware {
 .DESCRIPTION
     Enables or disables the beta firmware track for RED devices, for the whole appliance. It
     needs an open connection from Connect-SfosFirewall, or the connection parameters supplied
-    directly, and an account with administrative permission.
+    directly, and an account with administrative permission. Enable-SfosREDBetaFirmware and
+    Disable-SfosREDBetaFirmware are the clearer form of this cmdlet's two directions.
 
 .PARAMETER RunBetaFirmware
     Required. Enable or Disable.
@@ -3578,6 +3579,12 @@ function Get-SfosREDBetaFirmware {
 
 .LINK
     Get-SfosREDBetaFirmware
+
+.LINK
+    Enable-SfosREDBetaFirmware
+
+.LINK
+    Disable-SfosREDBetaFirmware
 #>
 function Set-SfosREDBetaFirmware {
     [CmdletBinding(SupportsShouldProcess)]
@@ -3626,6 +3633,183 @@ function Set-SfosREDBetaFirmware {
         # A Set drops the outer <RED>: the status lands at /Response/BetaFirmware/Status.
         Assert-SfosApiReturnSuccess -Xml $XmlResponse -ObjectName 'BetaFirmware' -Action 'update' -Target 'BetaFirmware'
     }
+}
+
+<#
+.SYNOPSIS
+    Switches the RED beta firmware track on for a Sophos Firewall.
+
+.DESCRIPTION
+    Turns on the device-wide beta firmware track for RED devices. This is the clearer form
+    of Set-SfosREDBetaFirmware -RunBetaFirmware Enable and sends the same request through
+    it. It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with administrative permission. Beta firmware is
+    pre-release code; switching it on affects every RED device managed by this appliance,
+    including ones already deployed in production.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs administrative permission. If
+    omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly still
+    takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.EXAMPLE
+    Enable-SfosREDBetaFirmware -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Enable-SfosREDBetaFirmware
+
+    Switches the RED beta firmware track on. The cmdlet asks for confirmation before it
+    writes, because it affects every managed RED device including production ones.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/API/CONFIGURE/System%20Services/RunBetaFirmware/operations/RunREDbetafirmware.html
+
+.LINK
+    Set-SfosREDBetaFirmware
+
+.LINK
+    Disable-SfosREDBetaFirmware
+#>
+function Enable-SfosREDBetaFirmware {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("RED beta firmware setting on $($params.Firewall)", 'Enable')) {
+        return
+    }
+
+    Set-SfosREDBetaFirmware -RunBetaFirmware Enable `
+        -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
+}
+
+<#
+.SYNOPSIS
+    Switches the RED beta firmware track off for a Sophos Firewall.
+
+.DESCRIPTION
+    Turns off the device-wide beta firmware track for RED devices, returning them to the
+    generally available firmware. This is the clearer form of
+    Set-SfosREDBetaFirmware -RunBetaFirmware Disable and sends the same request through it.
+    It needs an open connection from Connect-SfosFirewall, or the connection parameters
+    supplied directly, and an account with administrative permission.
+
+.PARAMETER Firewall
+    Optional. Host name or IP address of the firewall. If omitted, the value from the current
+    connection is used.
+
+.PARAMETER Port
+    Optional. TCP port of the management API, usually 4444. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER Username
+    Optional. User name for the API login. The account needs administrative permission. If
+    omitted, the value from the current connection is used.
+
+.PARAMETER Password
+    Optional. Password for the API login, as a SecureString. If omitted, the value from the
+    current connection is used.
+
+.PARAMETER SkipCertificateCheck
+    Optional. Accepts the firewall certificate without validating it. Use this only for
+    appliances that still present a self-signed certificate. If omitted, the certificate is
+    validated.
+
+.PARAMETER Session
+    Optional. A session object from Connect-SfosFirewall, or the name of a session that was
+    registered with Connect-SfosFirewall -Name. Use it to address a specific firewall when
+    you work with more than one at a time. Any connection parameter you pass explicitly still
+    takes precedence. If omitted, the stored default connection is used.
+
+.INPUTS
+    None. This cmdlet does not accept pipeline input.
+
+.OUTPUTS
+    None. The cmdlet writes no output and raises an error if the firewall rejects the update.
+
+.EXAMPLE
+    Disable-SfosREDBetaFirmware -WhatIf
+
+    Shows what the call would change without sending it to the firewall.
+
+.EXAMPLE
+    Disable-SfosREDBetaFirmware
+
+    Switches the RED beta firmware track off. The cmdlet asks for confirmation before it
+    writes.
+
+.LINK
+    https://docs.sophos.com/nsg/sophos-firewall/22.0/API/CONFIGURE/System%20Services/RunBetaFirmware/operations/RunREDbetafirmware.html
+
+.LINK
+    Set-SfosREDBetaFirmware
+
+.LINK
+    Enable-SfosREDBetaFirmware
+#>
+function Disable-SfosREDBetaFirmware {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [string]$Firewall,
+        [int]$Port,
+        [string]$Username,
+        [SecureString]$Password,
+        [switch]$SkipCertificateCheck,
+
+        [object]$Session
+    )
+
+    $params = Resolve-SfosParameters -BoundParameters $PSBoundParameters
+
+    if (-not $PSCmdlet.ShouldProcess("RED beta firmware setting on $($params.Firewall)", 'Disable')) {
+        return
+    }
+
+    Set-SfosREDBetaFirmware -RunBetaFirmware Disable `
+        -Firewall $params.Firewall -Port $params.Port `
+        -Username $params.Username -Password $params.Password `
+        -SkipCertificateCheck:$params.SkipCertificateCheck -Confirm:$false
 }
 
 #endregion

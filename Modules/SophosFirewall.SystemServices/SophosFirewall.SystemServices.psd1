@@ -16,6 +16,8 @@
 
     FunctionsToExport    = @(
         'Disable-SfosHAConfiguration',
+        'Disable-SfosREDBetaFirmware',
+        'Enable-SfosREDBetaFirmware',
         'Get-SfosHAConfiguration',
         'Get-SfosQoSPolicy',
         'Get-SfosREDBetaFirmware',

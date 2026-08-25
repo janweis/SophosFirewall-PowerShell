@@ -84,6 +84,8 @@ Set-SfosREDConfiguration -Status Disable -WhatIf
 | `Set-SfosREDDeviceDeauthorizationSettings` | Updates the automatic RED device deauthorization settings. |
 | `Get-SfosREDBetaFirmware` | Reads the RED beta firmware setting. |
 | `Set-SfosREDBetaFirmware` | Enables or disables RED beta firmware. |
+| `Enable-SfosREDBetaFirmware` | Switches the RED beta firmware track on. |
+| `Disable-SfosREDBetaFirmware` | Switches the RED beta firmware track off. |
 
 ## Gotchas
 

@@ -59,11 +59,11 @@ Describe 'Module Loading' {
         Get-Module SophosFirewall.Core | Should -Not -BeNullOrEmpty
     }
 
-    It 'Should export exactly 22 functions' {
-        (Get-Module SophosFirewall.SystemServices).ExportedFunctions.Count | Should -Be 22
+    It 'Should export exactly 24 functions' {
+        (Get-Module SophosFirewall.SystemServices).ExportedFunctions.Count | Should -Be 24
     }
 
-    It 'Manifest FunctionsToExport should list exactly 22 functions, matching the loaded module' {
+    It 'Manifest FunctionsToExport should list exactly 24 functions, matching the loaded module' {
         $modulesDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'Modules'
         $manifestPath = Join-Path $modulesDir 'SophosFirewall.SystemServices\SophosFirewall.SystemServices.psd1'
 
@@ -81,12 +81,13 @@ Describe 'Module Loading' {
             $env:PSModulePath = $originalModulePath
         }
 
-        $manifest.ExportedFunctions.Count | Should -Be 22
+        $manifest.ExportedFunctions.Count | Should -Be 24
     }
 
     It 'Every documented function exists' {
         $expected = @(
-            'Disable-SfosHAConfiguration', 'Get-SfosHAConfiguration', 'Get-SfosQoSPolicy',
+            'Disable-SfosHAConfiguration', 'Disable-SfosREDBetaFirmware', 'Enable-SfosREDBetaFirmware',
+            'Get-SfosHAConfiguration', 'Get-SfosQoSPolicy',
             'Get-SfosREDBetaFirmware', 'Get-SfosREDConfiguration', 'Get-SfosREDDeviceDeauthorizationSettings',
             'Get-SfosREDTLSVersionSettings', 'Get-SfosSyslogServer', 'Get-SfosSystemServiceStatus',
             'Initialize-SfosHAConfiguration', 'New-SfosQoSPolicy', 'New-SfosSyslogServer',
@@ -342,6 +343,24 @@ Describe 'RED writes - status path of the child container' {
             $InnerXml -match '<Set operation="update">' -and
             $InnerXml -match '<RED>\s*<BetaFirmware>' -and
             $InnerXml -match '<RunBetaFirmware>Enable</RunBetaFirmware>'
+        }
+    }
+
+    It 'Enable-SfosREDBetaFirmware sends RunBetaFirmware Enable through Set-SfosREDBetaFirmware' {
+        Enable-SfosREDBetaFirmware @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<RED>\s*<BetaFirmware>' -and
+            $InnerXml -match '<RunBetaFirmware>Enable</RunBetaFirmware>'
+        }
+    }
+
+    It 'Disable-SfosREDBetaFirmware sends RunBetaFirmware Disable through Set-SfosREDBetaFirmware' {
+        Disable-SfosREDBetaFirmware @conn -Confirm:$false
+
+        Should -Invoke -CommandName Invoke-SfosApi -ModuleName SophosFirewall.SystemServices -Times 1 -Exactly -ParameterFilter {
+            $InnerXml -match '<RED>\s*<BetaFirmware>' -and
+            $InnerXml -match '<RunBetaFirmware>Disable</RunBetaFirmware>'
         }
     }
 
