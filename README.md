@@ -1,6 +1,6 @@
 # Sophos Firewall PowerShell Module Suite
 
-Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 700 cmdlets across twenty areas of the appliance configuration.
+Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 701 cmdlets across twenty areas of the appliance configuration.
 
 > **Risk:** Some cmdlets change settings the management session itself depends on - appliance access, admin authentication, interfaces and zones, spoof prevention, HA. Every write cmdlet supports `-WhatIf`; each module's README names the ones that can end the session.
 
@@ -116,7 +116,7 @@ Grouped the way the web admin menu and the API reference group them.
 | Module | Version | Cmdlets | Purpose |
 |---|---|---|---|
 | [SophosFirewall.HostsAndServices](Modules/SophosFirewall.HostsAndServices/README.md) | 1.4.1 | 57 | IP/FQDN/MAC hosts, country groups, services and their groups |
-| [SophosFirewall.Administration](Modules/SophosFirewall.Administration/README.md) | 1.4.1 | 41 | Notification, SNMP, appliance access, admin and web admin settings, time, messages, Netflow, local service ACL, XML API access, restart/shutdown/factory reset |
+| [SophosFirewall.Administration](Modules/SophosFirewall.Administration/README.md) | 1.4.1 | 42 | Notification, SNMP, appliance access, admin and web admin settings, time, messages, Netflow, local service ACL, XML API access, restart/shutdown/factory reset |
 | [SophosFirewall.Profiles](Modules/SophosFirewall.Profiles/README.md) | 1.4.0 | 20 | Schedules, access time policies, data transfer policies, decryption profiles, administration profiles |
 | [SophosFirewall.Certificates](Modules/SophosFirewall.Certificates/README.md) | 1.4.0 | 11 | Certificates, certificate authorities, revocation lists |
 | [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 1.4.1 | 4 | Sophos Central switches (reporting, management, configuration backup), Security Heartbeat, Synchronized Application Control |
