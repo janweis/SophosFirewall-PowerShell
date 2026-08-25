@@ -1,6 +1,6 @@
 # Sophos Firewall PowerShell Module Suite
 
-Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 705 cmdlets across twenty areas of the appliance configuration.
+Twenty PowerShell modules for managing Sophos XGS/SFOS firewalls through their XML management API - 713 cmdlets across twenty areas of the appliance configuration.
 
 > **Risk:** Some cmdlets change settings the management session itself depends on - appliance access, admin authentication, interfaces and zones, spoof prevention, HA. Every write cmdlet supports `-WhatIf`; each module's README names the ones that can end the session.
 
@@ -95,9 +95,9 @@ Grouped the way the web admin menu and the API reference group them.
 |---|---|---|---|
 | [SophosFirewall.Email](Modules/SophosFirewall.Email/README.md) | 1.4.1 | 70 | SMTP and POP/IMAP scanning policies, MTA address groups and exceptions, data control, SPX, anti-spam, mail configuration |
 | [SophosFirewall.Web](Modules/SophosFirewall.Web/README.md) | 1.4.2 | 55 | URL groups, web categories, file types, user activities, filter policies and exceptions, surfing quotas |
-| [SophosFirewall.IntrusionPrevention](Modules/SophosFirewall.IntrusionPrevention/README.md) | 1.4.0 | 30 | IPS policies and rules, custom signatures, DoS settings, spoof prevention, trusted MACs |
-| [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 1.4.1 | 23 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
-| [SophosFirewall.Applications](Modules/SophosFirewall.Applications/README.md) | 1.4.0 | 20 | Application filter policies and rules, application objects, categories, classification |
+| [SophosFirewall.IntrusionPrevention](Modules/SophosFirewall.IntrusionPrevention/README.md) | 1.4.1 | 32 | IPS policies and rules, custom signatures, DoS settings, spoof prevention, trusted MACs |
+| [SophosFirewall.Firewall](Modules/SophosFirewall.Firewall/README.md) | 1.4.2 | 23 | Firewall rules and rule groups, NAT rules, SSL/TLS inspection |
+| [SophosFirewall.Applications](Modules/SophosFirewall.Applications/README.md) | 1.4.1 | 22 | Application filter policies and rules, application objects, categories, classification |
 | [SophosFirewall.WebServer](Modules/SophosFirewall.WebServer/README.md) | 1.4.0 | 18 | Web server publishing (WAF), protection policies, authentication policies and templates, slow HTTP protection |
 | [SophosFirewall.ActiveThreatResponse](Modules/SophosFirewall.ActiveThreatResponse/README.md) | 1.4.1 | 15 | ATP configuration and exceptions, third-party threat feeds, NDR and MDR settings |
 
@@ -105,18 +105,18 @@ Grouped the way the web admin menu and the API reference group them.
 
 | Module | Version | Cmdlets | Purpose |
 |---|---|---|---|
-| [SophosFirewall.Network](Modules/SophosFirewall.Network/README.md) | 1.4.2 | 102 | Interfaces, VLANs, link aggregation, bridges, zones, gateways, DNS, DHCP, ARP, tunnels |
-| [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 1.4.1 | 99 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, SSO, STAS, live users |
-| [SophosFirewall.VPN](Modules/SophosFirewall.VPN/README.md) | 1.4.0 | 51 | IPsec connections and profiles, Sophos Connect, SSL VPN, L2TP, PPTP, failover groups |
-| [SophosFirewall.Routing](Modules/SophosFirewall.Routing/README.md) | 1.4.1 | 32 | Gateways and health checks, SD-WAN, static and multicast routes, PIM |
-| [SophosFirewall.SystemServices](Modules/SophosFirewall.SystemServices/README.md) | 1.4.1 | 22 | QoS policies, syslog servers, the system service daemon manager, High Availability, RED |
+| [SophosFirewall.Network](Modules/SophosFirewall.Network/README.md) | 1.4.3 | 104 | Interfaces, VLANs, link aggregation, bridges, zones, gateways, DNS, DHCP, ARP, tunnels |
+| [SophosFirewall.Authentication](Modules/SophosFirewall.Authentication/README.md) | 1.4.2 | 99 | Authentication servers, users and groups, guest/clientless users, OTP, admin/VPN/web authentication, captive portal, SSO, STAS, live users |
+| [SophosFirewall.VPN](Modules/SophosFirewall.VPN/README.md) | 1.4.2 | 51 | IPsec connections and profiles, Sophos Connect, SSL VPN, L2TP, PPTP, failover groups |
+| [SophosFirewall.Routing](Modules/SophosFirewall.Routing/README.md) | 1.4.2 | 34 | Gateways and health checks, SD-WAN, static and multicast routes, PIM |
+| [SophosFirewall.SystemServices](Modules/SophosFirewall.SystemServices/README.md) | 1.4.2 | 22 | QoS policies, syslog servers, the system service daemon manager, High Availability, RED |
 
 ### SYSTEM
 
 | Module | Version | Cmdlets | Purpose |
 |---|---|---|---|
 | [SophosFirewall.HostsAndServices](Modules/SophosFirewall.HostsAndServices/README.md) | 1.4.1 | 57 | IP/FQDN/MAC hosts, country groups, services and their groups |
-| [SophosFirewall.Administration](Modules/SophosFirewall.Administration/README.md) | 1.4.1 | 44 | Notification, SNMP, appliance access, admin and web admin settings, administrator and user password complexity, time, messages, Netflow, local service ACL, XML API access, restart/shutdown/factory reset |
+| [SophosFirewall.Administration](Modules/SophosFirewall.Administration/README.md) | 1.4.3 | 44 | Notification, SNMP, appliance access, admin and web admin settings, administrator and user password complexity, time, messages, Netflow, local service ACL, XML API access, restart/shutdown/factory reset |
 | [SophosFirewall.Profiles](Modules/SophosFirewall.Profiles/README.md) | 1.4.0 | 20 | Schedules, access time policies, data transfer policies, decryption profiles, administration profiles |
 | [SophosFirewall.Certificates](Modules/SophosFirewall.Certificates/README.md) | 1.4.0 | 11 | Certificates, certificate authorities, revocation lists |
 | [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 1.4.1 | 4 | Sophos Central switches (reporting, management, configuration backup), Security Heartbeat, Synchronized Application Control |
@@ -125,7 +125,7 @@ Grouped the way the web admin menu and the API reference group them.
 
 | Module | Version | Cmdlets | Purpose |
 |---|---|---|---|
-| [SophosFirewall.Core](Modules/SophosFirewall.Core/README.md) | 1.4.2 | 16 | Connection management, API transport, XML escaping, web admin and CLI console access |
+| [SophosFirewall.Core](Modules/SophosFirewall.Core/README.md) | 1.4.3 | 16 | Connection management, API transport, XML escaping, web admin and CLI console access |
 
 Two areas of the API navigation have no module yet: PROTECT > Wireless and SYSTEM > Backup & Firmware.
 
