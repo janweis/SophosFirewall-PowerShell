@@ -68,6 +68,13 @@ Disconnect-SfosFirewall -All
 
 Grouped the way the web admin menu and the API reference group them.
 
+### MONITOR & ANALYZE
+
+| Module | Cmdlets | Purpose |
+|---|---|---|
+| [SophosFirewall.Diagnostics](Modules/SophosFirewall.Diagnostics/README.md) | 14 | Support access, log records, device console commands, health check, dashboard data |
+| [SophosFirewall.ZeroDayProtection](Modules/SophosFirewall.ZeroDayProtection/README.md) | 2 | Sandbox analysis datacenter and excluded file types |
+
 ### PROTECT
 
 | Module | Cmdlets | Purpose |
@@ -99,13 +106,6 @@ Grouped the way the web admin menu and the API reference group them.
 | [SophosFirewall.Profiles](Modules/SophosFirewall.Profiles/README.md) | 20 | Schedules, access time policies, data transfer policies, decryption profiles, administration profiles |
 | [SophosFirewall.Certificates](Modules/SophosFirewall.Certificates/README.md) | 11 | Certificates, certificate authorities, revocation lists |
 | [SophosFirewall.SophosCentral](Modules/SophosFirewall.SophosCentral/README.md) | 4 | Sophos Central switches (reporting, management, configuration backup), Security Heartbeat, Synchronized Application Control |
-
-### MONITOR & ANALYZE
-
-| Module | Cmdlets | Purpose |
-|---|---|---|
-| [SophosFirewall.Diagnostics](Modules/SophosFirewall.Diagnostics/README.md) | 14 | Support access, log records, device console commands, health check, dashboard data |
-| [SophosFirewall.ZeroDayProtection](Modules/SophosFirewall.ZeroDayProtection/README.md) | 2 | Sandbox analysis datacenter and excluded file types |
 
 ### Transport
 
